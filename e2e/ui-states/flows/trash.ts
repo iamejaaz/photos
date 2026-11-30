@@ -95,7 +95,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 /** The oldest photo in the actor's library, so other flows that use the newest tiles do not lose it. */
 const SEED = { name: "316aab74a1", file: "IMG_0002.JPG" };
 const TRASH = "**/api/method/photos.api.photos.trash*";
-const TOGGLE = "**/api/method/suite.drive.api.files.remove_or_restore*";
+const TOGGLE = "**/api/suite/drive/nodes/batch";
 const holds = new WeakMap<Scene, Hold>();
 
 async function inTrash(scene: Scene, name: string): Promise<boolean> {
@@ -103,14 +103,14 @@ async function inTrash(scene: Scene, name: string): Promise<boolean> {
 	return page.rows.some((row) => row.name === name);
 }
 
-/** Moves the seed photo to trash once, and restores it on close only if it is still there (the call toggles). */
+/** Moves the seed photo to trash once, and restores it on close only if it is still there. */
 async function seedTrash(scene: Scene): Promise<void> {
 	if (!(await inTrash(scene, SEED.name))) {
-		await scene.call("suite.drive.api.files.remove_or_restore", { entity_names: [SEED.name] });
+		await scene.drive("POST", "nodes/batch", { nodes: [SEED.name], patch: { state: "Trashed" } });
 	}
 	scene.defer(async () => {
 		if (await inTrash(scene, SEED.name)) {
-			await scene.call("suite.drive.api.files.remove_or_restore", { entity_names: [SEED.name] });
+			await scene.drive("POST", "nodes/batch", { nodes: [SEED.name], patch: { state: "Active" } });
 		}
 	});
 }
@@ -198,7 +198,7 @@ export const trash = defineFlow<Event>({
 		async RESTORE_FAILS(scene) {
 			const hold = await scene.hold(TOGGLE);
 			await hold.abort();
-			const failed = scene.page.waitForResponse((response) => response.url().includes("remove_or_restore"));
+			const failed = scene.page.waitForResponse((response) => response.url().includes("/api/suite/drive/nodes/batch"));
 			await (await selectionButton(scene, "Restore")).click();
 			await failed;
 			await expect(scene.page.getByText("Could not restore. Try again.")).toBeVisible({ timeout: 30_000 });

@@ -73,6 +73,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 const CREATE_URL = "**/api/method/photos.api.movies.create_movie*";
 const holds = new WeakMap<Scene, Hold>();
 const panel = (scene: Scene) => scene.page.getByRole("status").filter({ hasText: scene.name("Beach days") });
+const sheet = (scene: Scene) => scene.page.getByRole("dialog", { name: "Bottom sheet" });
 const dialog = (scene: Scene) => scene.page.getByRole("dialog").filter({ hasText: "Create movie" });
 
 const requested = new WeakSet<Scene>();
@@ -82,7 +83,10 @@ async function removeMovie(scene: Scene): Promise<void> {
 	for (let attempt = 0; attempt < 60; attempt++) {
 		const page = await scene.call<{ rows: { name: string; file_name: string }[] }>("photos.api.photos.timeline", { limit: 20 });
 		const names = page.rows.filter((row) => row.file_name.startsWith(scene.name("Beach days"))).map((row) => row.name);
-		if (names.length) return void (await scene.call("suite.drive.api.files.delete_entities", { entity_names: names }));
+		if (names.length) {
+			await scene.drive("POST", "nodes/batch", { nodes: names, patch: { state: "Trashed" } });
+			return void (await scene.drive("POST", "nodes/batch/purge", { nodes: names }));
+		}
 		if (!requested.has(scene)) return;
 		await scene.page.waitForTimeout(2_000);
 	}
@@ -107,10 +111,10 @@ export const movie = defineFlow<Event>({
 	events: {
 		async OPEN_MORE(scene) {
 			await scene.page.getByRole("button", { name: "More" }).first().tap();
-			await expect(scene.page.getByRole("menuitem", { name: "Create movie" })).toBeVisible();
+			await expect(sheet(scene).getByRole("button", { name: "Create movie" })).toBeVisible();
 		},
 		async CHOOSE_MOVIE(scene) {
-			await scene.page.getByRole("menuitem", { name: "Create movie" }).tap();
+			await sheet(scene).getByRole("button", { name: "Create movie" }).tap();
 			await expect(dialog(scene)).toBeVisible();
 			await expect(dialog(scene).getByText("3 photos")).toBeVisible();
 		},

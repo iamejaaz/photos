@@ -12,7 +12,8 @@ type Event =
 	| { type: "SAVE" }
 	| { type: "SAVE_LANDS" }
 	| { type: "SAVE_FAILS" }
-	| { type: "CANCEL" };
+	| { type: "CANCEL" }
+	| { type: "DISCARD" };
 
 /**
  * The photo editor opened from the viewer's Edit button: loading the
@@ -30,7 +31,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { IMAGE_LOADS: "ready", IMAGE_FAILS: "imageFailed" },
 		},
 		imageFailed: {
-			meta: { description: "The original failed to download: the editor keeps the same spinner forever, with no error and no way out but Cancel." },
+			meta: { description: "The original failed to download: Couldn't load this photo with Try again, Save copy disabled." },
 		},
 		ready: {
 			meta: { description: "The original loaded on the Crop tab: the whole photo inside a free crop frame, ratio and rotate controls below." },
@@ -41,23 +42,27 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 		},
 		adjusted: {
 			meta: { description: "Adjust tab with Brightness raised to 40 and Warmth to 30: the canvas previews the change." },
-			on: { SAVE: "saving", CANCEL: "discarded" },
+			on: { SAVE: "saving", CANCEL: "discardConfirm" },
 		},
 		filtered: {
 			meta: { description: "Filters tab with Mono picked: the preview turns black and white and the Mono swatch is ringed." },
 		},
 		saving: {
-			meta: { description: "Save copy tapped while the upload is in flight: the button shows a spinner, everything else stays live." },
+			meta: { description: "Save copy tapped while the upload is in flight: the button shows a spinner, Close and Reset are disabled." },
 			on: { SAVE_LANDS: "saved", SAVE_FAILS: "saveFailed" },
 		},
 		saved: {
 			meta: { description: "The copy uploaded: the editor closes back to the viewer with a Saved a copy next to the original toast." },
 		},
 		saveFailed: {
-			meta: { description: "The upload failed twice (its folder, then the upload folder): an error toast, the editor stays open with the edits." },
+			meta: { description: "The upload failed: Couldn't save the copy toast, the editor stays open with the edits." },
+		},
+		discardConfirm: {
+			meta: { description: "Close with unsaved edits: the Discard edits? confirm over the editor." },
+			on: { DISCARD: "discarded" },
 		},
 		discarded: {
-			meta: { description: "Cancel with unsaved edits: the editor closes at once with no confirm and the edits are gone." },
+			meta: { description: "Discard confirmed: the editor closes back to the viewer and the edits are gone." },
 		},
 	},
 });
@@ -73,8 +78,7 @@ interface Row {
 }
 
 const ORIGINAL = /\/api\/method\/photos\.api\.media\.content\?.*display=2/;
-const UPLOAD = "**/api/method/suite.drive.api.files.upload_file*";
-const DRIVE = "suite.drive.api.files";
+const UPLOAD = "**/api/suite/drive/uploads**";
 const imageHolds = new WeakMap<Scene, Hold>();
 const saveHolds = new WeakMap<Scene, Hold>();
 
@@ -97,13 +101,8 @@ async function tapTab(scene: Scene, label: string): Promise<void> {
 }
 
 async function removeCopy(scene: Scene, copy: string): Promise<void> {
-	const found = await scene.call<{ status?: string } | null>("frappe.client.get_value", {
-		doctype: "File",
-		filters: copy,
-		fieldname: "status",
-	});
-	if (found?.status === "Active") await scene.call(`${DRIVE}.remove_or_restore`, { entity_names: [copy] });
-	await scene.call(`${DRIVE}.delete_entities`, { entity_names: [copy] });
+	await scene.drive("POST", "nodes/batch", { nodes: [copy], patch: { state: "Trashed" } });
+	await scene.drive("POST", "nodes/batch/purge", { nodes: [copy] });
 }
 
 export const editor = defineFlow<Event>({
@@ -134,6 +133,7 @@ export const editor = defineFlow<Event>({
 			await imageHolds.get(scene)?.abort();
 			await scene.settle(3_000);
 			await expect(saveButton(scene)).toBeDisabled();
+			await expect(panel(scene).getByText("Couldn't load this photo")).toBeVisible();
 		},
 		async PICK_SQUARE(scene) {
 			const square = panel(scene).getByRole("button", { name: "Square", exact: true });
@@ -157,8 +157,8 @@ export const editor = defineFlow<Event>({
 			saveHolds.set(scene, await scene.hold(UPLOAD));
 			const copies: string[] = [];
 			scene.page.on("response", async (each) => {
-				if (!each.url().includes("upload_file") || !each.ok()) return;
-				const name = ((await each.json().catch(() => ({}))) as { message?: { name?: string } }).message?.name;
+				if (!/\/api\/suite\/drive\/uploads\/.+\/finish/.test(each.url()) || !each.ok()) return;
+				const name = ((await each.json().catch(() => ({}))) as { data?: { name?: string } }).data?.name;
 				if (name) copies.push(name);
 			});
 			scene.defer(async () => {
@@ -179,7 +179,11 @@ export const editor = defineFlow<Event>({
 		},
 		async CANCEL(scene) {
 			await scene.page.getByRole("button", { name: "Cancel" }).tap();
-			await expect(saveButton(scene)).toHaveCount(0);
+			await expect(scene.page.getByRole("dialog").filter({ hasText: "Discard edits?" })).toBeVisible();
+		},
+		async DISCARD(scene) {
+			await scene.page.getByRole("dialog").filter({ hasText: "Discard edits?" }).getByRole("button", { name: "Discard" }).tap();
+			await expect(panel(scene)).toHaveCount(0);
 			await expect(scene.page.locator(".viewer-action").filter({ hasText: "Edit" })).toBeVisible();
 		},
 	},

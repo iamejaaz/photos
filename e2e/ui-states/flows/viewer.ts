@@ -87,7 +87,6 @@ interface Target {
 const targets = new WeakMap<Scene, Target>();
 const holds = new WeakMap<Scene, Hold>();
 const DETAILS = "**/api/method/photos.api.photos.get_details*";
-const DRIVE = "suite.drive.api.files";
 
 interface Row {
 	name: string;
@@ -135,12 +134,8 @@ async function expectLoaded(scene: Scene, target: Target): Promise<void> {
 }
 
 async function status(scene: Scene, name: string): Promise<string | undefined> {
-	const found = await scene.call<{ status?: string } | null>("frappe.client.get_value", {
-		doctype: "File",
-		filters: name,
-		fieldname: "status",
-	});
-	return found?.status;
+	const found = await scene.drive<{ state?: string } | null>("GET", `nodes/${name}`);
+	return found?.state;
 }
 
 export const viewer = defineFlow<Event>({
@@ -180,19 +175,17 @@ export const viewer = defineFlow<Event>({
 		},
 		async OPEN_MORE(scene) {
 			await scene.page.getByRole("button", { name: "More" }).tap();
-			await expect(scene.page.getByRole("menuitem", { name: "Archive" })).toBeVisible();
+			await expect(scene.page.getByRole("dialog", { name: "Bottom sheet" }).getByRole("button", { name: "Archive" })).toBeVisible();
 		},
 		async START_SLIDESHOW(scene) {
-			await scene.page.getByRole("menuitem", { name: "Slideshow" }).tap();
+			await scene.page.getByRole("dialog", { name: "Bottom sheet" }).getByRole("button", { name: "Slideshow" }).tap();
 			await expect(scene.page.getByRole("button", { name: "Stop slideshow" })).toBeVisible();
 		},
 		async FAVOURITE(scene) {
 			const target = targets.get(scene) as Target;
-			scene.defer(() =>
-				scene.call(`${DRIVE}.set_favourite`, { entities: [{ name: target.name, is_favourite: "false" }] }),
-			);
+			scene.defer(() => scene.drive("DELETE", `nodes/${target.name}/favourite`));
 			const star = scene.page.locator("button.lightbox-button:not([aria-label])").locator("visible=true").first();
-			const saved = scene.page.waitForResponse((response) => response.url().includes("set_favourite"));
+			const saved = scene.page.waitForResponse((response) => response.url().includes(`/nodes/${target.name}/favourite`));
 			await star.tap();
 			await saved;
 			await expect(star.locator("svg.fill-current")).toBeVisible();
@@ -201,7 +194,7 @@ export const viewer = defineFlow<Event>({
 			const target = targets.get(scene) as Target;
 			scene.defer(async () => {
 				if ((await status(scene, target.name)) !== "Active") {
-					await scene.call(`${DRIVE}.remove_or_restore`, { entity_names: [target.name] });
+					await scene.drive("POST", "nodes/batch", { nodes: [target.name], patch: { state: "Active" } });
 				}
 			});
 			await bottomBar(scene).filter({ hasText: "Delete" }).tap();
@@ -211,7 +204,7 @@ export const viewer = defineFlow<Event>({
 		},
 		async UNDO(scene) {
 			const target = targets.get(scene) as Target;
-			const restored = scene.page.waitForResponse((response) => response.url().includes("remove_or_restore"));
+			const restored = scene.page.waitForResponse((response) => response.url().includes("/api/suite/drive/nodes/batch"));
 			await scene.page.getByRole("button", { name: "Undo" }).tap();
 			await restored;
 			await expect(scene.page.locator(`img.object-contain[alt="${target.file_name}"]`)).toBeVisible();
@@ -238,6 +231,7 @@ export const viewer = defineFlow<Event>({
 			await openTile(scene, video.name);
 			const player = scene.page.locator("video[controls]");
 			await expect(player).toBeVisible();
+			await expect.poll(() => player.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(3);
 			await player.evaluate((element: HTMLVideoElement) => {
 				element.pause();
 				element.dispatchEvent(new Event("pause"));

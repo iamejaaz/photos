@@ -48,11 +48,11 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			},
 		},
 		shareDialog: {
-			meta: { description: "The share dialog on a private album: invited members only, Maya as owner, Copy link." },
+			meta: { description: "The share dialog on a private album: Maya as owner, the site not shared, Public on the web off, Copy link." },
 			on: { CHOOSE_ANYONE: "shareDialogPublic", COPY_LINK: "linkCopied" },
 		},
 		shareDialogPublic: {
-			meta: { description: "General access switched to Accessible to all: anyone with the link can view." },
+			meta: { description: "Public on the web switched on: the footer says the link opens for anyone on the web." },
 		},
 		linkCopied: {
 			meta: { description: "Copy link pressed: the toast says the link is on the clipboard." },
@@ -61,7 +61,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			meta: { description: "The share dialog after the album was shared with Priya: she is listed as a member who can view." },
 		},
 		linkSettingsPrivate: {
-			meta: { description: "Link settings on an album without a public link: a note that they apply only to Anyone with the link, with Share." },
+			meta: { description: "Link settings on an album without a public link: a note that they apply only when the album is Public on the web, with Share." },
 		},
 		peerSharing: {
 			meta: { description: "Priya's Sharing page: Maya's album with her name and the count." },
@@ -118,6 +118,16 @@ interface Row {
 
 const seeds = new WeakMap<Scene, Seed>();
 const PEER = "priya@example.com";
+const PUBLIC = "$PUBLIC";
+const READ = 10;
+const COMMENT = 20;
+
+const grantPath = (node: string, principal: string) => `nodes/${node}/grants/${encodeURIComponent(principal)}`;
+
+async function unshare(scene: Scene, node: string, principal: string): Promise<void> {
+	const grants = await scene.drive<{ principal: string }[]>("GET", `nodes/${node}/grants`);
+	if (JSON.stringify(grants).includes(`"${principal}"`)) await scene.drive("DELETE", grantPath(node, principal));
+}
 
 function seed(scene: Scene): Seed {
 	const value = seeds.get(scene);
@@ -136,10 +146,10 @@ async function libraryPhotos(scene: Scene, count: number): Promise<string[]> {
 	return picked;
 }
 
-async function share(scene: Scene, user: string): Promise<void> {
+async function share(scene: Scene, principal: string): Promise<void> {
 	const { file } = seed(scene);
-	await scene.call("suite.drive.api.files.update_access", { entity_name: file, method: "share", user, read: 1, comment: 1 });
-	scene.defer(() => scene.call("suite.drive.api.files.update_access", { entity_name: file, method: "unshare", user }));
+	await scene.drive("PUT", grantPath(file, principal), { role: principal === PUBLIC ? READ : COMMENT });
+	scene.defer(() => unshare(scene, file, principal));
 }
 
 async function linkSettings(scene: Scene, values: Record<string, unknown>): Promise<void> {
@@ -156,13 +166,13 @@ async function visit(scene: Scene): Promise<void> {
 }
 
 function shareDialog(scene: Scene) {
-	return scene.page.getByRole("dialog").filter({ hasText: "General access" });
+	return scene.page.getByRole("dialog", { name: "Share" });
 }
 
 async function openShare(scene: Scene): Promise<void> {
 	await scene.page.getByRole("button", { name: "Share", exact: true }).tap();
-	await expect(shareDialog(scene).getByText("Owner (you)")).toBeVisible();
-	await expect(shareDialog(scene).getByRole("combobox").first()).toBeEnabled();
+	await expect(shareDialog(scene).getByText("Owner", { exact: true })).toBeVisible();
+	await expect(shareDialog(scene).getByRole("combobox", { name: "Add people, groups or emails" })).toBeEnabled();
 }
 
 export const sharing = defineFlow<Event>({
@@ -174,11 +184,8 @@ export const sharing = defineFlow<Event>({
 		const title = scene.name("Lisbon weekend");
 		const album = await scene.call<string>("photos.api.albums.create_album", { title, files: await libraryPhotos(scene, 5) });
 		scene.defer(() => scene.call("photos.api.albums.delete_album", { album }));
-		const entity = await scene.call<{ name: string }>("suite.drive.overrides.file.get_file_for_doc", {
-			doctype: "Photo Album",
-			docname: album,
-		});
-		seeds.set(scene, { album, title, file: entity.name });
+		const { node } = await scene.call<{ node: string }>("photos.api.albums.get_album", { album });
+		seeds.set(scene, { album, title, file: node });
 		await scene.goto(`/albums/${album}`);
 		await expect(scene.page.getByRole("heading", { name: title })).toBeVisible();
 		await expect(scene.page.locator("img[src*='thumbnail']").nth(4)).toBeVisible();
@@ -189,17 +196,19 @@ export const sharing = defineFlow<Event>({
 		},
 		async CHOOSE_ANYONE(scene) {
 			const { file } = seed(scene);
-			scene.defer(() => scene.call("suite.drive.api.files.update_access", { entity_name: file, method: "unshare", user: "" }));
-			await shareDialog(scene).getByRole("combobox").first().tap();
-			const saved = scene.page.waitForResponse((response) => response.url().includes("update_access"));
-			await scene.page.getByRole("option", { name: "Accessible to all" }).tap();
+			scene.defer(() => unshare(scene, file, PUBLIC));
+			const saved = scene.page.waitForResponse(
+				(response) => response.url().includes("/grants/") && response.request().method() === "PUT",
+			);
+			await shareDialog(scene).getByRole("switch", { name: "Public on the web" }).tap();
 			await saved;
-			await expect(shareDialog(scene).getByRole("combobox").first()).toContainText("Accessible to all");
+			await expect(shareDialog(scene).getByRole("switch", { name: "Public on the web" })).toBeChecked();
+			await expect(shareDialog(scene).getByText("Opens for anyone on the web")).toBeVisible();
 		},
 		async COPY_LINK(scene) {
 			await scene.context.grantPermissions(["clipboard-read", "clipboard-write"]);
 			await shareDialog(scene).getByRole("button", { name: "Copy link" }).tap();
-			await expect(scene.page.getByText("Copied to your clipboard.")).toBeVisible();
+			await expect(scene.page.getByText("Link copied")).toBeVisible();
 		},
 		async SHARE_WITH_PEER(scene) {
 			await share(scene, PEER);
@@ -227,25 +236,25 @@ export const sharing = defineFlow<Event>({
 			await expect(scene.page.getByRole("menuitem", { name: "Leave album" })).toBeVisible();
 		},
 		async VISITOR_OPENS_LINK(scene) {
-			await share(scene, "");
+			await share(scene, PUBLIC);
 			await visit(scene);
 			await expect(scene.page.getByRole("heading", { name: seed(scene).title })).toBeVisible();
 			await expect(scene.page.locator("img[src*='thumbnail']").nth(4)).toBeVisible();
 		},
 		async LINK_STOPPED(scene) {
 			const { file } = seed(scene);
-			await scene.call("suite.drive.api.files.update_access", { entity_name: file, method: "unshare", user: "" });
+			await unshare(scene, file, PUBLIC);
 			await scene.page.reload();
 			await expect(scene.page.getByText("You can't open this album")).toBeVisible();
 		},
 		async VISITOR_OPENS_EXPIRED(scene) {
-			await share(scene, "");
+			await share(scene, PUBLIC);
 			await linkSettings(scene, { link_expires_on: "2026-01-31 23:59:59" });
 			await visit(scene);
 			await expect(scene.page.getByText("This link has expired")).toBeVisible();
 		},
 		async VISITOR_OPENS_LOCKED(scene) {
-			await share(scene, "");
+			await share(scene, PUBLIC);
 			await linkSettings(scene, { password: "tram28-alfama" });
 			await visit(scene);
 			await expect(scene.page.getByText("This album is protected")).toBeVisible();

@@ -1,11 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type FileChooser } from "@playwright/test";
 import { setup } from "xstate";
 import { defineFlow } from "../flow";
-import { statePath, type Session } from "../global-setup";
 import type { Hold, Scene } from "../scene";
 
 type Event =
@@ -86,7 +85,8 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 const FIXTURES = resolve(__dirname, "../.state/fixtures");
 const PICTURES = { "Lisbon tram.jpg": "lisbon-tram.jpg", "Harbour at dusk.jpg": "harbour-at-dusk.jpg", "Market street.jpg": "market-street.jpg" };
 type Picture = keyof typeof PICTURES;
-const UPLOAD = "**/api/method/suite.drive.api.files.upload_file*";
+const UPLOAD = "**/api/suite/drive/uploads**";
+const FINISH = /\/api\/suite\/drive\/uploads\/.+\/finish/;
 const EXISTING = "**/api/method/photos.api.photos.existing_uploads*";
 
 interface State {
@@ -136,24 +136,19 @@ const payload = (scene: Scene, name: Picture) => ({ name, mimeType: "image/jpeg"
 
 /** Puts a photo in the library the way the app does, so picking the same file again finds it. */
 async function seedUpload(scene: Scene, name: Picture): Promise<void> {
-	const actor = (JSON.parse(readFileSync(statePath, "utf8")) as Record<string, Session>).actor;
 	const parent = await scene.call<string>("photos.api.photos.get_upload_folder");
 	const file = payload(scene, name);
-	const response = await scene.context.request.post("/api/method/suite.drive.api.files.upload_file", {
-		headers: { "X-Frappe-CSRF-Token": actor.csrf },
-		multipart: {
-			file,
-			parent,
-			uuid: randomUUID(),
-			total_file_size: String(file.buffer.length),
-			file_modified: String(Date.now()),
-			chunk_index: "0",
-			total_chunk_count: "1",
-			chunk_byte_offset: "0",
-		},
+	const session = await scene.drive<{ upload_id: string; mode: string }>("POST", "uploads", {
+		parent_node: parent,
+		filename: name,
+		size: file.buffer.length,
+		mime: file.mimeType,
 	});
-	if (!response.ok()) throw new Error(`upload: seeding ${name} failed: ${response.status()}`);
-	of(scene).created.push(((await response.json()) as { message: { name: string } }).message.name);
+	if (session.mode !== "chunked") throw new Error(`upload: seeding ${name} needs a chunked upload, got ${session.mode}`);
+	const id = encodeURIComponent(session.upload_id);
+	await scene.drive("PUT", `uploads/${id}/chunk?offset=0`, file.buffer);
+	const node = await scene.drive<{ name: string }>("POST", `uploads/${id}/finish`, { parent_node: parent, title: name });
+	of(scene).created.push(node.name);
 }
 
 async function pick(scene: Scene, files: Parameters<FileChooser["setFiles"]>[0]): Promise<void> {
@@ -179,16 +174,16 @@ export const upload = defineFlow<Event>({
 		const value: State = { created: [], files: freshFiles() };
 		state.set(scene, value);
 		scene.page.on("response", async (response) => {
-			if (!response.url().includes("suite.drive.api.files.upload_file") || !response.ok()) return;
-			const name = ((await response.json().catch(() => null)) as { message?: { name?: string } } | null)?.message?.name;
+			if (!FINISH.test(response.url()) || !response.ok()) return;
+			const name = ((await response.json().catch(() => null)) as { data?: { name?: string } } | null)?.data?.name;
 			if (name) value.created.push(name);
 		});
 		scene.defer(async () => {
 			await scene.page.waitForTimeout(500);
 			const names = [...new Set(value.created)];
 			if (!names.length) return;
-			await scene.call("suite.drive.api.files.remove_or_restore", { entity_names: names });
-			await scene.call("suite.drive.api.files.delete_entities", { entity_names: names });
+			await scene.drive("POST", "nodes/batch", { nodes: names, patch: { state: "Trashed" } });
+			await scene.drive("POST", "nodes/batch/purge", { nodes: names });
 		});
 		await scene.goto("/");
 		await expect(scene.page.locator("img[src*='thumbnail']").first()).toBeVisible();
@@ -239,7 +234,7 @@ export const upload = defineFlow<Event>({
 		async PICK_BATCH(scene) {
 			await seedUpload(scene, "Harbour at dusk.jpg");
 			await scene.page.route(UPLOAD, async (route) => {
-				if (route.request().postDataBuffer()?.includes('filename="Market street.jpg"'))
+				if (route.request().postDataBuffer()?.includes('"filename":"Market street.jpg"'))
 					await route.fulfill({ status: 413, contentType: "text/html", body: "Request Entity Too Large" });
 				else await route.fallback();
 			});

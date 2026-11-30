@@ -37,6 +37,8 @@ export interface Scene {
 	signInAs(role: Role | "visitor"): Promise<void>;
 	/** Calls a whitelisted method as the actor or another person and returns `message`. */
 	call<T = unknown>(method: string, args?: Record<string, unknown>, role?: Role): Promise<T>;
+	/** Calls a Drive HTTP route under /api/suite/drive/ and returns `data`. */
+	drive<T = unknown>(verb: string, path: string, body?: unknown, role?: Role): Promise<T>;
 	/** Runs on close, last registered first, to undo what the path changed. */
 	defer(undo: () => Promise<unknown>): void;
 	hold(url: string | RegExp): Promise<Hold>;
@@ -98,6 +100,22 @@ export async function openScene(browser: Browser, baseURL: string, label: string
 			});
 			if (!response.ok()) throw new Error(`${method} failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
 			return ((await response.json()) as { message: never }).message;
+		},
+		async drive(verb, path, body, role = "actor") {
+			const session = who[role];
+			const bytes = Buffer.isBuffer(body);
+			const response = await api.fetch(`/api/suite/drive/${path}`, {
+				method: verb,
+				data: body,
+				headers: {
+					"X-Frappe-CSRF-Token": session.csrf,
+					cookie: `sid=${session.sid}`,
+					...(bytes ? { "Content-Type": "application/octet-stream" } : {}),
+				},
+			});
+			if (!response.ok()) throw new Error(`${verb} ${path} failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
+			const text = await response.text();
+			return (text ? JSON.parse(text).data : undefined) as never;
 		},
 		defer(fn) {
 			undo.push(fn);

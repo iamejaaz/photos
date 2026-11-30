@@ -177,10 +177,7 @@ function fulfil(route: Route, message: unknown): Promise<void> {
 async function ensureFavourite(scene: Scene): Promise<void> {
 	const page = await scene.call<Page>("photos.api.photos.favourites", { limit: 500 });
 	if (page.rows.some((row) => row.name === FAVOURITE)) return;
-	const set = (value: boolean) =>
-		scene.call("suite.drive.api.files.set_favourite", {
-			entities: [{ name: FAVOURITE, is_favourite: JSON.stringify(value) }],
-		});
+	const set = (value: boolean) => scene.drive(value ? "PUT" : "DELETE", `nodes/${FAVOURITE}/favourite`, value ? {} : undefined);
 	await set(true);
 	scene.defer(() => set(false));
 }
@@ -287,7 +284,7 @@ export const library = defineFlow<Event>({
 					}),
 				}),
 			);
-			await scene.page.getByLabel("Password").fill("not-the-password");
+			await scene.page.getByLabel("Password", { exact: true }).fill("not-the-password");
 			await scene.page.getByRole("button", { name: "Unlock" }).click();
 			await expect(scene.page.getByText(/Incorrect|not right/).first()).toBeVisible();
 		},
