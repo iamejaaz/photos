@@ -36,7 +36,7 @@
   {
    "fieldname": "file",
    "fieldtype": "Link",
-   "options": "File",
+   "options": "Drive Node",
    "label": "File",
    "reqd": 1,
    "unique": 1,
@@ -160,13 +160,13 @@
   {
    "fieldname": "live_video",
    "fieldtype": "Link",
-   "options": "File",
+   "options": "Drive Node",
    "label": "Live Video"
   },
   {
    "fieldname": "live_of",
    "fieldtype": "Link",
-   "options": "File",
+   "options": "Drive Node",
    "label": "Live Photo Of",
    "search_index": 1
   },
@@ -184,12 +184,12 @@
   {
    "fieldname": "edited_from",
    "fieldtype": "Link",
-   "options": "File",
+   "options": "Drive Node",
    "label": "Edited From"
   }
  ],
  "links": [],
- "modified": "2026-10-15 02:00:00.000000",
+ "modified": "2026-11-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",

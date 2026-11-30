@@ -21,7 +21,7 @@ def create_movie(
             frappe.throw("You don't have access to one of these photos.", frappe.PermissionError)
         if not can_take(name, album):
             frappe.throw("Downloads are turned off for this album.", frappe.PermissionError)
-        if (frappe.db.get_value("File", name, "mime_type") or "").startswith("image/"):
+        if (frappe.db.get_value("Drive Node", name, "mime") or "").startswith("image/"):
             photos.append(name)
     if len(photos) < 2:
         frappe.throw("Pick at least two photos for a movie.")

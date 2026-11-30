@@ -14,7 +14,7 @@ import { onBeforeUnmount } from 'vue'
 import { usePageMeta } from 'frappe-ui'
 import LucideHistory from '~icons/lucide/history'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'

@@ -92,7 +92,7 @@ import LucideStar from '~icons/lucide/star'
 import LucideTrash2 from '~icons/lucide/trash-2'
 import LucideUsers from '~icons/lucide/users'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import ListRow from '../components/ListRow.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { thumbnailUrl } from '../resources/media'

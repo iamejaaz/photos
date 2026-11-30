@@ -2,6 +2,7 @@ import json
 
 import frappe
 
+from photos import drive
 from photos.utils.permissions import can_access
 
 IMPORT = "Photo Import"
@@ -11,10 +12,11 @@ IMPORT = "Photo Import"
 def create_import(files: list[str] | str):
     files = json.loads(files) if isinstance(files, str) else files
     for name in files:
-        file = frappe.db.get_value("File", name, ["owner", "file_name"], as_dict=True)
-        if not file or file.owner != frappe.session.user or not can_access(name, "write"):
+        file = frappe.db.get_value(drive.NODE, name, ["root", "title"], as_dict=True)
+        root = drive.personal_root(create=False)
+        if not file or not root or file.root != root or not can_access(name, "write"):
             frappe.throw("You can only import your own uploads.", frappe.PermissionError)
-        if not file.file_name.lower().endswith(".zip"):
+        if not file.title.lower().endswith(".zip"):
             frappe.throw("Pick the .zip files from Google Takeout.")
     doc = frappe.get_doc({"doctype": IMPORT, "status": "Reading", "files": json.dumps(files)}).insert(
         ignore_permissions=True
@@ -55,15 +57,12 @@ def start_import(name: str, options: dict | str):
 
 @frappe.whitelist(methods=["POST"])
 def cancel_import(name: str):
-    from suite.drive.api.files import remove_or_restore
-
     doc = _own(name)
     if doc.status not in ("Ready", "Failed", "Done"):
         frappe.throw("This import is already running.")
     if doc.status != "Done":
-        files = [f for f in json.loads(doc.files) if frappe.db.get_value("File", f, "status") == "Active"]
-        if files:
-            remove_or_restore(files)
+        files = json.loads(doc.files)
+        drive.trash(frappe.get_all(drive.NODE, {"name": ["in", files], "state": "Active"}, pluck="name"))
     frappe.delete_doc(IMPORT, doc.name, ignore_permissions=True)
 
 

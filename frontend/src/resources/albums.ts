@@ -3,6 +3,7 @@ import { errorMessage } from './drive'
 import { siteOrigin } from '../native/site'
 
 export interface Album {
+  node?: string | null
   name: string
   title: string
   cover: string | null

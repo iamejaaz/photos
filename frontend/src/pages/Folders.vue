@@ -45,7 +45,7 @@ import { ref } from 'vue'
 import { LoadingIndicator, usePageMeta } from 'frappe-ui'
 import LucideFolder from '~icons/lucide/folder'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { type Folder, getFolders } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import LoadFailed from '../components/LoadFailed.vue'

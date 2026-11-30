@@ -125,7 +125,7 @@ const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBann
 const OfflineNotice = defineAsyncComponent(() => import('../components/OfflineNotice.vue'))
 const KEEP_ALIVE = ['Timeline']
 
-import { initSocket } from '@/apps/drive/socket'
+import { subscribe } from '../realtime'
 import photosLogo from '../assets/photos.svg'
 import { useSessionStore } from '@/boot/session'
 import { setupTheme } from '@/utils/setupTheme'
@@ -169,24 +169,24 @@ setupTheme()
 useBackClose(() => selection.size > 0, clearSelection)
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 if (loggedIn.value) {
-  initSocket().on('photos-import-update', async (data: { name: string }) => {
+  subscribe('photos-import-update', async (data: { name: string }) => {
     const job = await loadImport(data.name)
     if (job?.status === 'Done') toast.success(__('Google Photos import finished'))
   })
-  initSocket().on('photos-export-ready', (data: { id: string; token: string; title: string }) =>
-    exportReady(data.id, data.token, data.title),
+  subscribe('photos-export-ready', (data: { id: string; url: string; title: string }) =>
+    exportReady(data.id, data.url, data.title),
   )
-  initSocket().on('photos-export-failed', (data: { id: string }) => exportFailed(data.id))
-  initSocket().on('photos-export-progress', (data: { id: string; done: number; total: number }) =>
+  subscribe('photos-export-failed', (data: { id: string }) => exportFailed(data.id))
+  subscribe('photos-export-progress', (data: { id: string; done: number; total: number }) =>
     exportProgress(data.id, data.done, data.total),
   )
   resumeExports()
-  initSocket().on('photos-setup-status', (data: { status: string }) => {
+  subscribe('photos-setup-status', (data: { status: string }) => {
     loadSettings()
     if (data.status === 'Ready') toast.success(__('People, places and things are ready'))
     if (data.status === 'Failed') toast.error(__('Photos setup failed. Open Settings to see why.'))
   })
-  initSocket().on(
+  subscribe(
     'photos-google-import',
     (data: {
       finished: boolean
@@ -211,21 +211,21 @@ if (loggedIn.value) {
       if (data.failed) toast.error(__('{0} items could not be imported', [data.failed]))
     },
   )
-  initSocket().on('photos-trim-ready', () => {
+  subscribe('photos-trim-ready', () => {
     notifyUploaded()
     toast.success(__('The trimmed video is ready in Photos'))
   })
-  initSocket().on('photos-trim-failed', () => toast.error(__('Could not trim this video')))
-  initSocket().on(
+  subscribe('photos-trim-failed', () => toast.error(__('Could not trim this video')))
+  subscribe(
     'photos-movie-progress',
     (data: { id: string; title: string; done: number; total: number; left: number | null }) =>
       updateMovie(data.id, data),
   )
-  initSocket().on('photos-movie-ready', (data: { id: string; name: string; title: string }) => {
+  subscribe('photos-movie-ready', (data: { id: string; name: string; title: string }) => {
     notifyUploaded()
     updateMovie(data.id, { ...data, state: 'ready' })
   })
-  initSocket().on('photos-movie-failed', (data: { id: string; title: string }) =>
+  subscribe('photos-movie-failed', (data: { id: string; title: string }) =>
     updateMovie(data.id, { ...data, state: 'failed' }),
   )
   loadAlbums()

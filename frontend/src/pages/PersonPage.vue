@@ -147,7 +147,7 @@ import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideEllipsis from '~icons/lucide/ellipsis'
 import LucideUserRound from '~icons/lucide/user-round'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import {
   PERSON_PHOTOS,
   type Person,

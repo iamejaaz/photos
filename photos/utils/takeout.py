@@ -3,11 +3,13 @@ import re
 import tempfile
 import zipfile
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 import frappe
-from suite.drive.utils.files import FileManager, storage_key
+
+from photos import drive
 
 VIDEO = {".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".webm"}
 MEDIA = VIDEO | {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
@@ -33,8 +35,8 @@ class Entry:
 
 
 class Export:
-    def __init__(self, files):
-        self.archives = [zipfile.ZipFile(_path(name)) for name in files]
+    def __init__(self, paths):
+        self.archives = [zipfile.ZipFile(path) for path in paths]
         media, self.sidecars, self.album_titles = [], defaultdict(dict), {}
         for archive in self.archives:
             for info in archive.infolist():
@@ -88,11 +90,10 @@ def read_export(name):
         return
     frappe.set_user(doc.owner)
     try:
-        export = Export(json.loads(doc.files))
+        with _opened(json.loads(doc.files)) as export:
+            existing = set(_existing([item["source"] for item in export.items], doc.owner))
     except Exception as error:
         return _fail(doc, error)
-    existing = set(_existing([item["source"] for item in export.items], doc.owner))
-    export.close()
     doc.summary = json.dumps(
         {
             "albums": export.albums,
@@ -122,21 +123,26 @@ def run_import(name):
     frappe.set_user(user)
     options = json.loads(doc.options or "{}")
     try:
-        export = Export(json.loads(doc.files))
-        try:
+        with _opened(json.loads(doc.files)) as export:
             result = _import(doc, export, options, user)
-        finally:
-            export.close()
     except Exception as error:
         return _fail(doc, error)
-    from suite.drive.api.files import remove_or_restore
-
-    remove_or_restore(json.loads(doc.files))
+    drive.trash(json.loads(doc.files))
     doc.reload()
     doc.update({"status": "Done", "result": json.dumps(result)})
     doc.save(ignore_permissions=True)
     frappe.db.commit()
     _publish(doc)
+
+
+@contextmanager
+def _opened(files):
+    with ExitStack() as stack:
+        export = Export([stack.enter_context(drive.local_copy(name, suffix=".zip")) for name in files])
+        try:
+            yield export
+        finally:
+            export.close()
 
 
 def selected(item, options):
@@ -176,15 +182,15 @@ def _import(doc, export, options, user):
 
 
 def _existing(sources, user):
-    Metadata, File = frappe.qb.DocType("Photo Metadata"), frappe.qb.DocType("File")
+    Metadata, Node = frappe.qb.DocType("Photo Metadata"), frappe.qb.DocType(drive.NODE)
     rows = (
         frappe.qb.from_(Metadata)
-        .join(File)
-        .on(File.name == Metadata.file)
+        .join(Node)
+        .on(Node.name == Metadata.file)
         .select(Metadata.source, Metadata.file)
         .where(Metadata.owner == user)
         .where(Metadata.source.isin(sources or [""]))
-        .where(File.status == "Active")
+        .where(Node.state == "Active")
         .run()
     )
     return dict(rows)
@@ -262,9 +268,7 @@ def _add(item, favourites, user):
 
             enrich(name)
     if favourites and details.get("favorited"):
-        frappe.get_doc({"doctype": "Drive Favourite", "entity": name, "user": user}).insert(
-            ignore_permissions=True, ignore_if_duplicate=True
-        )
+        drive.set_favourite(name, True)
     return name
 
 
@@ -293,11 +297,6 @@ def _save_albums(albums, user):
             add_to_album(existing, list(dict.fromkeys(names)))
         else:
             create_album(title, list(dict.fromkeys(names)))
-
-
-def _path(name):
-    file_url = frappe.db.get_value("File", name, "file_url")
-    return FileManager().site_folder / storage_key(file_url)
 
 
 def _publish(doc):

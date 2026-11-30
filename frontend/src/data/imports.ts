@@ -72,8 +72,7 @@ const takeDownload = (id: string) => {
   return waiting !== undefined
 }
 
-export function exportReady(id: string, token: string, title: string) {
-  const url = `/api/method/suite.drive.api.files.download_archive?token=${encodeURIComponent(token)}`
+export function exportReady(id: string, url: string, title: string) {
   const save = () => {
     if (!import.meta.env.VITE_NATIVE) return window.location.assign(url)
     import('../native/save').then(({ saveFiles }) => saveFiles([{ url, name: title }]))

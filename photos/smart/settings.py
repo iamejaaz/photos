@@ -17,6 +17,13 @@ def enabled(feature):
 
 
 def ensure_models():
+    try:
+        _ensure_models()
+    except Exception:
+        frappe.log_error("Photos could not prepare its smart features")
+
+
+def _ensure_models():
     keys = [key for feature, needed in FEATURES.items() if enabled(feature) for key in needed]
     if not keys:
         return

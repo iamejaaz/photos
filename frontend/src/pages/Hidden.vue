@@ -77,7 +77,7 @@ import LucideLock from '~icons/lucide/lock'
 import LucideScanFace from '~icons/lucide/scan-face'
 import LucideMail from '~icons/lucide/mail'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import {
   HIDDEN_PHOTOS,
   emailUnlockCode,

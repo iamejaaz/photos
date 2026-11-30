@@ -71,9 +71,9 @@ import { Badge, Button, Checkbox, LoadingIndicator, call, toast, usePageMeta } f
 import dayjs from 'dayjs'
 import LucideCopyCheck from '~icons/lucide/copy-check'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { thumbnailUrl } from '../resources/media'
-import { toggleTrash } from '../resources/drive'
+import { trashNodes } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 
@@ -122,7 +122,7 @@ function dismiss(index: number) {
 
 async function trashGroup(index: number) {
   const names = picked(groups.value[index])
-  await toggleTrash(names)
+  await trashNodes(names)
   toast.success(names.length === 1 ? __('Moved to trash') : __('{0} items moved to trash', [names.length]))
   groups.value.splice(index, 1)
 }
@@ -131,7 +131,7 @@ async function cleanAll() {
   busy.value = true
   try {
     const names = groups.value.flatMap((group) => group.slice(1).map((row) => row.name))
-    await toggleTrash(names)
+    await trashNodes(names)
     toast.success(__('{0} duplicates moved to trash', [names.length]))
     await load()
   } finally {

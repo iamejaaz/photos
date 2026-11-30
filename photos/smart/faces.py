@@ -2,12 +2,10 @@ import base64
 import json
 
 import frappe
-from suite.drive.utils.files import FileManager, storage_key
 
 from photos.smart import assets
 from photos.smart.settings import enabled
-from photos.utils import auto_albums
-from photos.utils.formats import source_path
+from photos.utils import auto_albums, formats
 
 DETECT_SIDE = 1280
 MIN_FACE = 48
@@ -55,13 +53,11 @@ def scan_file(file_name):
     metadata = frappe.db.get_value("Photo Metadata", file_name, ["name", "faces_scanned"], as_dict=True)
     if not metadata or metadata.faces_scanned or not available():
         return
-    file = frappe.db.get_value("File", file_name, ["file_url", "mime_type", "owner"], as_dict=True)
-    mime_type = (file.mime_type or "") if file else ""
-    if not mime_type.startswith(("image/", "video/")):
+    file = formats.get_file(file_name)
+    if not file or not (formats.is_image(file) or formats.is_video(file)):
         return
-    path = FileManager().site_folder / storage_key(file.file_url or "")
-    if path.exists():
-        found = _video_faces(path) if mime_type.startswith("video/") else _image_faces(path)
+    with formats.source(file, system=True, missing_ok=True) as path:
+        found = (_video_faces(path) if formats.is_video(file) else _image_faces(path)) if path else []
         for face in found:
             doc = frappe.get_doc({"doctype": "Photo Face", "file": file_name, **face}).insert(
                 ignore_permissions=True
@@ -368,15 +364,15 @@ def face_crop(face, size=256):
 
     from photos.utils.formats import upright
 
-    file = frappe.db.get_value("File", face.file, ["file_url", "mime_type"], as_dict=True)
-    path = FileManager().site_folder / storage_key(file.file_url or "")
-    if (file.mime_type or "").startswith("video/"):
-        with av.open(str(path)) as container:
-            stream = container.streams.video[0]
-            image = _upright(_frame_at(container, stream, face.timestamp or 0)).convert("RGB")
-    else:
-        with Image.open(path) as image:
-            image = upright(image).convert("RGB")
+    file = formats.get_file(face.file)
+    with formats.source(file, system=True) as path:
+        if formats.is_video(file):
+            with av.open(str(path)) as container:
+                stream = container.streams.video[0]
+                image = _upright(_frame_at(container, stream, face.timestamp or 0)).convert("RGB")
+        else:
+            with Image.open(path) as image:
+                image = upright(image).convert("RGB")
     width, height = image.size
     side = max(face.width * width, face.height * height) * 1.6
     cx = (face.x + face.width / 2) * width
@@ -466,14 +462,14 @@ def _frame(file_name, timestamp):
 
     from photos.utils.formats import upright
 
-    file = frappe.get_doc("File", file_name)
-    path = source_path(file)
-    if (file.mime_type or "").startswith("video/"):
-        with av.open(str(path)) as container:
-            stream = container.streams.video[0]
-            return _upright(_frame_at(container, stream, timestamp)).convert("RGB")
-    with Image.open(path) as image:
-        return upright(image).convert("RGB")
+    file = formats.get_file(file_name)
+    with formats.source(file, system=True) as path:
+        if formats.is_video(file):
+            with av.open(str(path)) as container:
+                stream = container.streams.video[0]
+                return _upright(_frame_at(container, stream, timestamp)).convert("RGB")
+        with Image.open(path) as image:
+            return upright(image).convert("RGB")
 
 
 def regroup(owner):

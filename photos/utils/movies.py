@@ -1,10 +1,12 @@
 import json
 import tempfile
 import time
+from io import BytesIO
 from pathlib import Path
 
 import frappe
-from suite.drive.utils.files import FileManager, storage_key
+
+from photos import drive
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 FADE_FRAMES = 15
@@ -64,8 +66,7 @@ def _load(name):
 
     from photos.utils.formats import upright
 
-    file_url = frappe.db.get_value("File", name, "file_url")
-    with Image.open(FileManager().site_folder / storage_key(file_url)) as image:
+    with Image.open(BytesIO(drive.read_bytes(name, system=True))) as image:
         image = upright(image).convert("RGB")
     canvas_w, canvas_h = int(WIDTH * (1 + ZOOM)), int(HEIGHT * (1 + ZOOM))
     scale = max(canvas_w / image.width, canvas_h / image.height)

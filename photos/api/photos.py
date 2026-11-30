@@ -8,25 +8,27 @@ import frappe
 from frappe.utils import cint
 from pypika import Criterion, CustomFunction, Order
 from pypika import functions as fn
-from suite.drive.api.files import create_folder
-from suite.drive.api.list import get_query_data
-from suite.drive.utils import GENERAL_USER, STATUS_ACTIVE, STATUS_TRASHED, get_principals, get_user_folder
 
+from photos import drive
 from photos.smart import clip
 from photos.utils.metadata import HASH_SIZE, enqueue_missing, file_hash
 from photos.utils.permissions import can_access, photo_access
 
-File = frappe.qb.DocType("File")
+Node = frappe.qb.DocType(drive.NODE)
+Container = frappe.qb.DocType(drive.NODE).as_("container")
+Favourite = frappe.qb.DocType(drive.FAVOURITE)
+Grant = frappe.qb.DocType(drive.GRANT)
+User = frappe.qb.DocType("User")
 Metadata = frappe.qb.DocType("Photo Metadata")
 Archive = frappe.qb.DocType("Photo Archive")
-DrivePermission = frappe.qb.DocType("Drive Permission")
 Hidden = frappe.qb.DocType("Photo Hidden")
 Face = frappe.qb.DocType("Photo Face")
 Year = CustomFunction("YEAR", ["date"])
 Month = CustomFunction("MONTH", ["date"])
 DayOfMonth = CustomFunction("DAYOFMONTH", ["date"])
 
-UPLOAD_FOLDER = "Photos"
+ACTIVE = "Active"
+TRASHED = "Trashed"
 PAGE_SIZE = 120
 MAX_PAGE_SIZE = 5000
 MONTHS = [
@@ -44,7 +46,7 @@ MONTHS = [
     "december",
 ]
 
-taken = fn.Coalesce(Metadata.taken_on, File.file_modified, File.creation)
+taken = fn.Coalesce(Metadata.taken_on, Node.content_modified, Node.creation)
 
 
 def media_query(order=None, **kwargs):
@@ -52,7 +54,7 @@ def media_query(order=None, **kwargs):
         media_base(**kwargs)
         .select(
             taken.as_("taken"),
-            File.mime_type,
+            Node.mime.as_("mime_type"),
             Metadata.name.as_("metadata"),
             Metadata.width,
             Metadata.height,
@@ -68,67 +70,77 @@ def media_query(order=None, **kwargs):
     )
 
 
-def media_base(status=STATUS_ACTIVE, check_permission=True, archived=False, hidden=False):
+def media_base(state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False):
     query = (
-        frappe.qb.from_(File)
+        frappe.qb.from_(Node)
+        .join(Container)
+        .on(Container.name == Node.parent_node)
         .left_join(Metadata)
-        .on(Metadata.file == File.name)
-        .where(File.status == status)
-        .where(File.is_folder == 0)
-        .where(File.attached_to_doctype.isnull())
-        .where(Criterion.any([File.mime_type.like("image/%"), File.mime_type.like("video/%")]))
+        .on(Metadata.file == Node.name)
+        .where(Node.state == state)
+        .where(Node.kind == "file")
+        .where(Node.is_template == 0)
+        .where(Container.kind != "document")
+        .where(_is_media())
         .where(Metadata.live_of.isnull())
     )
+    if check_permission:
+        query = query.where(_scope(shared))
     archived_files = frappe.qb.from_(Archive).select(Archive.file).where(Archive.user == frappe.session.user)
     if archived is not None:
-        query = query.where(File.name.isin(archived_files) if archived else File.name.notin(archived_files))
+        query = query.where(Node.name.isin(archived_files) if archived else Node.name.notin(archived_files))
     hidden_files = frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == frappe.session.user)
     if hidden is not None:
-        query = query.where(File.name.isin(hidden_files) if hidden else File.name.notin(hidden_files))
-    if check_permission and (permission := _permission_criterion()):
-        query = query.where(permission)
+        query = query.where(Node.name.isin(hidden_files) if hidden else Node.name.notin(hidden_files))
     return query
 
 
-def _permission_criterion():
-    user = frappe.session.user
-    principals = _personal_principals()
-    criterion = (File.owner == user) | File.name.isin(
-        frappe.qb.from_(DrivePermission)
-        .select(DrivePermission.entity)
-        .where(
-            DrivePermission.user.isin(principals) & (DrivePermission.read == 1) & (DrivePermission.deny == 0)
-        )
-    )
-    folders = _shared_folders()
-    if not folders:
+def _is_media():
+    return Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
+
+
+def _scope(shared=True):
+    criterion = Node.root == (drive.personal_root(create=False) or "")
+    if not shared:
         return criterion
-    denied = (
-        frappe.qb.from_(DrivePermission)
-        .select(DrivePermission.entity)
-        .where(DrivePermission.user.isin(principals) & (DrivePermission.read == 1) & (DrivePermission.deny == 1))
-    )
-    return criterion | (File.folder.isin(folders) & File.name.notin(denied))
+    granted, denied = [], []
+    for row in _shared_grants():
+        if row.kind == "file":
+            term = Node.name == row.name
+        elif row.kind == "root":
+            term = Node.root == row.name
+        else:
+            term = (Node.root == row.root) & Node.path.like(f"{row.path or '/'}{row.name}/%")
+        (granted if row.role >= drive.READ else denied).append(term)
+    if granted:
+        criterion = criterion | Criterion.any(granted)
+    if denied:
+        criterion = criterion & ~Criterion.any(denied)
+    return criterion
 
 
-def _personal_principals():
-    return [p for p in get_principals() if p not in ("", GENERAL_USER)] or [frappe.session.user]
-
-
-def _shared_folders():
-    return frappe.db.sql_list(
-        """
-        with recursive shared as (
-            select f.name from `tabFile` f
-            join `tabDrive Permission` p on p.entity = f.name
-            where f.is_folder = 1 and p.user in %(principals)s and p.`read` = 1 and p.deny = 0
-            union
-            select child.name from `tabFile` child join shared on child.folder = shared.name
-            where child.is_folder = 1
-        )
-        select name from shared limit 5000
-        """,
-        {"principals": _personal_principals()},
+def _shared_grants():
+    user = frappe.session.user
+    if user == "Guest":
+        return []
+    principals = [user] + [
+        f"$GROUP:{group}"
+        for group in frappe.get_all("User Group Member", filters={"user": user}, pluck="parent")
+    ]
+    root = drive.personal_root(user, create=False) or ""
+    return (
+        frappe.qb.from_(Grant)
+        .join(Node)
+        .on(Node.name == Grant.node)
+        .select(Node.name, Node.kind, Node.root, Node.path, Grant.role)
+        .where(Grant.principal.isin(principals))
+        .where(Grant.expires_on.isnull() | (Grant.expires_on > frappe.utils.now_datetime()))
+        .where(Node.state == ACTIVE)
+        .where(Node.kind.isin(["file", "folder", "root"]))
+        .where(Node.name != root)
+        .where(Node.root.isnull() | (Node.root != root))
+        .limit(5000)
+        .run(as_dict=True)
     )
 
 
@@ -142,7 +154,7 @@ def _apply_search(query, search):
     ):
         if name.lower() in search:
             faces = frappe.qb.from_(Face).select(Face.file).where(Face.person == person)
-            query = query.where(File.name.isin(faces))
+            query = query.where(Node.name.isin(faces))
             search = search.replace(name.lower(), " ")
     free = []
     for token in search.split():
@@ -153,9 +165,9 @@ def _apply_search(query, search):
         ):
             query = query.where(Month(taken) == month)
         elif token in ("video", "videos"):
-            query = query.where(File.mime_type.like("video/%"))
+            query = query.where(Node.mime.like("video/%"))
         elif token in ("photo", "photos", "image", "images"):
-            query = query.where(File.mime_type.like("image/%"))
+            query = query.where(Node.mime.like("image/%"))
         else:
             free.append(token)
     if free:
@@ -163,7 +175,7 @@ def _apply_search(query, search):
         for token in free:
             like = f"%{token}%"
             words = (
-                File.file_name.like(like)
+                Node.title.like(like)
                 | Metadata.camera.like(like)
                 | Metadata.place.like(like)
                 | Metadata.labels.like(like)
@@ -173,7 +185,7 @@ def _apply_search(query, search):
             )
             condition = words if condition is None else condition & words
         if clip.available() and (similar := clip.matches(" ".join(free), _embeddings())):
-            condition = condition | File.name.isin(similar)
+            condition = condition | Node.name.isin(similar)
         query = query.where(condition)
     return query
 
@@ -189,19 +201,54 @@ def _embeddings():
 
 
 def page(query, start, limit, favourites_only=False):
-    result = get_query_data(
-        query,
-        favourites_only=favourites_only,
-        order_by="creation",
-        ascending=False,
-        start=start,
-        limit=min(cint(limit) or PAGE_SIZE, MAX_PAGE_SIZE),
-        paginated=True,
+    user = frappe.session.user
+    root = drive.personal_root(create=False)
+    query = (
+        (query.join(Favourite) if favourites_only else query.left_join(Favourite))
+        .on((Favourite.node == Node.name) & (Favourite.user == user))
+        .left_join(User)
+        .on(User.name == Node.owner)
+        .select(
+            Node.name,
+            Node.title.as_("file_name"),
+            Node.parent_node.as_("folder"),
+            Node.size.as_("file_size"),
+            Node.root,
+            Node.creation,
+            fn.Coalesce(Node.content_modified, Node.modified).as_("modified"),
+            Node.owner,
+            User.full_name.as_("owner_full_name"),
+            User.user_image.as_("owner_image"),
+            Favourite.name.as_("is_favourite"),
+        )
+        .orderby(Node.creation, order=Order.desc)
+        .orderby(Node.title, order=Order.desc)
+        .orderby(Node.name)
     )
-    missing = [row["name"] for row in result["rows"] if not row.get("metadata")]
+    window = min(cint(limit) or PAGE_SIZE, MAX_PAGE_SIZE)
+    cursor, rows, exhausted = cint(start), [], False
+    while not exhausted and len(rows) < window:
+        need = window - len(rows)
+        batch = query.limit(need).offset(cursor).run(as_dict=True)
+        cursor += len(batch)
+        exhausted = len(batch) < need
+        rows.extend(_visible(batch, root))
+    missing = [row["name"] for row in rows if not row.get("metadata")]
     if missing:
         enqueue_missing(missing)
-    return result
+    return {"rows": rows, "has_next": not exhausted, "next_start": cursor}
+
+
+def _visible(rows, root):
+    visible = []
+    for row in rows:
+        own = bool(root) and row.pop("root") == root
+        if not own and not drive.can(row.name):
+            continue
+        row.read = 1
+        row.write = int(own or drive.can(row.name, drive.EDIT))
+        visible.append(row)
+    return visible
 
 
 @frappe.whitelist()
@@ -227,7 +274,7 @@ def timeline(
 
 @frappe.whitelist()
 def recently_added(start: int = 0, limit: int | None = None):
-    query = media_query(order=File.creation).select(File.creation.as_("added"))
+    query = media_query(order=Node.creation).select(Node.creation.as_("added"))
     return page(query, start, limit)
 
 
@@ -235,29 +282,29 @@ def recently_added(start: int = 0, limit: int | None = None):
 def folders():
     rows = (
         media_base(archived=None)
-        .select(File.folder, fn.Count(File.name).as_("count"), fn.Max(taken).as_("latest"))
-        .groupby(File.folder)
+        .select(Node.parent_node.as_("folder"), fn.Count(Node.name).as_("count"), fn.Max(taken).as_("latest"))
+        .groupby(Node.parent_node)
         .orderby(fn.Max(taken), order=Order.desc)
         .run(as_dict=True)
     )
-    home = get_user_folder().name
+    home = drive.personal_root(create=False)
     result = []
     for row in rows:
         if not row.folder or not can_access(row.folder, "read"):
             continue
-        folder = frappe.db.get_value("File", row.folder, ["file_name", "folder", "owner"], as_dict=True)
+        folder = frappe.db.get_value(drive.NODE, row.folder, ["title", "owner"], as_dict=True)
         cover = (
             media_query(archived=None)
-            .where(File.folder == row.folder)
-            .orderby(File.name, order=Order.desc)
+            .where(Node.parent_node == row.folder)
+            .orderby(Node.name, order=Order.desc)
             .limit(1)
-            .select(File.name)
+            .select(Node.name)
             .run(as_dict=True)
         )
         result.append(
             {
                 "name": row.folder,
-                "title": "Home" if row.folder == home else folder.file_name,
+                "title": "Home" if row.folder == home else folder.title,
                 "owner": folder.owner,
                 "owner_name": frappe.utils.get_fullname(folder.owner),
                 "count": row.count,
@@ -271,7 +318,7 @@ def folders():
 def folder_photos(folder: str, start: int = 0, limit: int | None = None):
     if not can_access(folder, "read"):
         frappe.throw("You don't have access.", frappe.PermissionError)
-    return page(media_query(archived=None).where(File.folder == folder), start, limit)
+    return page(media_query(archived=None).where(Node.parent_node == folder), start, limit)
 
 
 @frappe.whitelist()
@@ -291,26 +338,34 @@ EMPTY_TRASH_INLINE = 100
 def trash(start: int = 0, limit: int | None = None):
     from photos.api.hidden import _unlocked
 
-    query = (
-        media_query(status=STATUS_TRASHED, check_permission=False, archived=None, hidden=None if _unlocked() else False)
-        .select(File.file_modified.as_("trashed_on"))
-        .where(File.owner == frappe.session.user)
-    )
+    query = media_query(
+        state=TRASHED, shared=False, archived=None, hidden=None if _unlocked() else False
+    ).select(Node.trashed_at.as_("trashed_on"))
     return page(query, start, limit)
+
+
+def library_media(user, state=None):
+    root = drive.personal_root(user, create=False)
+    if not root:
+        return []
+    query = (
+        frappe.qb.from_(Node)
+        .join(Container)
+        .on(Container.name == Node.parent_node)
+        .select(Node.name)
+        .where(Node.root == root)
+        .where(Node.kind == "file")
+        .where(Container.kind != "document")
+        .where(_is_media())
+    )
+    if state:
+        query = query.where(Node.state == state)
+    return query.run(pluck=True)
 
 
 @frappe.whitelist(methods=["POST"])
 def empty_trash():
-    names = (
-        frappe.qb.from_(File)
-        .select(File.name)
-        .where(File.owner == frappe.session.user)
-        .where(File.status == STATUS_TRASHED)
-        .where(File.is_folder == 0)
-        .where(File.attached_to_doctype.isnull())
-        .where(Criterion.any([File.mime_type.like("image/%"), File.mime_type.like("video/%")]))
-        .run(pluck="name")
-    )
+    names = library_media(frappe.session.user, TRASHED)
     queued = len(names) > EMPTY_TRASH_INLINE
     if queued:
         frappe.enqueue(
@@ -326,12 +381,16 @@ def empty_trash():
 
 
 def delete_trashed(names, user):
+    from photos.utils.cleanup import forget_blobs, forget_rows
+
     if frappe.session.user != user:
         frappe.set_user(user)
-    for name in names:
-        doc = frappe.get_doc("File", name)
-        if doc.owner == user and doc.status == STATUS_TRASHED:
-            doc.permanent_delete()
+    library = set(library_media(user))
+    names = sorted(set(names) & set(library_media(user, TRASHED)))
+    companions = frappe.get_all("Photo Metadata", filters={"name": ["in", names or [""]]}, pluck="live_video")
+    purged = drive.purge(names + [name for name in companions if name in library])["ok"]
+    forget_rows(purged)
+    frappe.db.after_commit.add(lambda: forget_blobs(purged))
     frappe.publish_realtime("photos-trash-emptied", {"count": len(names)}, user=user, after_commit=True)
 
 
@@ -353,7 +412,7 @@ def set_archived(files: list[str] | str, archived: bool = True):
 def months():
     return (
         media_base()
-        .select(Year(taken).as_("year"), Month(taken).as_("month"), fn.Count(File.name).as_("count"))
+        .select(Year(taken).as_("year"), Month(taken).as_("month"), fn.Count(Node.name).as_("count"))
         .groupby(Year(taken), Month(taken))
         .orderby(Year(taken), order=Order.desc)
         .orderby(Month(taken), order=Order.desc)
@@ -376,7 +435,7 @@ def memories():
         frappe.cache.set_value(key, picked, expires_in_sec=MEMORIES_SECONDS)
     if not picked:
         return []
-    rows = {row["name"]: row for row in page(media_query().where(File.name.isin(picked)), 0, 60)["rows"]}
+    rows = {row["name"]: row for row in page(media_query().where(Node.name.isin(picked)), 0, 60)["rows"]}
     years = {}
     for name in picked:
         if row := rows.get(name):
@@ -426,10 +485,10 @@ def _pick_memories(today, preferences):
     query = media_query().where(Year(taken) < today.year)
     if hidden := preferences["memory_hidden_people"]:
         query = query.where(
-            File.name.notin(frappe.qb.from_(Face).select(Face.file).where(Face.person.isin(hidden)))
+            Node.name.notin(frappe.qb.from_(Face).select(Face.file).where(Face.person.isin(hidden)))
         )
     if removed := preferences["memory_removed"]:
-        query = query.where(File.name.notin(removed))
+        query = query.where(Node.name.notin(removed))
     days = [frappe.utils.add_days(today, offset) for offset in range(-3, 4)]
     query = query.where(Criterion.any([(Month(taken) == day.month) & (DayOfMonth(taken) == day.day) for day in days]))
     return [row["name"] for row in page(query, 0, 60)["rows"]]
@@ -458,7 +517,7 @@ def places():
 
 def _collections():
     return {
-        "Screenshots": File.file_name.like("%screenshot%") | File.file_name.like("%screen shot%"),
+        "Screenshots": Node.title.like("%screenshot%") | Node.title.like("%screen shot%"),
         "Documents": fn.Length(Metadata.text) >= 20,
     }
 
@@ -467,9 +526,9 @@ def things_summary():
     rows = (
         media_base()
         .where(Metadata.things.isnotnull() & (Metadata.things != ""))
-        .select(File.name, Metadata.things)
+        .select(Node.name, Metadata.things)
         .orderby(taken, order=Order.desc)
-        .orderby(File.name, order=Order.desc)
+        .orderby(Node.name, order=Order.desc)
         .limit(2000)
         .run(as_dict=True)
     )
@@ -483,7 +542,7 @@ def things_summary():
         found = (
             media_base()
             .where(condition)
-            .select(fn.Count(File.name).as_("count"), fn.Max(File.name).as_("cover"))
+            .select(fn.Count(Node.name).as_("count"), fn.Max(Node.name).as_("cover"))
             .run(as_dict=True)[0]
         )
         if found["count"]:
@@ -497,17 +556,17 @@ def explore():
         media_base()
         .where(Metadata.camera.isnotnull())
         .select(
-            Metadata.camera.as_("camera"), fn.Max(File.name).as_("cover"), fn.Count(File.name).as_("count")
+            Metadata.camera.as_("camera"), fn.Max(Node.name).as_("cover"), fn.Count(Node.name).as_("count")
         )
         .groupby(Metadata.camera)
-        .orderby(fn.Count(File.name), order=Order.desc)
+        .orderby(fn.Count(Node.name), order=Order.desc)
         .orderby(Metadata.camera)
         .limit(12)
     )
     videos = (
         media_base()
-        .where(File.mime_type.like("video/%"))
-        .select(fn.Count(File.name).as_("count"), fn.Max(File.name).as_("cover"))
+        .where(Node.mime.like("video/%"))
+        .select(fn.Count(Node.name).as_("count"), fn.Max(Node.name).as_("cover"))
     )
     return {
         "places": places()[:12],
@@ -519,14 +578,7 @@ def explore():
 
 @frappe.whitelist(methods=["POST"])
 def get_upload_folder():
-    home = get_user_folder()
-    frappe.db.get_value("File", home.name, "name", for_update=True)
-    folder = frappe.db.get_value(
-        "File",
-        {"folder": home.name, "file_name": UPLOAD_FOLDER, "is_folder": 1, "status": STATUS_ACTIVE},
-        "name",
-    )
-    return folder or create_folder(UPLOAD_FOLDER, home.name).name
+    return drive.library_folder()
 
 
 @frappe.whitelist()
@@ -534,52 +586,47 @@ def existing_uploads(items: list[dict] | str):
     items = _as_list(items)
     names = [item["name"] for item in items][:5000]
     rows = frappe.get_all(
-        "File",
+        drive.NODE,
         filters={
-            "owner": frappe.session.user,
-            "status": STATUS_ACTIVE,
-            "is_folder": 0,
-            "file_name": ["in", names or [""]],
+            "root": drive.personal_root(create=False) or "",
+            "state": ACTIVE,
+            "kind": "file",
+            "title": ["in", names or [""]],
         },
-        fields=["file_name", "file_size"],
+        fields=["title", "size"],
     )
-    found = {(row.file_name, int(row.file_size or 0)) for row in rows}
+    found = {(row.title, int(row.size or 0)) for row in rows}
     return [item["key"] for item in items if (item["name"], int(item["size"])) in found]
 
 
 @frappe.whitelist()
 def library_folder():
     name = get_upload_folder()
-    folder = frappe.db.get_value("File", name, ["name", "file_name", "owner"], as_dict=True)
-    return {**folder, "is_folder": 1, "write": 1, "upload": 1}
+    folder = frappe.db.get_value(drive.NODE, name, ["name", "title", "owner"], as_dict=True)
+    return {**folder, "file_name": folder.title, "is_folder": 1, "write": 1, "upload": 1}
 
 
 @frappe.whitelist(methods=["POST"])
 def save_to_library(files: list[str] | str, album: str | None = None):
-    from suite.drive.utils.files import FileManager, storage_key
-
     from photos.api.albums import can_read, can_take
     from photos.utils.library import add_file
 
     files = _as_list(files)
-    user = frappe.session.user
+    root = drive.personal_root()
     saved = []
     for name in files:
         if not can_read(name, album):
             frappe.throw("You don't have access to one of these photos.", frappe.PermissionError)
         if not can_take(name, album):
             frappe.throw("Downloads are turned off for this album.", frappe.PermissionError)
-        file = frappe.db.get_value(
-            "File", name, ["file_name", "file_url", "owner", "is_folder"], as_dict=True
-        )
-        if file.is_folder or file.owner == user:
+        file = frappe.db.get_value(drive.NODE, name, ["title", "kind", "root"], as_dict=True)
+        if not file or file.kind != "file" or file.root == root:
             continue
         taken_on = frappe.db.get_value("Photo Metadata", name, "taken_on") or frappe.utils.now_datetime()
-        source = FileManager().site_folder / storage_key(file.file_url)
-        with tempfile.TemporaryDirectory() as folder:
-            copy = Path(folder) / file.file_name
+        with drive.local_copy(name, system=True) as source, tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / file.title
             shutil.copyfile(source, copy)
-            saved.append(add_file(copy, user, taken_on))
+            saved.append(add_file(copy, frappe.session.user, taken_on))
     return saved
 
 
@@ -590,9 +637,17 @@ def get_details(name: str, album: str | None = None):
     if not can_read(name, album):
         frappe.throw("You don't have access.", frappe.PermissionError)
     file = frappe.db.get_value(
-        "File",
+        drive.NODE,
         name,
-        ["name", "file_name", "file_size", "mime_type", "folder", "owner", "creation"],
+        [
+            "name",
+            "title as file_name",
+            "size as file_size",
+            "mime as mime_type",
+            "parent_node as folder",
+            "owner",
+            "creation",
+        ],
         as_dict=True,
     )
     file.owner_name = frappe.db.get_value("User", file.owner, "full_name")
@@ -626,8 +681,8 @@ def get_details(name: str, album: str | None = None):
             file.metadata.update(latitude=None, longitude=None, place=None)
         return file
 
-    file.folder_title = frappe.db.get_value("File", file.folder, "file_name")
-    if file.folder == get_user_folder().name:
+    file.folder_title = frappe.db.get_value(drive.NODE, file.folder, "title")
+    if file.folder == drive.personal_root(create=False):
         file.folder_title = "Home"
     file.albums = frappe.get_all(
         "Photo Album Item",
@@ -636,13 +691,9 @@ def get_details(name: str, album: str | None = None):
     )
     file.archived = frappe.db.exists("Photo Archive", {"user": frappe.session.user, "file": name})
     original = frappe.db.get_value("Photo Metadata", name, "edited_from")
-    if (
-        original
-        and frappe.db.get_value("File", original, "status") == STATUS_ACTIVE
-        and can_read(original, None)
-    ):
+    if original and frappe.db.get_value(drive.NODE, original, "state") == ACTIVE and can_read(original, None):
         file.original = (
-            page(media_query(archived=None).where(File.name == original), 0, 1)["rows"] or [None]
+            page(media_query(archived=None).where(Node.name == original), 0, 1)["rows"] or [None]
         )[0]
     return file
 
@@ -655,15 +706,14 @@ def _as_list(value):
 def duplicates(threshold: int = 8):
     threshold = min(24, max(4, cint(threshold)))
     rows = (
-        media_base(archived=None)
-        .where(File.owner == frappe.session.user)
+        media_base(shared=False, archived=None)
         .select(
-            File.name,
-            File.file_name,
-            File.mime_type,
+            Node.name,
+            Node.title.as_("file_name"),
+            Node.mime.as_("mime_type"),
             Metadata.duration,
-            File.file_size,
-            File.creation,
+            Node.size.as_("file_size"),
+            Node.creation,
             Metadata.name.as_("metadata"),
             Metadata.phash,
             Metadata.width,
@@ -738,5 +788,5 @@ def photo_row(name: str):
 
     if not can_read(name, None):
         frappe.throw("You don't have access.", frappe.PermissionError)
-    rows = page(media_query(archived=None).where(File.name == name), 0, 1)["rows"]
+    rows = page(media_query(archived=None).where(Node.name == name), 0, 1)["rows"]
     return rows[0] if rows else None

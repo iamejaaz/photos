@@ -38,8 +38,8 @@ import LucideArchive from '~icons/lucide/archive'
 import LucideStar from '~icons/lucide/star'
 import LucideTrash2 from '~icons/lucide/trash-2'
 
-import { initSocket } from '@/apps/drive/socket'
-import { appPageMeta } from '@/utils/documentTitle'
+import { subscribe } from '../realtime'
+import { appPageMeta } from '@/platform/page-meta'
 import type { Photo } from '../resources/photos'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
@@ -107,10 +107,8 @@ async function emptyTrash() {
   }
 }
 
-const socket = props.kind === 'trash' ? initSocket() : null
-const onTrashEmptied = () => handle.reload()
-socket?.on('photos-trash-emptied', onTrashEmptied)
-onBeforeUnmount(() => socket?.off('photos-trash-emptied', onTrashEmptied))
+const unsubscribe = props.kind === 'trash' ? subscribe('photos-trash-emptied', () => handle.reload()) : null
+onBeforeUnmount(() => unsubscribe?.())
 
 usePageMeta(() => appPageMeta(config.value.title, 'Photos'))
 </script>

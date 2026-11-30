@@ -1,23 +1,69 @@
 import frappe
-from suite.drive.utils.files import FileManager
 
+from photos import drive
 from photos.utils.formats import derived_path
 
-REMOVED = "Removed"
-FILE_ROWS = ("Photo Face", "Photo Metadata", "Photo Album Item", "Photo Album Activity", "Photo Archive", "Photo Hidden")
+FILE_ROWS = (
+    "Photo Face",
+    "Photo Metadata",
+    "Photo Album Item",
+    "Photo Album Activity",
+    "Photo Archive",
+    "Photo Hidden",
+)
 
 
-def on_file_update(doc, method=None):
-    if doc.is_folder or doc.status != REMOVED or not doc.has_value_changed("status"):
-        return
-    companion = frappe.db.get_value("Photo Metadata", doc.name, "live_video")
-    forget_rows([doc.name])
-    frappe.db.after_commit.add(lambda: forget_blobs([doc.name]))
-    if companion and frappe.db.get_value("File", companion, "status") not in (None, REMOVED):
-        try:
-            frappe.get_doc("File", companion).permanent_delete()
-        except Exception:
-            frappe.log_error(f"Photos could not delete the live video of {doc.name}")
+def sweep_missing():
+    missing = set()
+    for doctype in FILE_ROWS:
+        missing.update(
+            frappe.db.sql_list(
+                f"""
+                select distinct row.file from `tab{doctype}` row
+                left join `tabDrive Node` node on node.name = row.file
+                where row.file is not null and node.name is null
+                """
+            )
+        )
+    missing = sorted(missing | _purge_companions(sorted(missing)))
+    forget_rows(missing)
+    frappe.db.commit()
+    folder = derived_path("x", "").parent
+    copies = {path.name.split(".", 1)[0] for path in folder.iterdir()}
+    gone = set(missing) | (copies - _existing(copies))
+    forget_blobs(sorted(gone))
+    return {"rows": len(missing), "copies": len(gone)}
+
+
+def _existing(names):
+    names = list(names)
+    found = set()
+    for start in range(0, len(names), 500):
+        found.update(
+            frappe.get_all(drive.NODE, filters={"name": ["in", names[start : start + 500]]}, pluck="name")
+        )
+    return found
+
+
+def _purge_companions(stills):
+    purged = set()
+    for start in range(0, len(stills), 500):
+        companions = frappe.get_all(
+            "Photo Metadata",
+            filters={"name": ["in", stills[start : start + 500]], "live_video": ["is", "set"]},
+            pluck="live_video",
+        )
+        for companion in companions:
+            owner = drive.owner_of(companion)
+            if not owner:
+                continue
+            try:
+                with drive.as_user(owner):
+                    if drive.purge([companion]).get("ok"):
+                        purged.add(companion)
+            except Exception:
+                frappe.log_error(f"Photos could not delete the live video {companion}")
+    return purged
 
 
 def forget_rows(names):
@@ -36,56 +82,19 @@ def forget_rows(names):
 
 
 def forget_blobs(names):
-    manager = FileManager()
     folder = derived_path("x", "").parent
     for name in names:
         for path in folder.glob(f"{name}.*"):
             path.unlink(missing_ok=True)
-        thumbnail = manager.get_thumbnail_path(name)
-        try:
-            if manager.s3_enabled:
-                manager.conn.delete_object(Bucket=manager.bucket, Key=str(thumbnail))
-            else:
-                (manager.site_folder / thumbnail).unlink(missing_ok=True)
-        except Exception:
-            frappe.log_error(f"Photos could not delete the thumbnail of {name}")
 
 
 @frappe.whitelist(methods=["POST"])
 def purge_removed():
     frappe.only_for("System Manager")
-    frappe.enqueue("photos.utils.cleanup.purge_removed_now", queue="long", timeout=60 * 60, job_id="photos-purge-removed", deduplicate=True)
-
-
-def purge_removed_now():
-    File = frappe.qb.DocType("File")
-    Metadata = frappe.qb.DocType("Photo Metadata")
-    companions = (
-        frappe.qb.from_(Metadata)
-        .join(File)
-        .on(File.name == Metadata.file)
-        .select(Metadata.live_video)
-        .where(File.status == REMOVED)
-        .where(Metadata.live_video.isnotnull())
-        .run(pluck=True)
+    frappe.enqueue(
+        "photos.utils.cleanup.sweep_missing",
+        queue="long",
+        timeout=60 * 60,
+        job_id="photos-sweep-missing",
+        deduplicate=True,
     )
-    for name in companions:
-        if frappe.db.get_value("File", name, "status") not in (None, REMOVED):
-            doc = frappe.get_doc("File", name)
-            frappe.set_user(doc.owner)
-            try:
-                doc.permanent_delete()
-            finally:
-                frappe.set_user("Administrator")
-    removed = frappe.get_all("File", filters={"status": REMOVED, "is_folder": 0}, pluck="name")
-    forget_rows(removed)
-    frappe.db.commit()
-    gone = set(removed)
-    folder = derived_path("x", "").parent
-    existing = set(frappe.get_all("File", filters={"status": ["!=", REMOVED]}, pluck="name"))
-    for path in folder.iterdir():
-        name = path.name.split(".", 1)[0]
-        if name not in existing:
-            gone.add(name)
-    forget_blobs(sorted(gone))
-    print(f"Cleaned {len(removed)} deleted files and {len(gone)} leftover copies")

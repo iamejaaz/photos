@@ -54,7 +54,7 @@ import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { defineAsyncComponent } from 'vue'
 import DateScrubber from '../components/DateScrubber.vue'
 import Memories from '../components/Memories.vue'

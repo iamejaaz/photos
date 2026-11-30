@@ -49,7 +49,9 @@ def backfill(album, people):
         pluck="file",
         distinct=True,
     )
-    active = frappe.get_all("File", filters={"name": ["in", files or [""]], "status": "Active"}, pluck="name")
+    active = frappe.get_all(
+        "Drive Node", filters={"name": ["in", files or [""]], "state": "Active"}, pluck="name"
+    )
     return add_files(album, active)
 
 

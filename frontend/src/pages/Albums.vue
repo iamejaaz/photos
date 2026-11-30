@@ -138,7 +138,7 @@ import LucideImages from '~icons/lucide/images'
 import LucidePlus from '~icons/lucide/plus'
 import LucideUsers from '~icons/lucide/users'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
 import { type Folder, getFolders, getLibraryFolder } from '../resources/photos'

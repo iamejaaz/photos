@@ -1,9 +1,10 @@
+from contextlib import ExitStack, contextmanager, nullcontext
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
 
 import frappe
-from suite.drive.utils import STATUS_TRASHED
-from suite.drive.utils.files import FileManager, storage_key
+
+from photos import drive
 
 RAW = {"cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "rw2", "pef", "srw"}
 BROWSER_IMAGES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp"}
@@ -12,6 +13,19 @@ DISPLAY_SIZE = 2560
 VIEW_MIN_BYTES = 1_500_000
 VIEW_IMAGES = {"image/jpeg", "image/png", "image/webp", "image/avif", "image/bmp"}
 VIDEO_HEIGHT = 1080
+FIELDS = [
+    "name",
+    "title",
+    "kind",
+    "mime",
+    "size",
+    "owner",
+    "state",
+    "parent_node",
+    "content_modified",
+    "creation",
+]
+PLAIN_VIDEO_TTL = 30 * 24 * 60 * 60
 
 
 def register():
@@ -30,18 +44,33 @@ def is_raw(file_name):
     return extension(file_name) in RAW
 
 
-def raw_mime(file_name):
-    return f"image/x-{extension(file_name)}"
+def get_file(name):
+    return frappe.db.get_value(drive.NODE, name, FIELDS, as_dict=True) if name else None
 
 
-def source_key(file):
-    if file.get("status") == STATUS_TRASHED:
-        return str(FileManager().get_trash_path(file))
-    return storage_key(file.file_url or "")
+def is_image(file):
+    return (file.mime or "").startswith("image/") or is_raw(file.title)
 
 
-def source_path(file):
-    return FileManager().site_folder / source_key(file)
+def is_video(file):
+    return (file.mime or "").startswith("video/")
+
+
+@contextmanager
+def source(file, system=None, missing_ok=False):
+    system = file.get("system") if system is None else system
+    with ExitStack() as stack:
+        try:
+            path = stack.enter_context(
+                drive.local_copy(
+                    file.name, system=bool(system), suffix=PurePosixPath(file.title or "").suffix
+                )
+            )
+        except drive.DriveError:
+            if not missing_ok:
+                raise
+            path = None
+        yield path
 
 
 def derived_path(name, suffix):
@@ -111,28 +140,29 @@ def _open_raw(path):
 
 
 def needs_display_image(file):
-    return (file.mime_type or "").startswith("image/") and file.mime_type not in BROWSER_IMAGES
+    return is_raw(file.title) or ((file.mime or "").startswith("image/") and file.mime not in BROWSER_IMAGES)
 
 
 def display_image(file):
     target = derived_path(file.name, ".jpg")
     if not target.exists():
-        image = open_image(source_path(file), file.file_name, DISPLAY_SIZE)
-        image.thumbnail((DISPLAY_SIZE, DISPLAY_SIZE))
-        save_image(image.convert("RGB"), target, "JPEG", quality=88)
+        with source(file) as path:
+            image = open_image(path, file.title, DISPLAY_SIZE)
+            image.thumbnail((DISPLAY_SIZE, DISPLAY_SIZE))
+            save_image(image.convert("RGB"), target, "JPEG", quality=88)
     return target
 
 
 def needs_view_image(file):
-    return file.mime_type in VIEW_IMAGES and (file.file_size or 0) > VIEW_MIN_BYTES
+    return file.mime in VIEW_IMAGES and (file.size or 0) > VIEW_MIN_BYTES
 
 
-def view_image(file):
+def view_image(file, path=None):
     from PIL import Image, ImageOps
 
     target = derived_path(file.name, ".view.webp")
     if not target.exists():
-        with Image.open(source_path(file)) as image:
+        with nullcontext(path) if path else source(file) as path, Image.open(path) as image:
             image.draft("RGB", (DISPLAY_SIZE, DISPLAY_SIZE))
             image = upright(image)
             image.thumbnail((DISPLAY_SIZE, DISPLAY_SIZE))
@@ -161,7 +191,17 @@ def display_video(name):
     return target if target.exists() else None
 
 
+def _plain_video_key(name):
+    return f"photos-plain-video::{name}"
+
+
+def mark_plain_video(name):
+    frappe.cache.set_value(_plain_video_key(name), 1, expires_in_sec=PLAIN_VIDEO_TTL)
+
+
 def enqueue_display_video(name):
+    if frappe.cache.get_value(_plain_video_key(name)):
+        return
     try:
         frappe.enqueue(
             "photos.utils.formats.build_display_video",
@@ -177,12 +217,16 @@ def enqueue_display_video(name):
 
 
 def build_display_video(name):
-    file = frappe.db.get_value("File", name, ["name", "file_url"], as_dict=True)
-    if not file:
+    file = get_file(name)
+    if not file or display_video(name):
         return
-    target = derived_path(name, ".mp4")
-    partial = target.with_suffix(".part.mp4")
-    transcode(source_path(file), partial, max_height=VIDEO_HEIGHT)
+    with source(file, system=True) as path:
+        if not needs_display_video(path):
+            mark_plain_video(name)
+            return
+        target = derived_path(name, ".mp4")
+        partial = target.with_suffix(".part.mp4")
+        transcode(path, partial, max_height=VIDEO_HEIGHT)
     partial.rename(target)
 
 
@@ -211,9 +255,10 @@ def enqueue_shared_video(name):
 
 
 def build_shared_video(name):
-    file = frappe.db.get_value("File", name, ["name", "file_url"], as_dict=True)
+    file = get_file(name)
     if file:
-        shared_video(source_path(file), name, ".shared.mp4")
+        with source(file, system=True) as path:
+            shared_video(path, name, ".shared.mp4")
 
 
 def transcode(source_file, target_file, start=None, end=None, max_height=None, mute=False, ranges=None):
@@ -279,9 +324,8 @@ def _rotate(frame, rotation):
     return av.VideoFrame.from_ndarray(np.ascontiguousarray(array), format="rgb24").reformat(format="yuv420p")
 
 
-def extract_motion_clip(file):
-    path = source_path(file)
-    if extension(file.file_name) not in ("jpg", "jpeg") or not path.exists():
+def extract_motion_clip(file, path):
+    if extension(file.title) not in ("jpg", "jpeg") or not path.exists():
         return False
     data = path.read_bytes()
     if b"MotionPhoto" not in data and b"MicroVideo" not in data:

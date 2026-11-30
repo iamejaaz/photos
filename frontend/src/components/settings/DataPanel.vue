@@ -80,7 +80,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { Button, Dialog, SettingsBody, SettingsHeader, SettingsRow, TextInput, toast } from 'frappe-ui'
 
-import { initSocket } from '@/apps/drive/socket'
+import { subscribe } from '../../realtime'
 import { accountDeletionStatus, deleteAccount, deleteLibrary } from '../../resources/account'
 import { errorText } from '../../resources/drive'
 import { exportLibrary } from '../../resources/export'
@@ -94,15 +94,13 @@ const pending = ref<string | null>(null)
 accountDeletionStatus().then((status) => (pending.value = status))
 watch(confirm, () => (typed.value = ''))
 
-const socket = initSocket()
 const onDeleted = ({ failed = 0 }: { failed?: number } = {}) => {
   deletingLibrary.value = false
   if (failed) return toast.warning(__('{0} items could not be deleted. Try again.', [failed]))
   toast.success(__('All your photos are deleted'))
   window.location.reload()
 }
-socket?.on('photos_library_deleted', onDeleted)
-onBeforeUnmount(() => socket?.off('photos_library_deleted', onDeleted))
+onBeforeUnmount(subscribe('photos_library_deleted', onDeleted))
 
 async function run() {
   const kind = confirm.value

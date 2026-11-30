@@ -2,7 +2,8 @@ import math
 from datetime import datetime
 
 import frappe
-from suite.drive.utils.files import FileManager, storage_key
+
+from photos import drive
 
 EXIF_IFD = 0x8769
 GPS_IFD = 0x8825
@@ -16,13 +17,13 @@ HASH_SIZE = 16
 
 
 def enqueue_extract(doc, method=None):
-    from photos.utils.formats import is_raw, raw_mime
+    from photos.utils.formats import is_raw
 
-    if not doc.is_folder and not doc.mime_type and is_raw(doc.file_name):
-        doc.db_set({"mime_type": raw_mime(doc.file_name), "file_type": "Image"}, update_modified=False)
-    if frappe.flags.photos_inline_extract:
+    if frappe.flags.photos_inline_extract or doc.kind != "file" or doc.get("is_template"):
         return
-    if doc.is_folder or doc.attached_to_doctype or not (doc.mime_type or "").startswith(("image/", "video/")):
+    if not drive.is_media(doc.mime) and not is_raw(doc.title):
+        return
+    if frappe.db.get_value(drive.NODE, doc.parent_node, "kind") == "document":
         return
     _enqueue(doc.name, enqueue_after_commit=True)
 
@@ -50,46 +51,34 @@ def _enqueue(name, **kwargs):
 
 
 def extract(file_name, commit=False):
+    from photos.utils import formats
+
     if frappe.db.exists("Photo Metadata", file_name):
         return
-    file = frappe.db.get_value(
-        "File",
-        file_name,
-        [
-            "name",
-            "file_name",
-            "file_url",
-            "folder",
-            "owner",
-            "mime_type",
-            "file_size",
-            "file_modified",
-            "creation",
-        ],
-        as_dict=True,
-    )
-    if not file or not file.file_url:
+    file = formats.get_file(file_name)
+    if not file or file.kind != "file" or not file.size:
         return
 
-    path = FileManager().site_folder / storage_key(file.file_url)
     data = {}
-    if path.exists():
-        try:
-            if file.mime_type.startswith("image/"):
-                data = _image_metadata(str(path), file.file_name)
-            elif file.mime_type.startswith("video/"):
-                data = _video_metadata(str(path))
-        except Exception:
-            frappe.log_error(f"Photo metadata extraction failed for {file_name}")
+    with formats.source(file, system=True, missing_ok=True) as path:
+        if path:
+            try:
+                if formats.is_image(file):
+                    data = _image_metadata(str(path), file.title)
+                elif formats.is_video(file):
+                    data = _video_metadata(str(path))
+            except Exception:
+                frappe.log_error(f"Photo metadata extraction failed for {file_name}")
 
-    if not data.get("taken_on"):
-        data.update(taken_on=file.file_modified or file.creation, date_from_file=1)
-    frappe.get_doc({"doctype": "Photo Metadata", "file": file_name, **data}).insert(
-        ignore_permissions=True, ignore_if_duplicate=True
-    )
-    if commit:
-        frappe.db.commit()
-    _prepare_formats(file, path)
+        if not data.get("taken_on"):
+            data.update(taken_on=file.content_modified or file.creation, date_from_file=1)
+        frappe.get_doc({"doctype": "Photo Metadata", "file": file_name, **data}).insert(
+            ignore_permissions=True, ignore_if_duplicate=True
+        )
+        if commit:
+            frappe.db.commit()
+        if path:
+            _prepare_formats(file, path)
     from photos.smart.scan import safe_enrich
 
     safe_enrich(file_name, retry=commit)
@@ -98,16 +87,17 @@ def extract(file_name, commit=False):
 def _prepare_formats(file, path):
     from photos.utils import formats
 
-    if not path.exists():
-        return
     try:
-        if file.mime_type.startswith("video/") and formats.needs_display_video(path):
-            formats.enqueue_display_video(file.name)
-        if file.mime_type.startswith("image/") and formats.extract_motion_clip(file):
+        if formats.is_video(file):
+            if formats.needs_display_video(path):
+                formats.enqueue_display_video(file.name)
+            else:
+                formats.mark_plain_video(file.name)
+        if formats.is_image(file) and formats.extract_motion_clip(file, path):
             frappe.db.set_value("Photo Metadata", file.name, "motion_photo", 1, update_modified=False)
         pair_live_photo(file)
         if formats.needs_view_image(file):
-            formats.view_image(file)
+            formats.view_image(file, path)
     except Exception:
         frappe.log_error(f"Photos could not prepare {file.name}")
 
@@ -122,24 +112,25 @@ def pair_live_photo(file):
 
     from photos.utils.formats import extension
 
-    ext = extension(file.file_name)
+    ext = extension(file.title)
     if ext not in LIVE_IMAGES | LIVE_VIDEOS:
         return
-    stem = PurePosixPath(file.file_name).stem
+    stem = PurePosixPath(file.title).stem
     partners = frappe.get_all(
-        "File",
+        drive.NODE,
         filters={
-            "folder": file.folder,
+            "parent_node": file.parent_node,
             "owner": file.owner,
-            "status": "Active",
+            "state": "Active",
+            "kind": "file",
             "name": ["!=", file.name],
-            "file_name": ["like", f"{stem}.%"],
+            "title": ["like", f"{stem}.%"],
         },
-        fields=["name", "file_name"],
+        fields=["name", "title"],
     )
     for partner in partners:
-        other = extension(partner.file_name)
-        if PurePosixPath(partner.file_name).stem.lower() != stem.lower():
+        other = extension(partner.title)
+        if PurePosixPath(partner.title).stem.lower() != stem.lower():
             continue
         image, video = (file.name, partner.name) if ext in LIVE_IMAGES else (partner.name, file.name)
         if (ext in LIVE_IMAGES) == (other in LIVE_IMAGES) or other not in LIVE_IMAGES | LIVE_VIDEOS:
@@ -238,20 +229,22 @@ def image_hash(image):
 def file_hash(file_name):
     from PIL import Image
 
-    file_url = frappe.db.get_value("File", file_name, "file_url")
-    path = FileManager().site_folder / storage_key(file_url or "")
-    if not file_url or not path.exists():
+    from photos.utils import formats
+
+    file = formats.get_file(file_name)
+    if not file:
         return None
     try:
-        if (frappe.db.get_value("File", file_name, "mime_type") or "").startswith("video/"):
-            import av
+        with formats.source(file, system=True) as path:
+            if formats.is_video(file):
+                import av
 
-            with av.open(str(path)) as container:
-                stream = container.streams.video[0]
-                duration = container.duration / 1_000_000 if container.duration else 0
-                return _video_hash(container, stream, duration)
-        with Image.open(path) as image:
-            return image_hash(image)
+                with av.open(str(path)) as container:
+                    stream = container.streams.video[0]
+                    duration = container.duration / 1_000_000 if container.duration else 0
+                    return _video_hash(container, stream, duration)
+            with Image.open(path) as image:
+                return image_hash(image)
     except Exception:
         return None
 

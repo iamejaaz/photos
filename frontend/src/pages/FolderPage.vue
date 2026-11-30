@@ -30,7 +30,7 @@ import { usePageMeta } from 'frappe-ui'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideFolder from '~icons/lucide/folder'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { type Folder, getFolders } from '../resources/photos'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'

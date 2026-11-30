@@ -9,6 +9,7 @@ import frappe
 import requests
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
+from photos import drive
 from photos.api import albums as album_api
 from photos.api import photos as photos_api
 from photos.utils.library import add_file
@@ -201,13 +202,11 @@ def _albums(uploaded, owners):
     album_api.create_album("City walks", uploaded["mumbai"] + uploaded["bengaluru"])
     _share(manali, priya, write=1)
     _share(manali, rahul)
-    _share(goa, "")
+    _share(goa, "$PUBLIC")
     _share(newyork, "$GENERAL")
     favourites = uploaded["goa"][:3] + uploaded["manali"][:4] + uploaded["newyork"][:2]
     for name in favourites:
-        frappe.get_doc({"doctype": "Drive Favourite", "entity": name, "user": admin}).insert(
-            ignore_permissions=True
-        )
+        drive.set_favourite(name, True)
 
     frappe.set_user(priya)
     paris = album_api.create_album("Paris weekend", uploaded["paris"])
@@ -219,9 +218,9 @@ def _albums(uploaded, owners):
     _share(tokyo, "$GENERAL")
 
 
-def _share(album, user, write=0):
-    file = frappe.get_doc("File", album_api.album_file(album))
-    file.share(user, read=1, write=write, share=write)
+def _share(album, principal, write=0):
+    node = frappe.db.get_value("Photo Album", album, "node")
+    drive.grant(node, principal, drive.MANAGE if write else drive.READ)
 
 
 def _people(sources, work, owner, today):

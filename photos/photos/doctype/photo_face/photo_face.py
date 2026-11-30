@@ -9,4 +9,4 @@ from photos.utils.privacy import PrivateRow
 
 class PhotoFace(PrivateRow, Document):
     def belongs_to(self):
-        return frappe.db.get_value("File", self.file, "owner")
+        return frappe.db.get_value("Drive Node", self.file, "owner")

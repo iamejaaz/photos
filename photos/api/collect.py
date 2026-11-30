@@ -4,9 +4,7 @@ from pathlib import Path
 
 import frappe
 from frappe.rate_limiter import rate_limit
-from suite.drive.api.files import create_folder
-from suite.drive.utils import STATUS_ACTIVE
-
+from photos import drive
 from photos.api.albums import ALBUM, _broadcast, album_access
 
 MAX_SIZE = 100 * 1024 * 1024
@@ -95,12 +93,7 @@ def _guest_uploads_today(album):
 def _upload_folder(album):
     from photos.api.photos import get_upload_folder
 
-    title = f"{frappe.db.get_value(ALBUM, album, 'title')} uploads"
-    parent = get_upload_folder()
-    existing = frappe.db.get_value(
-        "File", {"folder": parent, "file_name": title, "is_folder": 1, "status": STATUS_ACTIVE}, "name"
-    )
-    return existing or create_folder(title, parent).name
+    return drive.ensure_folder(get_upload_folder(), f"{frappe.db.get_value(ALBUM, album, 'title')} uploads")
 
 
 def _looks_valid(content, suffix):

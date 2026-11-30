@@ -1,5 +1,4 @@
 import { mediaSrc } from '../native/mediaUrl'
-import { DRIVE } from './drive'
 import { Photo } from './photos'
 
 const MEDIA = 'photos.api.media'
@@ -15,7 +14,7 @@ export const streamUrl = contentUrl
 export const downloadUrl = (name: string, album?: string) =>
   album
     ? `/api/method/${MEDIA}.content?entity_name=${name}&download=1${inAlbum(album)}`
-    : `/api/method/${DRIVE}.get_file_content?entity_name=${name}&trigger_download=1`
+    : `/api/suite/drive/nodes/${encodeURIComponent(name)}/content?download=1`
 export const liveUrl = (photo: Photo) =>
   photo.live_video
     ? contentUrl(photo.live_video, photo.album)

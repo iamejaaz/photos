@@ -5,9 +5,9 @@ import frappe
 from frappe.rate_limiter import rate_limit
 from frappe.utils import get_datetime
 
+from photos import drive
 from photos.api.albums import can_take
 from photos.smart import places
-from photos.utils.permissions import can_access
 
 METADATA = "Photo Metadata"
 
@@ -19,7 +19,7 @@ def edit_date(files: list[str] | str, taken_on: str | None = None, shift_minutes
         frappe.throw("Pick a date or how much to shift by.")
     for name in names:
         current = frappe.db.get_value(METADATA, name, "taken_on") or frappe.db.get_value(
-            "File", name, "creation"
+            drive.NODE, name, "creation"
         )
         value = get_datetime(taken_on) if taken_on else current + timedelta(minutes=int(shift_minutes))
         frappe.db.set_value(METADATA, name, {"taken_on": value, "date_from_file": 0}, update_modified=False)
@@ -68,7 +68,7 @@ def _writable(files):
 
     names = json.loads(files) if isinstance(files, str) else files
     for name in names:
-        if not can_access(name, "write"):
+        if not drive.can(name, drive.EDIT):
             frappe.throw("You can only edit your own photos.", frappe.PermissionError)
         if not frappe.db.exists(METADATA, name):
             extract(name)
@@ -98,7 +98,7 @@ def trim_video(
         kept = [(max(0.0, float(start or 0)), float(end or 0))]
     if sum(b - a for a, b in kept) < 0.5:
         frappe.throw("Keep at least half a second.")
-    if not can_read(file, None) or not (frappe.db.get_value("File", file, "mime_type") or "").startswith(
+    if not can_read(file, None) or not (frappe.db.get_value(drive.NODE, file, "mime") or "").startswith(
         "video/"
     ):
         frappe.throw("You can only trim videos you can see.", frappe.PermissionError)
@@ -129,15 +129,13 @@ def build_trim(file, start, end, user, mute=0, album=None, ranges=None):
 
     frappe.set_user(user)
     try:
-        source = frappe.db.get_value("File", file, ["name", "file_name", "file_url", "folder"], as_dict=True)
+        source = formats.get_file(file)
         taken = frappe.db.get_value(METADATA, file, "taken_on") or frappe.utils.now_datetime()
-        parent = source.folder if can_access(source.folder, "upload") else None
-        stem = Path(source.file_name).stem
-        with tempfile.TemporaryDirectory() as folder:
+        parent = source.parent_node if drive.can(source.parent_node, drive.UPLOAD) else None
+        stem = Path(source.title).stem
+        with tempfile.TemporaryDirectory() as folder, formats.source(source) as path:
             target = Path(folder) / f"{stem}-trimmed.mp4"
-            formats.transcode(
-                formats.source_path(source), target, start=start, end=end, mute=bool(mute), ranges=ranges
-            )
+            formats.transcode(path, target, start=start, end=end, mute=bool(mute), ranges=ranges)
             name = add_file(target, user, get_datetime(taken) + timedelta(seconds=start), parent)
         if album:
             add_to_album(album, [name])
@@ -160,19 +158,18 @@ def export_frame(file: str, at: float):
     from photos.utils import formats
     from photos.utils.library import add_file
 
-    source = frappe.db.get_value(
-        "File", file, ["name", "file_name", "file_url", "folder", "mime_type"], as_dict=True
-    )
-    if not source or not can_read(file, None) or not (source.mime_type or "").startswith("video/"):
+    source = formats.get_file(file)
+    if not source or not can_read(file, None) or not formats.is_video(source):
         frappe.throw("You can only save frames from videos you can see.", frappe.PermissionError)
     at = max(0.0, float(at))
-    image = formats.video_frame(formats.source_path(source), at)
+    with formats.source(source) as path:
+        image = formats.video_frame(path, at)
     if image is None:
         frappe.throw("Could not read that frame.")
     taken = frappe.db.get_value(METADATA, file, "taken_on") or frappe.utils.now_datetime()
-    parent = source.folder if can_access(source.folder, "upload") else None
+    parent = source.parent_node if drive.can(source.parent_node, drive.UPLOAD) else None
     with tempfile.TemporaryDirectory() as folder:
-        target = Path(folder) / f"{Path(source.file_name).stem}-frame.jpg"
+        target = Path(folder) / f"{Path(source.title).stem}-frame.jpg"
         image.convert("RGB").save(target, "JPEG", quality=92)
         return add_file(target, frappe.session.user, get_datetime(taken) + timedelta(seconds=at), parent)
 
@@ -190,9 +187,9 @@ def create_animation(files: list[str] | str, album: str | None = None):
 
     names = json.loads(files) if isinstance(files, str) else files
     rows = frappe.get_all(
-        "File",
-        filters={"name": ["in", names], "mime_type": ["like", "image/%"]},
-        fields=["name", "file_name", "file_url"],
+        drive.NODE,
+        filters={"name": ["in", names], "kind": "file", "mime": ["like", "image/%"]},
+        fields=["name", "title"],
     )
     if any(not can_read(row.name, album) for row in rows):
         frappe.throw("You don't have access to one of these photos.", frappe.PermissionError)
@@ -211,7 +208,8 @@ def create_animation(files: list[str] | str, album: str | None = None):
     rows.sort(key=lambda row: str(taken.get(row.name) or ""))
     frames = []
     for row in rows:
-        with formats.open_image(formats.source_path(row), row.file_name, 720) as image:
+        system = not drive.can(row.name, drive.READ)
+        with formats.source(row, system) as path, formats.open_image(path, row.title, 720) as image:
             image = image.convert("RGB")
             image.thumbnail((720, 720))
             frames.append(image.copy())

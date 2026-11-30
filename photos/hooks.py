@@ -23,13 +23,8 @@ website_route_rules = [
 ]
 
 doc_events = {
-    "File": {
+    "Drive Node": {
         "after_insert": "photos.utils.metadata.enqueue_extract",
-        "on_update": "photos.utils.cleanup.on_file_update",
-    },
-    "Photo Album": {
-        "on_update": "suite.drive.overrides.file.sync_content_file",
-        "on_trash": "suite.drive.overrides.file.sync_content_file",
     },
     "Personal Data Deletion Request": {
         "on_change": "photos.api.account.after_account_deletion",
@@ -37,15 +32,14 @@ doc_events = {
 }
 
 before_request = [
-    "photos.utils.privacy.install",
     "photos.api.native.set_cors",
     "photos.utils.permissions.block_impersonation",
-    "photos.utils.privacy.guard_file_url",
+    "photos.photos.doctype.photo_album.photo_album.open_album_node",
 ]
-before_job = ["photos.utils.privacy.install"]
 
 scheduler_events = {
     "cron": {"*/10 * * * *": ["photos.api.signups.notify_failed_emails"]},
+    "hourly": ["photos.utils.cleanup.sweep_missing"],
     "daily_long": ["photos.smart.faces.regroup_recent"],
 }
 after_install = ["photos.api.native.ensure_oauth_client", "photos.utils.managers.ensure_role"]
@@ -57,7 +51,7 @@ after_migrate = [
 ]
 
 has_permission = {
-    "Photo Album": "suite.drive.overrides.file.content_has_permission",
+    "Photo Album": "photos.api.albums.album_has_permission",
 }
 
 permission_query_conditions = {
@@ -75,7 +69,7 @@ permission_query_conditions = {
     for doctype in ("Photo Album", "Photo Album Item", "Photo Album Activity")
 }
 
-override_doctype_class = {"File": "photos.utils.privacy.File"}
-
 export_python_type_annotations = True
 require_type_annotated_api_methods = True
+
+streaming_request_paths = ["/api/v2/method/suite.drive.http.routes.upload_chunk"]

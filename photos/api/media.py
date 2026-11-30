@@ -1,16 +1,9 @@
-from io import BytesIO
-
 import frappe
-from suite.drive.api import files as drive
-from suite.drive.utils import STATUS_ACTIVE, STATUS_TRASHED
-from suite.drive.utils.files import FileManager, storage_key
 from werkzeug.utils import send_file
-from werkzeug.wrappers import Response
-from werkzeug.wsgi import wrap_file
 
-from photos.api.albums import album_access, can_read
+from photos import drive
+from photos.api.albums import can_read, can_take
 from photos.utils import formats
-from photos.utils.permissions import can_access
 
 LARGE_THUMBNAIL = 1024
 
@@ -18,56 +11,33 @@ LARGE_THUMBNAIL = 1024
 def _file(entity_name, album):
     if not can_read(entity_name, album):
         frappe.throw("No permission", frappe.PermissionError)
-    file = frappe.db.get_value(
-        "File",
-        entity_name,
-        [
-            "name",
-            "file_name",
-            "file_type",
-            "file_url",
-            "is_folder",
-            "status",
-            "mime_type",
-            "file_size",
-            "owner",
-        ],
-        as_dict=True,
-    )
-    trashed_own = file and file.status == STATUS_TRASHED and file.owner == frappe.session.user
-    if not file or file.is_folder or (file.status != STATUS_ACTIVE and not trashed_own):
+    file = formats.get_file(entity_name)
+    if not file or file.kind != "file":
         frappe.throw("Not found", frappe.DoesNotExistError)
+    direct = drive.can(entity_name, drive.READ)
+    if file.state != "Active" and not direct:
+        frappe.throw("Not found", frappe.DoesNotExistError)
+    file.system = not direct
     return file
 
 
 @frappe.whitelist(allow_guest=True)
 def thumbnail(entity_name: str, album: str | None = None, large: int = 0):
     file = _file(entity_name, album)
-    if file.file_type not in ("Image", "Video"):
+    if not formats.is_image(file) and not formats.is_video(file):
         return ""
-    if int(large or 0) and file.file_type == "Image" and (path := _large_thumbnail(file)):
+    if int(large or 0) and formats.is_image(file) and (path := _large_thumbnail(file)):
         return _send(path, "image/webp")
-    try:
-        stream = FileManager().get_thumbnail(entity_name)
-        data = BytesIO(stream.read())
-        stream.close()
-    except Exception:
-        data = None
-    if not data or not data.getbuffer().nbytes:
-        data = _own_thumbnail(file)
-        if data is None:
-            frappe.throw("No thumbnail", frappe.DoesNotExistError)
-    response = Response(wrap_file(frappe.request.environ, data), direct_passthrough=True)
-    response.headers.set("Content-Type", "image/webp")
-    response.headers.set("Cache-Control", "private, max-age=3600")
-    return response
+    path = _own_thumbnail(file)
+    if path is None:
+        frappe.throw("No thumbnail", frappe.DoesNotExistError)
+    return _send(path, "image/webp")
 
 
 @frappe.whitelist(allow_guest=True)
 def content(entity_name: str, album: str | None = None, download: int = 0, display: int = 0, motion: int = 0):
     file = _file(entity_name, album)
-    manager = FileManager()
-    view_only = bool(album) and not can_access(entity_name, "read") and not album_access(album)["download"]
+    view_only = bool(album) and not can_take(entity_name, album)
     if int(motion or 0):
         clip = formats.derived_path(file.name, ".motion.mp4")
         if not clip.exists():
@@ -76,12 +46,12 @@ def content(entity_name: str, album: str | None = None, download: int = 0, displ
             clip = formats.shared_video(clip, file.name, ".motion.shared.mp4")
         return _send(clip, "video/mp4")
     if int(download or 0):
-        if not can_access(entity_name, "read") and not album_access(album)["download"]:
+        if not can_take(entity_name, album):
             frappe.throw("Downloads are turned off for this album.", frappe.PermissionError)
-        return drive._serve_resumable(manager, formats.source_key(file), file.file_name, file.mime_type)
-    if view_only and file.file_type == "Image":
-        return _preview(manager, file)
-    if view_only and (file.mime_type or "").startswith("video/"):
+        return drive.stream(file.name, as_attachment=True, system=file.system)
+    if view_only and formats.is_image(file):
+        return _preview(file)
+    if view_only and formats.is_video(file):
         if (clip := formats.derived_path(file.name, ".shared.mp4")).exists():
             return _send(clip, "video/mp4")
         formats.enqueue_shared_video(file.name)
@@ -91,25 +61,11 @@ def content(entity_name: str, album: str | None = None, download: int = 0, displ
             return _send(formats.display_image(file), "image/jpeg")
         if int(display) == 1 and formats.needs_view_image(file):
             return _send(formats.view_image(file), "image/webp")
-        if (file.mime_type or "").startswith("video/"):
+        if formats.is_video(file):
             if clip := formats.display_video(file.name):
                 return _send(clip, "video/mp4")
-            if formats.needs_display_video(formats.source_path(file)):
-                formats.enqueue_display_video(file.name)
-    mimetype = file.mime_type if _inline(file.mime_type) else "application/octet-stream"
-    if file.status == STATUS_TRASHED:
-        return _send(formats.source_path(file), mimetype)
-    return _private(
-        send_file(
-            manager.get_file(file),
-            mimetype=mimetype,
-            as_attachment=mimetype != file.mime_type,
-            conditional=True,
-            max_age=3600,
-            download_name=file.file_name,
-            environ=frappe.request.environ,
-        )
-    )
+            formats.enqueue_display_video(file.name)
+    return _private(drive.stream(file.name, as_attachment=not _inline(file.mime), system=file.system))
 
 
 def _inline(mimetype):
@@ -132,9 +88,10 @@ def _large_thumbnail(file):
     target = formats.derived_path(file.name, ".thumb-large.webp")
     if not target.exists():
         try:
-            image = formats.open_image(formats.source_path(file), file.file_name, LARGE_THUMBNAIL)
-            image.thumbnail((LARGE_THUMBNAIL, LARGE_THUMBNAIL))
-            formats.save_image(image.convert("RGB"), target, "WEBP", quality=80)
+            with formats.source(file) as path:
+                image = formats.open_image(path, file.title, LARGE_THUMBNAIL)
+                image.thumbnail((LARGE_THUMBNAIL, LARGE_THUMBNAIL))
+                formats.save_image(image.convert("RGB"), target, "WEBP", quality=80)
         except Exception:
             return None
     return target
@@ -144,33 +101,34 @@ def _own_thumbnail(file):
     target = formats.derived_path(file.name, ".thumb.webp")
     if not target.exists():
         try:
-            image = (
-                _first_frame(file)
-                if file.file_type == "Video"
-                else formats.open_image(formats.source_path(file), file.file_name, 512)
-            )
+            with formats.source(file) as path:
+                image = (
+                    _first_frame(path)
+                    if formats.is_video(file)
+                    else formats.open_image(path, file.title, 512)
+                )
+                image.thumbnail((512, 512))
+                formats.save_image(image.convert("RGB"), target, "WEBP", quality=80)
         except Exception:
             frappe.log_error(f"Photos could not make a thumbnail for {file.name}")
             return None
-        image.thumbnail((512, 512))
-        formats.save_image(image.convert("RGB"), target, "WEBP", quality=80)
-    return BytesIO(target.read_bytes())
+    return target
 
 
-def _first_frame(file):
+def _first_frame(path):
     import av
 
-    with av.open(str(formats.source_path(file))) as container:
+    with av.open(str(path)) as container:
         frame = next(container.decode(video=0))
         rotation = getattr(frame, "rotation", 0) or 0
         image = frame.to_image()
     return image.rotate(rotation, expand=True) if rotation else image
 
 
-def _preview(manager, file, size=1600):
+def _preview(file, size=1600):
     target = formats.derived_path(file.name, ".preview.jpg")
     if not target.exists():
-        with formats.open_image(formats.source_path(file), file.file_name, size) as image:
+        with formats.source(file) as path, formats.open_image(path, file.title, size) as image:
             image.thumbnail((size, size))
             formats.save_image(image.convert("RGB"), target, "JPEG", quality=85)
     return _private(send_file(str(target), mimetype="image/jpeg", conditional=True, environ=frappe.request.environ))

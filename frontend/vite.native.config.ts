@@ -32,7 +32,6 @@ export default defineConfig({
   ],
   resolve: {
     alias: [
-      { find: /^@\/apps\/drive\/socket$/, replacement: path.resolve(__dirname, 'src/native/socket.ts') },
       { find: /^@\/router$/, replacement: path.resolve(__dirname, 'src/router.ts') },
       { find: '@', replacement: suiteSrc },
       { find: 'tailwind.config.js', replacement: path.resolve(__dirname, 'tailwind.config.js') },

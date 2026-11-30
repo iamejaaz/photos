@@ -149,7 +149,7 @@ import LucideCompass from '~icons/lucide/compass'
 import LucideUpload from '~icons/lucide/upload'
 import LucidePlay from '~icons/lucide/play'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
 import { type Person, getPeople } from '../resources/people'
 import { type Place, getExplore, getPlaces } from '../resources/photos'

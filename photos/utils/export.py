@@ -1,6 +1,6 @@
 import io
 import json
-import secrets
+import shutil
 import tempfile
 import time
 import zipfile
@@ -8,10 +8,12 @@ from pathlib import Path, PurePosixPath
 
 import frappe
 from frappe.utils import now_datetime
-from suite.drive.utils.files import FileManager, storage_key
+
+from photos import drive
 
 JPEG = {".jpg", ".jpeg"}
 PROGRESS_SECONDS = 1
+DOWNLOAD_TTL = 60 * 60
 
 
 STALE_SECONDS = 30 * 60
@@ -40,7 +42,7 @@ def running(user):
 def build_export(user, files, title, by_album=None, export_id=None):
     frappe.set_user(user)
     try:
-        token, file_name = _build(user, files, title, by_album, export_id)
+        url, file_name = _build(user, files, title, by_album, export_id)
     except Exception as error:
         frappe.log_error("Photos export failed")
         _finish(user, export_id)
@@ -48,7 +50,7 @@ def build_export(user, files, title, by_album=None, export_id=None):
         return
     _finish(user, export_id)
     frappe.publish_realtime(
-        "photos-export-ready", {"id": export_id, "token": token, "title": file_name}, user=user
+        "photos-export-ready", {"id": export_id, "url": url, "title": file_name}, user=user
     )
 
 
@@ -58,7 +60,8 @@ def _finish(user, export_id):
 
 
 def _build(user, files, title, by_album, export_id=None):
-    from suite.drive.api.files import ARCHIVE_DIR, DOWNLOAD_TTL, _download_cache_key
+    from frappe.storage.blob import put_blob
+    from frappe.storage.url import signed_url_for_blob
 
     from photos.utils.library import safe_name
 
@@ -66,38 +69,25 @@ def _build(user, files, title, by_album, export_id=None):
     by_album = by_album and safe_name(by_album, "Album")
     rows = frappe.db.sql(
         """
-        select file.name, file.file_name, file.file_url,
-            coalesce(meta.taken_on, file.file_modified, file.creation) as taken,
+        select node.name, node.title,
+            coalesce(meta.taken_on, node.content_modified, node.creation) as taken,
             meta.latitude, meta.longitude, meta.description
-        from `tabFile` file left join `tabPhoto Metadata` meta on meta.file = file.name
-        where file.name in %(files)s and file.status = 'Active' and file.is_folder = 0
+        from `tabDrive Node` node left join `tabPhoto Metadata` meta on meta.file = node.name
+        where node.name in %(files)s and node.state = 'Active' and node.kind = 'file'
         """,
         {"files": files or [""]},
         as_dict=True,
     )
-    manager = FileManager()
-    token = secrets.token_urlsafe(24)
-    if manager.s3_enabled:
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / "export.zip"
-            _write_zip(target, manager, rows, user, by_album, export_id, file_name)
-            key, size = f".drive-downloads/{token}.zip", target.stat().st_size
-            manager.conn.upload_file(str(target), manager.bucket, key)
-    else:
-        key = f"{ARCHIVE_DIR}/{token}.zip"
-        target = manager.site_folder / key
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _write_zip(target, manager, rows, user, by_album, export_id, file_name)
-        size = target.stat().st_size
-    frappe.cache.set_value(
-        _download_cache_key(token),
-        {"status": "ready", "owner": user, "key": key, "file_name": file_name, "size": size},
-        expires_in_sec=DOWNLOAD_TTL,
-    )
-    return token, file_name
+    with tempfile.TemporaryDirectory() as folder:
+        target = Path(folder) / "export.zip"
+        _write_zip(target, rows, user, by_album, export_id, file_name)
+        with open(target, "rb") as handle:
+            blob = put_blob(handle, is_private=True, filename=file_name)
+    frappe.db.commit()
+    return signed_url_for_blob(blob, file_name, DOWNLOAD_TTL, as_attachment=True), file_name
 
 
-def _write_zip(target, manager, rows, user, by_album, export_id, file_name):
+def _write_zip(target, rows, user, by_album, export_id, file_name):
     from photos.utils.library import safe_name
 
     used = set()
@@ -114,19 +104,20 @@ def _write_zip(target, manager, rows, user, by_album, export_id, file_name):
                     {"id": export_id, "done": done, "total": len(rows)},
                     user=user,
                 )
-            if not row.file_url:
-                continue
             folder_name = by_album or str(row.taken.year)
-            arcname = _unique(f"{folder_name}/{safe_name(row.file_name, row.name)}", used)
+            arcname = _unique(f"{folder_name}/{safe_name(row.title, row.name)}", used)
             info = zipfile.ZipInfo(arcname, date_time=row.taken.timetuple()[:6])
             try:
-                if PurePosixPath(row.file_name).suffix.lower() in JPEG:
-                    archive.writestr(info, with_metadata(b"".join(manager.iter_blocks(row)), row))
+                if PurePosixPath(row.title).suffix.lower() in JPEG:
+                    archive.writestr(info, with_metadata(drive.read_bytes(row.name, system=True), row))
                 else:
-                    with archive.open(info, "w", force_zip64=True) as entry:
-                        for block in manager.iter_blocks(row):
-                            entry.write(block)
-            except FileNotFoundError:
+                    with (
+                        drive.local_copy(row.name, system=True) as path,
+                        open(path, "rb") as source,
+                        archive.open(info, "w", force_zip64=True) as entry,
+                    ):
+                        shutil.copyfileobj(source, entry, 1024 * 1024)
+            except drive.DriveError:
                 continue
             albums[row.name] = arcname
         if not by_album:

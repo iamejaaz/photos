@@ -241,7 +241,7 @@ import LucideShare2 from '~icons/lucide/share-2'
 import LucideScanFace from '~icons/lucide/scan-face'
 
 import { useSessionStore } from '@/boot/session'
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
 import {
   ALBUM_PHOTOS,

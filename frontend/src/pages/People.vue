@@ -78,7 +78,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useIntersectionObserver } from '@vueuse/core'
 import { Button, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import { type Person, getPeople, mergePeople, mergeSuggestions, notSamePeople } from '../resources/people'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'

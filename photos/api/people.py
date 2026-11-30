@@ -4,7 +4,7 @@ from io import BytesIO
 import frappe
 from werkzeug.wrappers import Response
 
-from photos.api.photos import Face, File, media_query, page
+from photos.api.photos import Face, Node, media_query, page
 from photos.smart import faces as engine
 from photos.utils import auto_albums
 from photos.utils.permissions import can_access
@@ -60,10 +60,10 @@ def _with_active_photos(rows):
         """
         select face.person, face.file, face.name, face.score
         from `tabPhoto Face` face
-        join `tabFile` file on file.name = face.file
-        where face.person in %(people)s and file.status = 'Active' and ifnull(face.not_a_face, 0) = 0
+        join `tabDrive Node` node on node.name = face.file
+        where face.person in %(people)s and node.state = 'Active' and ifnull(face.not_a_face, 0) = 0
             and not exists (
-                select 1 from `tabPhoto Hidden` hidden where hidden.file = face.file and hidden.user = file.owner
+                select 1 from `tabPhoto Hidden` hidden where hidden.file = face.file and hidden.user = node.owner
             )
         """,
         {"people": [row.name for row in rows]},
@@ -87,7 +87,7 @@ def _with_active_photos(rows):
 def person_photos(person: str, start: int = 0, limit: int | None = None):
     _own(person)
     files = frappe.qb.from_(Face).select(Face.file).where(Face.person == person)
-    return page(media_query(archived=None).where(File.name.isin(files)), start, limit)
+    return page(media_query(archived=None).where(Node.name.isin(files)), start, limit)
 
 
 @frappe.whitelist()
@@ -196,10 +196,10 @@ def person_faces(person: str, limit: int = 300):
     return frappe.db.sql(
         """
         select face.name, face.file from `tabPhoto Face` face
-        join `tabFile` file on file.name = face.file
-        where face.person = %(person)s and file.status = 'Active' and ifnull(face.not_a_face, 0) = 0
+        join `tabDrive Node` node on node.name = face.file
+        where face.person = %(person)s and node.state = 'Active' and ifnull(face.not_a_face, 0) = 0
             and not exists (
-                select 1 from `tabPhoto Hidden` hidden where hidden.file = face.file and hidden.user = file.owner
+                select 1 from `tabPhoto Hidden` hidden where hidden.file = face.file and hidden.user = node.owner
             )
         order by face.width * face.height * face.score desc
         limit %(limit)s

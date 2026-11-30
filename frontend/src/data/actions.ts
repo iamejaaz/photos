@@ -1,6 +1,6 @@
 import { toast } from 'frappe-ui'
 import { type Photo, setArchived } from '../resources/photos'
-import { deleteForever, setFavourite, toggleTrash } from '../resources/drive'
+import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
 import { downloadUrl } from '../resources/media'
 import { setHidden } from '../resources/hidden'
 import { undoMerge } from '../resources/people'
@@ -113,16 +113,16 @@ async function attempt(work: () => Promise<unknown>, message: string) {
   }
 }
 export async function trash(names: string[]) {
-  if (!(await attempt(() => toggleTrash(names), __('Could not move to trash. Try again.')))) return false
+  if (!(await attempt(() => trashNodes(names), __('Could not move to trash. Try again.')))) return false
   removeWithUndo(
     'trash',
     names,
     (count) => countLabel('Moved to trash', '{0} items moved to trash', count),
-    toggleTrash,
+    restoreNodes,
   )
 }
 export async function restore(names: string[]) {
-  if (!(await attempt(() => toggleTrash(names), __('Could not restore. Try again.')))) return false
+  if (!(await attempt(() => restoreNodes(names), __('Could not restore. Try again.')))) return false
   dropFromFeed(names)
   notifyUploaded()
   toast.success(countLabel('Restored', '{0} items restored', names.length))

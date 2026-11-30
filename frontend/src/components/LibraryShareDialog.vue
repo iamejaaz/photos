@@ -1,22 +1,19 @@
-<template>
-  <ShareDialog v-if="folder && libraryShare.open" v-model="libraryShare.open" :file="folder" />
-</template>
-
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { watch } from 'vue'
 
-import { ShareDialog } from '@/apps/drive/sdk'
-import { folderLink, getLibraryFolder } from '../resources/photos'
+import { useDriveDialogs } from '@/apps/drive'
+import { getLibraryFolder } from '../resources/photos'
 import { libraryShare } from '../data/dialogs'
 
-const folder = ref<Record<string, unknown> | null>(null)
+const dialogs = useDriveDialogs()
 
 watch(
   () => libraryShare.open,
   async (open) => {
-    if (!open || folder.value) return
+    if (!open) return
     const library = await getLibraryFolder()
-    folder.value = { ...library, file_type: 'Link', file_url: folderLink(String(library.name)) }
+    await dialogs.share(String(library.name))
+    libraryShare.open = false
   },
 )
 </script>

@@ -26,8 +26,13 @@ final class BackupClient {
         Rejected(String message) { super(message); }
     }
 
-    static final class Refused extends IOException {
+    static class Refused extends IOException {
         Refused(String message) { super(message); }
+    }
+
+    static final class Conflict extends Refused {
+        final String freeTitle;
+        Conflict(String message, String freeTitle) { super(message); this.freeTitle = freeTitle; }
     }
 
     static final class Dropped extends IOException {
@@ -135,44 +140,112 @@ final class BackupClient {
         return missing == null || missing.length() > 0;
     }
 
+    private static final String DRIVE = "/api/suite/drive/";
+    private static final String JSON = "application/json";
+    private static final long CHUNK_BYTES = 16L * 1024 * 1024;
+
     private String uploadOnce(String parent, String name, String mime, long size, long modified, String sha1, ChunkSource source) throws IOException {
-        long chunkSize = 20L * 1024 * 1024;
-        int total = (int) Math.max(1, (size + chunkSize - 1) / chunkSize);
-        String uuid = UUID.randomUUID().toString();
-        String result = null;
-        for (int index = 0; index < total; index++) {
-            long offset = index * chunkSize;
-            byte[] chunk = source.read(offset, (int) Math.min(chunkSize, size - offset));
-            Multipart form = new Multipart();
-            form.field("parent", parent).field("uuid", uuid).field("total_file_size", String.valueOf(size))
-                .field("file_modified", String.valueOf(modified)).field("chunk_index", String.valueOf(index))
-                .field("total_chunk_count", String.valueOf(total)).field("chunk_byte_offset", String.valueOf(offset))
-                .field("sha1", sha1).file("file", name, mime, chunk);
-            JSONObject response = sendChunk(form);
-            JSONObject message = response.optJSONObject("message");
-            if (message != null) result = message.optString("name", result);
+        JSONObject open = new JSONObject();
+        put(open, "parent_node", parent);
+        put(open, "size", size);
+        if (mime != null && !mime.isEmpty()) put(open, "mime", mime);
+        String title = name;
+        JSONObject session;
+        try {
+            session = openUpload(open, title);
+        } catch (Conflict e) {
+            if (e.freeTitle == null) throw e;
+            title = e.freeTitle;
+            session = openUpload(open, title);
         }
-        if (result == null) throw new IOException("Upload did not return a file");
+        String id = session.optString("upload_id", "");
+        if (id.isEmpty()) throw new IOException("The site did not start the upload");
+        String path = DRIVE + "uploads/" + encode(id);
+        if ("direct".equals(session.optString("mode"))) sendDirect(session, title, mime, size, source);
+        else {
+            long offset = 0;
+            while (offset < size) {
+                byte[] chunk = source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset));
+                long received = data(call("PUT", path + "/chunk?offset=" + offset, chunk, "application/octet-stream")).optLong("received", -1);
+                if (received <= offset || received > size) throw new IOException("The site lost part of the upload");
+                offset = received;
+            }
+        }
+        JSONObject finish = new JSONObject();
+        put(finish, "parent_node", parent);
+        if (modified > 0) put(finish, "content_modified", isoTime(modified));
+        JSONObject node;
+        try {
+            node = finishUpload(path, finish, title);
+        } catch (Conflict e) {
+            if (e.freeTitle == null) throw e;
+            node = finishUpload(path, finish, e.freeTitle);
+        }
+        String result = node.optString("name", "");
+        if (result.isEmpty()) throw new IOException("Upload did not return a file");
         return result;
     }
 
-    private static final String PHOTOS_UPLOAD = "/api/method/photos.api.backup.upload";
-    private static final String DRIVE_UPLOAD = "/api/method/suite.drive.api.files.upload_file";
-    private volatile boolean olderSite;
+    private JSONObject openUpload(JSONObject open, String filename) throws IOException {
+        put(open, "filename", filename);
+        return data(call("POST", DRIVE + "uploads", open.toString(), JSON));
+    }
 
-    private JSONObject sendChunk(Multipart form) throws IOException {
-        if (!olderSite) {
-            try {
-                return call("POST", PHOTOS_UPLOAD, form.body(), form.contentType());
-            } catch (Rejected e) {
-                String message = e.getMessage();
-                if (message == null || !(message.contains("has no attribute 'upload'") || message.contains("Method not found"))) throw e;
-                olderSite = true;
+    private JSONObject finishUpload(String path, JSONObject finish, String title) throws IOException {
+        put(finish, "title", title);
+        return data(call("POST", path + "/finish", finish.toString(), JSON));
+    }
+
+    private void sendDirect(JSONObject session, String name, String mime, long size, ChunkSource source) throws IOException {
+        JSONObject fields = session.optJSONObject("fields");
+        String boundary = "photos" + UUID.randomUUID().toString().replace("-", "");
+        ByteArrayOutputStream head = new ByteArrayOutputStream();
+        if (fields != null) {
+            java.util.Iterator<String> keys = fields.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                writeText(head, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + fields.optString(key) + "\r\n");
             }
         }
-        synchronized (DRIVE_UPLOAD) {
-            return call("POST", DRIVE_UPLOAD, form.body(), form.contentType());
+        String type = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
+        writeText(head, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name.replace("\"", "") + "\"\r\nContent-Type: " + type + "\r\n\r\n");
+        byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection connection = (HttpURLConnection) new URL(session.optString("url")).openConnection();
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(20_000);
+        connection.setReadTimeout(120_000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        connection.setFixedLengthStreamingMode(head.size() + size + tail.length);
+        try (OutputStream out = connection.getOutputStream()) {
+            head.writeTo(out);
+            for (long offset = 0; offset < size; offset += CHUNK_BYTES) out.write(source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset)));
+            out.write(tail);
         }
+        Response response = Response.read(connection);
+        if (response.status >= 500) throw new ServerError(response.status);
+        if (response.status >= 300) throw new Refused("Storage refused the file");
+    }
+
+    private static void writeText(ByteArrayOutputStream out, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        out.write(bytes, 0, bytes.length);
+    }
+
+    private static void put(JSONObject object, String key, Object value) throws IOException {
+        try { object.put(key, value); } catch (JSONException e) { throw new IOException(e); }
+    }
+
+    private static JSONObject data(JSONObject response) throws IOException {
+        JSONObject data = response.optJSONObject("data");
+        if (data == null) throw new IOException("The site sent an unexpected answer");
+        return data;
+    }
+
+    private static String isoTime(long millis) {
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format.format(new java.util.Date(millis));
     }
 
     interface ChunkSource { byte[] read(long offset, int length) throws IOException; }
@@ -186,6 +259,7 @@ final class BackupClient {
         }
         if (response.status == 400 || response.status == 413 || response.status == 415 || response.status == 417) throw new Rejected(serverMessage(response));
         if (response.status >= 500) throw new ServerError(response.status);
+        if (response.status == 409) throw new Conflict(serverMessage(response), freeTitle(response));
         if (response.status >= 400) throw new Refused(serverMessage(response));
         try { return new JSONObject(response.body.isEmpty() ? "{}" : response.body); } catch (JSONException e) { throw new IOException(e); }
     }
@@ -263,7 +337,24 @@ final class BackupClient {
         }
     }
 
+    private static JSONObject firstError(Response response) {
+        try {
+            JSONArray errors = new JSONObject(response.body).optJSONArray("errors");
+            return errors == null ? null : errors.optJSONObject(0);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    private static String freeTitle(Response response) {
+        JSONObject error = firstError(response);
+        String title = error == null ? "" : error.optString("free_title", "");
+        return title.isEmpty() ? null : title;
+    }
+
     private static String serverMessage(Response response) {
+        JSONObject error = firstError(response);
+        if (error != null && !error.optString("message", "").isEmpty()) return error.optString("message");
         try {
             JSONObject data = new JSONObject(response.body);
             String messages = data.optString("_server_messages", "");
@@ -291,26 +382,5 @@ final class BackupClient {
             connection.disconnect();
             return new Response(status, out.toString(StandardCharsets.UTF_8.name()));
         }
-    }
-
-    private static final class Multipart {
-        private final String boundary = "photos" + UUID.randomUUID().toString().replace("-", "");
-        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
-
-        Multipart field(String name, String value) {
-            write("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n");
-            return this;
-        }
-
-        Multipart file(String name, String fileName, String mime, byte[] data) {
-            write("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"; filename=\"" + fileName.replace("\"", "") + "\"\r\nContent-Type: " + mime + "\r\n\r\n");
-            out.write(data, 0, data.length);
-            write("\r\n");
-            return this;
-        }
-
-        byte[] body() { write("--" + boundary + "--\r\n"); return out.toByteArray(); }
-        String contentType() { return "multipart/form-data; boundary=" + boundary; }
-        private void write(String text) { byte[] bytes = text.getBytes(StandardCharsets.UTF_8); out.write(bytes, 0, bytes.length); }
     }
 }

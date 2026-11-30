@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
-import { configureFrappeUI } from '@/boot/config'
+import '@/boot/config'
 import { getSessionUser, userResource } from '@/boot/session'
 import { translationPlugin } from '@/boot/translation'
 import App from './App.vue'
@@ -10,7 +10,6 @@ import { watchProblems } from './data/problems'
 import router from './router'
 import { animatePageChanges } from './pageTransitions'
 
-configureFrappeUI()
 retryFailedImages()
 watchProblems()
 if (getSessionUser()) userResource.fetch()

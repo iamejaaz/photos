@@ -33,7 +33,7 @@ import { useRouter } from 'vue-router'
 import { Button, LoadingIndicator, PageHeader, usePageMeta } from 'frappe-ui'
 import LucideArrowLeft from '~icons/lucide/arrow-left'
 
-import { appPageMeta } from '@/utils/documentTitle'
+import { appPageMeta } from '@/platform/page-meta'
 import ListRow from '../components/ListRow.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import { useSettingsSections } from '../components/settings/sections'

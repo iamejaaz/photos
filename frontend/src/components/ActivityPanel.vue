@@ -70,7 +70,7 @@ import LucideSendHorizontal from '~icons/lucide/send-horizontal'
 import LucideTrash2 from '~icons/lucide/trash-2'
 import LucideX from '~icons/lucide/x'
 
-import { initSocket } from '@/apps/drive/socket'
+import { subscribe } from '../realtime'
 import { useSessionStore } from '@/boot/session'
 import { type Activity, addComment, deleteActivity, getActivity } from '../resources/albums'
 import { mediaUrl, thumbnailUrl } from '../resources/media'
@@ -115,9 +115,8 @@ async function remove(name: string) {
 }
 
 const onActivity = (data: { album: string }) => data.album === props.album && refresh()
-const socket = loggedIn.value ? initSocket() : null
-socket?.on('photos-album-activity', onActivity)
-onBeforeUnmount(() => socket?.off('photos-album-activity', onActivity))
+const unsubscribe = loggedIn.value ? subscribe('photos-album-activity', onActivity) : null
+onBeforeUnmount(() => unsubscribe?.())
 
 defineExpose({ refresh })
 </script>

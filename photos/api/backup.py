@@ -5,28 +5,13 @@ from contextlib import contextmanager
 import frappe
 from frappe.rate_limiter import rate_limit
 from frappe.utils import cint
+from pypika import Criterion
 
+from photos import drive
 from photos.utils.permissions import can_access
 
 SOURCE = "device:{}"
 SAVE_LOCK_SECONDS = 300
-
-
-@frappe.whitelist(methods=["POST"])
-def upload(
-    total_file_size: int = 0, file_modified: int | None = None, parent: str | None = None, sha1: str | None = None
-):
-    from suite.drive.api.files import upload_file
-
-    form = frappe.form_dict
-    if cint(form.chunk_index) + 1 < cint(form.total_chunk_count or 1):
-        return upload_file(total_file_size=total_file_size, file_modified=file_modified, parent=parent)
-    with _saving():
-        drive_file = upload_file(total_file_size=total_file_size, file_modified=file_modified, parent=parent)
-        if drive_file and sha1 and len(sha1) == 40:
-            frappe.db.commit()
-            _mark(drive_file.get("name"), sha1)
-        return drive_file
 
 
 @contextmanager
@@ -52,10 +37,10 @@ def missing(hashes: list[str] | str):
         frappe.db.sql_list(
             """
             select meta.source from `tabPhoto Metadata` meta
-            join `tabFile` file on file.name = meta.file
-            where meta.owner = %(user)s and file.status = 'Active' and meta.source in %(sources)s
+            join `tabDrive Node` node on node.name = meta.file
+            where node.root = %(root)s and node.state = 'Active' and meta.source in %(sources)s
             """,
-            {"user": frappe.session.user, "sources": [SOURCE.format(h) for h in hashes]},
+            {"root": _root(), "sources": [SOURCE.format(h) for h in hashes]},
         )
     )
     return [h for h in hashes if SOURCE.format(h) not in found]
@@ -70,16 +55,16 @@ def backed_up(files: list | str):
             wanted.setdefault((entry[0], cint(entry[1])), []).append(index)
     if not wanted:
         return []
-    File = frappe.qb.DocType("File")
+    Node = frappe.qb.DocType(drive.NODE)
     Metadata = frappe.qb.DocType("Photo Metadata")
     rows = (
-        frappe.qb.from_(File)
+        frappe.qb.from_(Node)
         .join(Metadata)
-        .on(Metadata.file == File.name)
-        .select(File.file_name, File.file_size)
-        .where(File.owner == frappe.session.user)
+        .on(Metadata.file == Node.name)
+        .select(Node.title, Node.size)
+        .where(Node.root == _root())
         .where(Metadata.source.like(SOURCE.format("%")))
-        .where(File.file_name.isin(list({name for name, _size in wanted})))
+        .where(Node.title.isin(list({name for name, _size in wanted})))
         .run()
     )
     return sorted(index for row in rows for index in wanted.get((row[0], cint(row[1])), []))
@@ -89,36 +74,37 @@ RECENT_DAYS = 7
 FINGERPRINT_LIMIT = 200
 
 
-def _fingerprint_recent_uploads(user):
-    from suite.drive.utils.files import FileManager, storage_key
+def _root(user=None):
+    return drive.personal_root(user, create=False) or ""
 
+
+def _fingerprint_recent_uploads(user):
     from photos.utils.metadata import extract
 
-    File = frappe.qb.DocType("File")
+    Node = frappe.qb.DocType(drive.NODE)
     Metadata = frappe.qb.DocType("Photo Metadata")
     rows = (
-        frappe.qb.from_(File)
+        frappe.qb.from_(Node)
         .left_join(Metadata)
-        .on(Metadata.file == File.name)
-        .select(File.name, File.file_url, Metadata.name.as_("metadata"))
-        .where(File.owner == user)
-        .where(File.status == "Active")
-        .where(File.is_folder == 0)
-        .where(File.mime_type.like("image/%") | File.mime_type.like("video/%"))
-        .where(File.creation > frappe.utils.add_days(frappe.utils.now_datetime(), -RECENT_DAYS))
+        .on(Metadata.file == Node.name)
+        .select(Node.name, Metadata.name.as_("metadata"))
+        .where(Node.root == _root(user))
+        .where(Node.state == "Active")
+        .where(Node.kind == "file")
+        .where(Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES]))
+        .where(Node.creation > frappe.utils.add_days(frappe.utils.now_datetime(), -RECENT_DAYS))
         .where(Metadata.source.isnull())
         .limit(FINGERPRINT_LIMIT)
         .run(as_dict=True)
     )
-    site_folder = FileManager().site_folder
     for row in rows:
-        path = site_folder / storage_key(row.file_url or "").lstrip("/")
-        if not row.file_url or not path.is_file():
-            continue
         digest = hashlib.sha1()
-        with path.open("rb") as stream:
-            for block in iter(lambda: stream.read(1 << 20), b""):
-                digest.update(block)
+        try:
+            with drive.local_copy(row.name) as path, path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1 << 20), b""):
+                    digest.update(block)
+        except drive.DriveError:
+            continue
         try:
             with _saving():
                 if not row.metadata:
@@ -139,8 +125,8 @@ def _fingerprint_recent_uploads(user):
 
 @frappe.whitelist(methods=["POST"])
 def mark(file: str, sha1: str):
-    owner = frappe.db.get_value("File", file, "owner")
-    if owner != frappe.session.user or not can_access(file, "write"):
+    root = frappe.db.get_value(drive.NODE, file, "root")
+    if not root or root != _root() or not can_access(file, "write"):
         frappe.throw("You can only mark your own uploads.", frappe.PermissionError)
     with _saving():
         _mark(file, sha1)
@@ -162,7 +148,7 @@ def _mark(file, sha1):
             {
                 "doctype": "Photo Metadata",
                 "file": file,
-                "taken_on": frappe.db.get_value("File", file, "creation"),
+                "taken_on": frappe.db.get_value(drive.NODE, file, "creation"),
                 "date_from_file": 1,
             }
         ).insert(ignore_permissions=True, ignore_if_duplicate=True)
@@ -204,6 +190,4 @@ def device_token():
 
 @frappe.whitelist(methods=["POST"])
 def upload_folder():
-    from photos.api.photos import get_upload_folder
-
-    return get_upload_folder()
+    return drive.library_folder()

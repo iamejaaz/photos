@@ -1,7 +1,7 @@
 import frappe
-from suite.drive.utils.files import FileManager, storage_key
 
 from photos.smart import clip, faces, places, text, things
+from photos.utils import formats
 
 
 def safe_enrich(name, retry=False):
@@ -56,20 +56,20 @@ def enrich(file_name):
 def _preview(file_name, size=512):
     from PIL import Image, ImageOps
 
-    from photos.utils.formats import upright
-
-    file = frappe.db.get_value("File", file_name, ["file_url", "mime_type"], as_dict=True)
-    path = FileManager().site_folder / storage_key(file.file_url or "") if file else None
-    if not path or not path.exists():
+    file = formats.get_file(file_name)
+    if not file:
         return None
     try:
-        if (file.mime_type or "").startswith("video/"):
-            frames = list(faces._video_frames(path))
-            return frames[len(frames) // 2][1] if frames else None
-        with Image.open(path) as image:
-            image = upright(image)
-            image.thumbnail((size, size))
-            return image.convert("RGB")
+        with formats.source(file, system=True, missing_ok=True) as path:
+            if not path:
+                return None
+            if formats.is_video(file):
+                frames = list(faces._video_frames(path))
+                return frames[len(frames) // 2][1] if frames else None
+            with Image.open(path) as image:
+                image = formats.upright(image)
+                image.thumbnail((size, size))
+                return image.convert("RGB")
     except Exception:
         frappe.log_error(f"Photos could not read {file_name}")
         return None

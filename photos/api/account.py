@@ -1,6 +1,7 @@
 import frappe
 from frappe import _
 
+from photos import drive
 from photos.utils.formats import derived_path
 
 DELETION_REQUEST = "Personal Data Deletion Request"
@@ -63,19 +64,15 @@ def purge_library(user, email=None):
     try:
         files = _media_files(user)
         failed = set()
-        for index, name in enumerate(files, 1):
-            frappe.db.savepoint("photos_purge")
-            try:
-                frappe.get_doc("File", name).permanent_delete()
-            except Exception:
-                frappe.db.rollback(save_point="photos_purge")
-                frappe.log_error(f"Photos could not delete {name}")
-                failed.add(name)
-                continue
-            for path in derived_path(name, "").parent.glob(f"{name}.*"):
-                path.unlink(missing_ok=True)
-            if index % 50 == 0:
-                frappe.db.commit()
+        for start in range(0, len(files), drive.BATCH_SIZE):
+            result = drive.purge(files[start : start + drive.BATCH_SIZE])
+            for row in result["failed"]:
+                frappe.log_error(f"Photos could not delete {row['node']}")
+                failed.add(row["node"])
+            for name in result["ok"]:
+                for path in derived_path(name, "").parent.glob(f"{name}.*"):
+                    path.unlink(missing_ok=True)
+            frappe.db.commit()
         _delete_records(user, [name for name in files if name not in failed], email)
         frappe.db.commit()
     finally:
@@ -84,16 +81,9 @@ def purge_library(user, email=None):
 
 
 def _media_files(user):
-    File = frappe.qb.DocType("File")
-    return (
-        frappe.qb.from_(File)
-        .select(File.name)
-        .where(File.owner == user)
-        .where(File.is_folder == 0)
-        .where(File.status != "Removed")
-        .where(File.mime_type.like("image/%") | File.mime_type.like("video/%"))
-        .run(pluck=True)
-    )
+    from photos.api.photos import library_media
+
+    return library_media(user)
 
 
 def _delete_records(user, files, email=None):

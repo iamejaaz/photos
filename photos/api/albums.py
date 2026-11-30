@@ -4,57 +4,87 @@ import json
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
 from frappe.utils import get_datetime, now_datetime
 from frappe.utils.password import delete_all_passwords_for, get_decrypted_password
 from pypika import Order
-from suite.drive.api.files import remove_or_restore
-from suite.drive.api.list import DriveFavourite
-from suite.drive.overrides.file import File as DriveFile
-from suite.drive.utils import FILE_FIELDS, GENERAL_USER, STATUS_ACTIVE, get_principals
 
-from photos.api.photos import PAGE_SIZE, File, Hidden, media_query
+from photos import drive
+from photos.api.photos import PAGE_SIZE, Hidden, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
-from photos.utils.permissions import can_access, photo_access
+from photos.utils.permissions import can_access
 
 ALBUM = "Photo Album"
+Album = frappe.qb.DocType(ALBUM)
 AlbumItem = frappe.qb.DocType("Photo Album Item")
-DrivePermission = frappe.qb.DocType("Drive Permission")
-PUBLIC = ""
+Node = frappe.qb.DocType(drive.NODE)
+Grant = frappe.qb.DocType(drive.GRANT)
+Favourite = frappe.qb.DocType(drive.FAVOURITE)
+PUBLIC = "$PUBLIC"
+LINK = "$LINK:"
+GENERAL = "$GENERAL"
+NODE_FIELDS = (
+    Node.name,
+    Node.title.as_("file_name"),
+    Node.parent_node.as_("folder"),
+    Node.size.as_("file_size"),
+    Node.creation,
+    Coalesce(Node.content_modified, Node.modified).as_("modified"),
+    Node.owner,
+)
 NO_ACCESS = {"read": 0, "write": 0, "share": 0, "owner": 0, "download": 0, "upload": 0}
 FULL_ACCESS = {"read": 1, "write": 1, "share": 1, "owner": 0, "download": 1, "upload": 1}
 
 
-def album_file(album):
-    return DriveFile.get_for_doc(ALBUM, album)
+def album_node(album):
+    return frappe.db.get_value(ALBUM, album, "node")
 
 
 def album_access(album, user=None):
     user = user or frappe.session.user
     doc = frappe.db.get_value(
-        ALBUM, album, ["owner", "allow_uploads", "allow_download", "link_expires_on"], as_dict=True
+        ALBUM, album, ["owner", "node", "allow_uploads", "allow_download", "link_expires_on"], as_dict=True
     )
     if not doc:
         return NO_ACCESS
-    if user == doc.owner:
+    if user == doc.owner and user != "Guest":
         return FULL_ACCESS | {"owner": 1}
-    file = album_file(album)
-    access = photo_access(file, user) if file else {}
-    result = {key: int(bool(access.get(key))) for key in ("read", "write", "share")}
-    result |= {"owner": 0, "download": result["read"], "upload": result["write"]}
-    if result["read"] and not _shared_directly(album, user):
+    with drive.as_user(user):
+        if not drive.can(doc.node, drive.READ):
+            return NO_ACCESS
+        result = {
+            "read": 1,
+            "upload": int(drive.can(doc.node, drive.UPLOAD)),
+            "write": int(drive.can(doc.node, drive.EDIT)),
+            "share": int(drive.can(doc.node, drive.MANAGE)),
+        }
+    result |= {"owner": 0, "download": 1}
+    if not _shared_directly(album, user):
         if link_closed(album, doc):
             return NO_ACCESS
         result["download"] = int(doc.allow_download)
-        result["upload"] = int(result["write"] or doc.allow_uploads)
+        result["upload"] = int(result["upload"] or doc.allow_uploads)
     return result
 
 
-def _shared_directly(album, user):
+def own_principals(user=None):
+    user = user or frappe.session.user
     if user == "Guest":
-        return False
-    return bool(_shares([p for p in get_principals(user) if p != PUBLIC], [album]))
+        return []
+    groups = frappe.get_all(
+        "User Group Member", filters={"parenttype": "User Group", "user": user}, pluck="parent"
+    )
+    return [user, *(f"$GROUP:{group}" for group in groups), GENERAL]
+
+
+def _shared_directly(album, user):
+    return bool(_shares(own_principals(user), [album]))
+
+
+def _is_link(principal):
+    return principal == PUBLIC or principal.startswith(LINK)
 
 
 def link_closed(album, doc):
@@ -79,7 +109,7 @@ def _unlocked(album, password):
 
 
 def _has_public_link(album):
-    return any(row.user == PUBLIC for row in _shares(None, [album]))
+    return any(_is_link(row.principal) for row in _shares(None, [album]))
 
 
 @frappe.whitelist(allow_guest=True)
@@ -164,18 +194,18 @@ def can_take(file, album=None):
 def visible_files(album, order=Order.asc):
     return (
         frappe.qb.from_(AlbumItem)
-        .join(File)
-        .on(File.name == AlbumItem.file)
+        .join(Node)
+        .on(Node.name == AlbumItem.file)
         .select(AlbumItem.file)
         .where(AlbumItem.album == album)
-        .where(File.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == File.owner)))
+        .where(Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)))
         .orderby(AlbumItem.creation, order=order)
         .run(pluck=True)
     )
 
 
 def hidden_by_owner(file):
-    owner = frappe.db.get_value("File", file, "owner")
+    owner = frappe.db.get_value(drive.NODE, file, "owner")
     return bool(frappe.db.exists("Photo Hidden", {"user": owner, "file": file}))
 
 
@@ -199,27 +229,43 @@ def _require(album, ptype):
 
 def _shares(principals, albums=None):
     query = (
-        frappe.qb.from_(DrivePermission)
-        .join(File)
-        .on(File.name == DrivePermission.entity)
-        .select(File.content_docname.as_("album"), DrivePermission.user, DrivePermission.creation)
-        .where(File.content_doctype == ALBUM)
-        .where(DrivePermission.read == 1)
-        .where(DrivePermission.deny == 0)
-        .orderby(DrivePermission.creation)
+        frappe.qb.from_(Grant)
+        .join(Album)
+        .on(Album.node == Grant.node)
+        .select(Album.name.as_("album"), Grant.principal, Grant.creation)
+        .where(Grant.role >= drive.READ)
+        .where(Grant.expires_on.isnull() | (Grant.expires_on > now_datetime()))
+        .orderby(Grant.creation)
     )
     if principals is not None:
-        query = query.where(DrivePermission.user.isin(principals or [None]))
+        query = query.where(Grant.principal.isin(principals or [None]))
     if albums is not None:
-        query = query.where(File.content_docname.isin(albums or [None]))
+        query = query.where(Album.name.isin(albums or [None]))
     return query.run(as_dict=True)
+
+
+def _readable(albums, user):
+    nodes = dict(
+        frappe.get_all(
+            ALBUM, filters={"name": ["in", list(albums) or [""]]}, fields=["name", "node"], as_list=True
+        )
+    )
+    with drive.as_user(user):
+        return [album for album in albums if drive.can(nodes.get(album), drive.READ)]
 
 
 def readable_albums(user=None):
     user = user or frappe.session.user
-    shared = [row.album for row in _shares([p for p in get_principals(user) if p != PUBLIC])]
-    own = frappe.get_all(ALBUM, filters={"owner": user}, pluck="name")
-    return list({*own, *shared})
+    own = frappe.get_all(ALBUM, filters={"owner": user}, pluck="name") if user != "Guest" else []
+    shared = {row.album for row in _shares(own_principals(user))} - set(own)
+    return list({*own, *_readable(shared, user)})
+
+
+def album_has_permission(doc, ptype=None, user=None):
+    if ptype == "create" or doc.is_new():
+        return True
+    access = album_access(doc.name, user)
+    return bool(access["read"] if ptype in (None, "read", "select", "print") else access["owner"])
 
 
 def album_rows_condition(user=None, doctype=None):
@@ -232,22 +278,29 @@ def _summaries(names):
     rows = frappe.get_all(
         ALBUM,
         filters={"name": ["in", names or [""]]},
-        fields=["name", "title", "cover", "owner", "modified", "is_link", "auto_people"],
+        fields=["name", "title", "cover", "node", "owner", "modified", "is_link", "auto_people"],
         order_by="modified desc",
     )
+    owners = {row.name: row.owner for row in rows}
     shares = _shares(None, names)
-    general = {row.album: row.user for row in shares if row.user in (PUBLIC, GENERAL_USER)}
-    shared_with_people = {row.album for row in shares if row.user not in (PUBLIC, GENERAL_USER)}
+    public = {row.album for row in shares if _is_link(row.principal)}
+    site = {row.album for row in shares if row.principal == GENERAL}
+    shared_with_people = {
+        row.album
+        for row in shares
+        if row.principal.startswith("$GROUP:")
+        or (not row.principal.startswith("$") and row.principal != owners.get(row.album))
+    }
     latest = dict(
         frappe.db.sql(
             """
-            select item.album, max(coalesce(meta.taken_on, file.file_modified, file.creation))
+            select item.album, max(coalesce(meta.taken_on, node.content_modified, node.creation))
             from `tabPhoto Album Item` item
-            join `tabFile` file on file.name = item.file
+            join `tabDrive Node` node on node.name = item.file
             left join `tabPhoto Metadata` meta on meta.file = item.file
             where item.album in %(names)s
                 and not exists (
-                    select 1 from `tabPhoto Hidden` hidden where hidden.file = file.name and hidden.user = file.owner
+                    select 1 from `tabPhoto Hidden` hidden where hidden.file = node.name and hidden.user = node.owner
                 )
             group by item.album
             """,
@@ -261,7 +314,7 @@ def _summaries(names):
         if not row.cover or row.cover not in items:
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")
-        row.general = "public" if general.get(row.name) == PUBLIC else "site" if row.name in general else None
+        row.general = "public" if row.name in public else "site" if row.name in site else None
         row.shared = bool(row.general) or row.name in shared_with_people
         row.auto_people = json.loads(row.auto_people or "[]")
         row.auto_people_names = [
@@ -306,11 +359,11 @@ def create_share_link(files: list[str] | str):
     for file in files:
         if not can_access(file, "share"):
             frappe.throw("You can't share one of these photos.", frappe.PermissionError)
-    first = frappe.db.get_value("File", files[0], "file_name")
+    first = drive.title_of(files[0])
     title = first if len(files) == 1 else f"{len(files)} photos"
     album = frappe.get_doc({"doctype": ALBUM, "title": title, "is_link": 1}).insert(ignore_permissions=True)
     add_to_album(album.name, files)
-    frappe.get_doc("File", album_file(album.name)).share("", read=1)
+    drive.grant(album.node, PUBLIC, drive.READ)
     return album.name
 
 
@@ -318,13 +371,13 @@ def create_share_link(files: list[str] | str):
 def shared_albums():
     user = frappe.session.user
     shared_on = {}
-    for row in _shares([p for p in get_principals(user) if p != PUBLIC]):
+    for row in _shares(own_principals(user)):
         shared_on.setdefault(row.album, row.creation)
     rows = [row for row in _summaries(list(shared_on)) if row.owner != user and not row.is_link]
     for row in rows:
         row.access = album_access(row.name, user)
         row.shared_on = shared_on.get(row.name)
-    return rows
+    return [row for row in rows if row.access["read"]]
 
 
 @frappe.whitelist(allow_guest=True)
@@ -359,23 +412,23 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     user = frappe.session.user
     query = (
         media_query(check_permission=False, archived=None)
-        .select(*FILE_FIELDS)
+        .select(*NODE_FIELDS)
         .join(AlbumItem)
-        .on((AlbumItem.file == File.name) & (AlbumItem.album == album))
+        .on((AlbumItem.file == Node.name) & (AlbumItem.album == album))
         .select(AlbumItem.owner.as_("added_by"), AlbumItem.added_by_name)
-        .left_join(DriveFavourite)
-        .on((DriveFavourite.entity == File.name) & (DriveFavourite.user == user))
-        .select(DriveFavourite.name.as_("is_favourite"))
-        .orderby(File.name, order=Order.asc)
+        .left_join(Favourite)
+        .on((Favourite.node == Node.name) & (Favourite.user == user))
+        .select(Favourite.name.as_("is_favourite"))
+        .orderby(Node.name, order=Order.asc)
         .limit(limit + 1)
         .offset(start)
     )
     query = query.where(
-        File.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == File.owner))
+        Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner))
     )
     if only is not None:
         only = json.loads(only) if isinstance(only, str) else only
-        query = query.where(File.name.isin(only or [""]))
+        query = query.where(Node.name.isin(only or [""]))
     rows = query.run(as_dict=True)
     likes = frappe.get_all(
         "Photo Album Activity",
@@ -464,12 +517,11 @@ def delete_album(album: str, trash_photos: bool = False):
     if frappe.parse_json(trash_photos) if isinstance(trash_photos, str) else trash_photos:
         files = frappe.get_all("Photo Album Item", filters={"album": album}, pluck="file")
         mine = frappe.get_all(
-            "File",
-            filters={"name": ["in", files], "owner": frappe.session.user, "status": STATUS_ACTIVE},
+            drive.NODE,
+            filters={"name": ["in", files or [""]], "owner": frappe.session.user, "state": "Active"},
             pluck="name",
         )
-        if mine:
-            remove_or_restore(mine)
+        drive.trash(mine)
     frappe.db.delete("Photo Album Item", {"album": album})
     frappe.db.delete("Photo Album Activity", {"album": album})
     frappe.delete_doc(ALBUM, album, ignore_permissions=True)
@@ -477,8 +529,12 @@ def delete_album(album: str, trash_photos: bool = False):
 
 @frappe.whitelist(methods=["POST"])
 def leave_album(album: str):
-    if file := album_file(album):
-        frappe.db.delete("Drive Permission", {"entity": file, "user": frappe.session.user})
+    user = frappe.session.user
+    node = album_node(album)
+    if user == "Guest" or not node or not frappe.db.exists(drive.GRANT, {"node": node, "principal": user}):
+        return
+    with drive.as_user("Administrator"):
+        drive.revoke(node, user)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -597,6 +653,6 @@ def _check_file(album, file):
 
 def _broadcast(album):
     owner = frappe.db.get_value(ALBUM, album, "owner")
-    members = [row.user for row in _shares(None, [album]) if "@" in row.user]
+    members = [row.principal for row in _shares(None, [album]) if "@" in row.principal]
     for user in {owner, *members}:
         frappe.publish_realtime("photos-album-activity", {"album": album}, user=user, after_commit=True)
