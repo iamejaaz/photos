@@ -5,7 +5,7 @@
         v-if="!settings.public"
         class="flex items-center justify-between gap-3 rounded bg-surface-gray-2 px-3 py-2 text-base text-ink-gray-7"
       >
-        {{ __('These apply when the album is shared with "Anyone with the link".') }}
+        {{ __('These apply when the album is "Public on the web".') }}
         <Button size="sm" @click="emit('share')">{{ __('Share') }}</Button>
       </div>
       <div class="divide-y divide-outline-gray-1">
