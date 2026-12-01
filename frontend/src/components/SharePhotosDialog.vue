@@ -21,6 +21,7 @@
         </div>
       </template>
       <template v-else>
+        <div class="text-base text-ink-gray-6">{{ __('Anyone with the link can see these photos.') }}</div>
         <Button variant="solid" class="w-full" :loading="creating" @click="createLink">
           <template #prefix><LucideLink class="size-4" /></template>
           {{ __('Create link') }}
