@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader :title="title" searchable hide-upload />
+  <PhotosHeader v-model:query="query" :title="title" searchable hide-upload />
   <form class="px-3 pt-3 sm:hidden" @submit.prevent="search">
     <TextInput
       v-model="query"
@@ -45,14 +45,14 @@ const params = {
   place: route.query.place || undefined,
 }
 const routeQuery = Object.values(params).some(Boolean)
-const handle = createFeed('timeline', params)
-const query = ref(String(route.query.q || ''))
+const query = ref(String(route.query.q || history.state?.typed || ''))
 const typed = refDebounced(query, 300)
 const live = computed(() => {
   const term = typed.value.trim()
   return term && term !== String(route.query.q || '') ? term : ''
 })
 const hasQuery = computed(() => routeQuery || Boolean(live.value))
+const handle = createFeed('timeline', live.value ? { search: live.value } : params)
 watch(live, (term) => {
   handle.feed.params = term ? { search: term } : params
   if (hasQuery.value) handle.reload()
