@@ -1,10 +1,9 @@
 import './index.css'
 
-import { translate } from '@/boot/translation'
-
 async function start() {
   if (import.meta.env.VITE_NATIVE) {
-    window.__ = translate
+    ;(await import('./native/http')).installFetch()
+    window.__ = (await import('@/boot/translation')).translate
     const { startNative } = await import('./native/boot')
     if (!(await startNative())) return
   } else if (import.meta.env.PROD && 'serviceWorker' in navigator) {

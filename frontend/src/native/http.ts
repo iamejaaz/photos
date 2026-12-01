@@ -1,6 +1,6 @@
 import { readThrough } from './offline'
 import { accessToken, onUnauthorized } from './session'
-import { APP_HEADERS, siteOrigin } from './site'
+import { APP_HEADERS, siteOrigin, siteUrl } from './site'
 
 const SITE_PATHS = /^\/(api|files|private|assets)\//
 
@@ -9,7 +9,7 @@ export const installFetch = () => {
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const origin = siteOrigin()
-    const url = raw.startsWith('/') && SITE_PATHS.test(raw) ? `${origin}${raw}` : raw
+    const url = raw.startsWith('/') && SITE_PATHS.test(raw) ? siteUrl(raw) : raw
     if (!url.startsWith(`${origin}/`)) return original(input, init)
     const send = () => {
       const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
