@@ -69,6 +69,7 @@
         >
           <TextInput
             v-model="query"
+            size="md"
             class="w-72"
             autocapitalize="off"
             autocorrect="off"
@@ -100,7 +101,7 @@
           >
             <template #icon><LucideUpload :class="phone ? 'size-5' : 'size-4'" /></template>
           </Button>
-          <Button class="max-sm:hidden" variant="subtle" @click="pickFiles">
+          <Button class="max-sm:hidden" variant="subtle" size="md" @click="pickFiles">
             <template #prefix><LucideUpload class="size-4" /></template>
             {{ __('Upload') }}
           </Button>
