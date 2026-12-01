@@ -7,8 +7,8 @@
   </PhotosHeader>
   <div class="flex">
     <div class="min-w-0 flex-1">
-      <InstallHint />
       <NextStepsHint :feed="handle.feed" />
+      <InstallHint :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
