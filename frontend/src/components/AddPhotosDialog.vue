@@ -17,15 +17,29 @@
             v-for="photo in group.photos"
             :key="photo.name"
             class="relative aspect-square overflow-hidden bg-surface-gray-2"
+            :disabled="inAlbum.has(photo.name)"
+            :title="inAlbum.has(photo.name) ? __('Already in this album') : undefined"
             @click="toggle(photo.name)"
           >
-            <img :src="thumbnailUrl(photo.name)" loading="lazy" class="size-full object-cover" alt="" />
+            <img
+              :src="thumbnailUrl(photo.name)"
+              loading="lazy"
+              class="size-full object-cover"
+              :class="{ 'opacity-50': inAlbum.has(photo.name) }"
+              alt=""
+            />
             <div
               v-if="picked.has(photo.name)"
               class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
             />
             <span class="pointer-events-none absolute left-2 top-2 flex p-0.5">
-              <Checkbox size="md" :model-value="picked.has(photo.name)" />
+              <Checkbox size="md" :model-value="picked.has(photo.name) || inAlbum.has(photo.name)" />
+            </span>
+            <span
+              v-if="inAlbum.has(photo.name)"
+              class="pointer-events-none absolute bottom-1 left-1 rounded-3 bg-black/60 px-1.5 py-0.5 text-xs text-white"
+            >
+              {{ __('In album') }}
             </span>
           </button>
         </div>
@@ -56,7 +70,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { Button, Checkbox, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideUpload from '~icons/lucide/upload'
 
-import { type Album, addToAlbum } from '../resources/albums'
+import { type Album, addToAlbum, getAlbumFiles } from '../resources/albums'
 import { thumbnailUrl } from '../resources/media'
 import { createFeed } from '../data/feed'
 import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
@@ -69,11 +83,16 @@ const emit = defineEmits<{ added: [] }>()
 const handle = createFeed('timeline')
 const groups = computed(() => dayGroups(handle.feed.rows, 'taken', true))
 const picked = reactive(new Set<string>())
+const inAlbum = ref(new Set<string>())
 const saving = ref(false)
 
 watch(open, (value) => {
   picked.clear()
-  if (value && !handle.feed.loaded) handle.loadMore()
+  if (!value) return
+  if (!handle.feed.loaded) handle.loadMore()
+  getAlbumFiles(props.album.name)
+    .then((files) => (inAlbum.value = new Set(files)))
+    .catch(() => {})
 })
 
 function toggle(name: string) {
