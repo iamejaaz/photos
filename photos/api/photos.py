@@ -423,6 +423,24 @@ def months():
 
 
 @frappe.whitelist()
+def scan_pending():
+    from photos.smart import things
+
+    waiting = Metadata.name.isnull()
+    if clip.available():
+        waiting = waiting | (fn.Coalesce(Metadata.embedded, 0) == 0)
+    if things.available():
+        waiting = waiting | (fn.Coalesce(Metadata.things_scanned, 0) == 0)
+    return (
+        media_base(shared=False, archived=None)
+        .where(waiting)
+        .where(Node.creation > frappe.utils.add_days(frappe.utils.now_datetime(), -1))
+        .select(fn.Count("*"))
+        .run()[0][0]
+    )
+
+
+@frappe.whitelist()
 def has_media():
     return bool(media_base(archived=None, hidden=None).select(Node.name).limit(1).run())
 

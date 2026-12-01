@@ -12,6 +12,13 @@
     </TextInput>
   </form>
   <SearchSuggestions v-if="!hasQuery" :filter="query.trim()" />
+  <p v-if="hasQuery && pending" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
+    {{
+      pending === 1
+        ? __('Still looking at 1 photo, more results may show up.')
+        : __('Still looking at {0} photos, more results may show up.', [pending])
+    }}
+  </p>
   <PhotoGrid
     v-if="hasQuery"
     :handle="handle"
@@ -35,7 +42,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { refDebounced } from '@vueuse/core'
+import { refDebounced, useIntervalFn } from '@vueuse/core'
 import { Button, TextInput, usePageMeta } from 'frappe-ui'
 import LucideSearch from '~icons/lucide/search'
 import LucideSearchX from '~icons/lucide/search-x'
@@ -48,7 +55,7 @@ import SearchSuggestions from '../components/SearchSuggestions.vue'
 import { createFeed } from '../data/feed'
 import { rememberSearch } from '../data/search'
 import { pickAndUpload } from '../data/uploads'
-import { getMonths } from '../resources/photos'
+import { getMonths, getScanPending } from '../resources/photos'
 
 const route = useRoute()
 const router = useRouter()
@@ -68,9 +75,19 @@ const libraryEmpty = ref(false)
 getMonths()
   .then((months) => (libraryEmpty.value = !months.length))
   .catch(() => {})
+const pending = ref(0)
+async function checkPending() {
+  const before = pending.value
+  pending.value = await getScanPending().catch(() => 0)
+  if (pending.value < before && hasQuery.value) handle.refresh()
+}
+const poll = useIntervalFn(checkPending, 10000, { immediate: false })
+watch(pending, (value) => (value ? poll.resume() : poll.pause()))
+checkPending()
 watch(params, (value) => {
   handle.feed.params = value
   if (hasQuery.value) handle.reload()
+  checkPending()
 })
 watch(typed, (value) => {
   const term = value.trim().length < MIN_LETTERS ? '' : value.trim()
