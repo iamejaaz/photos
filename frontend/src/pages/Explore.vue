@@ -75,7 +75,7 @@
           v-for="thing in data.things"
           :key="thing.thing"
           :to="{ name: 'photos-search', query: { thing: thing.thing } }"
-          class="group relative aspect-square overflow-hidden rounded-xl bg-surface-gray-2"
+          class="group relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2"
         >
           <img
             :src="thumbnailUrl(thing.cover)"
@@ -98,7 +98,7 @@
           :to="{ name: 'photos-search', query: { q: 'videos' } }"
           class="group flex flex-col gap-2"
         >
-          <div class="relative aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
+          <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
               v-if="data.videos.cover"
               :src="thumbnailUrl(data.videos.cover)"
@@ -124,7 +124,7 @@
           :to="{ name: 'photos-search', query: { camera: camera.camera } }"
           class="group flex flex-col gap-2"
         >
-          <div class="aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
+          <div class="aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
               :src="thumbnailUrl(camera.cover)"
               class="size-full object-cover transition-transform duration-300 group-hover:scale-105"

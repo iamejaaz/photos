@@ -12,7 +12,7 @@
         <button
           v-for="place in results"
           :key="place.label + place.latitude"
-          class="flex items-center gap-2 rounded px-2 py-1.5 text-left text-base text-ink-gray-8 hover:bg-surface-gray-2"
+          class="flex items-center gap-2 rounded-4 px-2 py-1.5 text-left text-base text-ink-gray-8 hover:bg-surface-gray-2"
           @click="save(place)"
         >
           <LucideMapPin class="size-4 shrink-0 text-ink-gray-5" />

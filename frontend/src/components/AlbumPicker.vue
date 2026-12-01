@@ -10,7 +10,7 @@
       <button
         v-for="album in targets"
         :key="album.name"
-        class="flex items-center gap-3 rounded-lg p-2 text-left hover:bg-surface-gray-2"
+        class="flex items-center gap-3 rounded-6 p-2 text-left hover:bg-surface-gray-2"
         :disabled="busy"
         @click="add(album.name, album.title)"
       >
@@ -18,10 +18,10 @@
         <img
           v-if="album.cover"
           :src="thumbnailUrl(album.cover, album.name)"
-          class="size-12 rounded-lg object-cover"
+          class="size-12 rounded-6 object-cover"
           alt=""
         />
-        <div v-else class="size-12 rounded-lg bg-surface-gray-2" />
+        <div v-else class="size-12 rounded-6 bg-surface-gray-2" />
         <div class="min-w-0">
           <div class="truncate text-base font-medium text-ink-gray-8">
             {{ album.title }}

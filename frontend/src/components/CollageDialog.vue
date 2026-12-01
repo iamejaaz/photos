@@ -1,8 +1,8 @@
 <template>
   <Dialog v-model:open="collage.open" :title="__('Create collage')" size="3xl">
     <div class="flex flex-col gap-4 sm:flex-row">
-      <div class="flex flex-1 items-center justify-center rounded-lg bg-surface-gray-2 p-3">
-        <canvas v-show="ready" ref="canvas" class="max-h-[55vh] max-w-full rounded shadow-sm" />
+      <div class="flex flex-1 items-center justify-center rounded-6 bg-surface-gray-2 p-3">
+        <canvas v-show="ready" ref="canvas" class="max-h-[55vh] max-w-full rounded-4 shadow-sm" />
         <LoadingIndicator v-if="!ready" class="size-5" />
       </div>
       <div class="flex w-full flex-col gap-4 sm:w-56">
@@ -12,7 +12,7 @@
             <button
               v-for="(layout, index) in layouts"
               :key="index"
-              class="aspect-square rounded border p-1"
+              class="aspect-square rounded-4 border p-1"
               :class="
                 index === layoutIndex ? 'border-outline-gray-5 bg-surface-gray-2' : 'border-outline-gray-2'
               "
@@ -23,7 +23,7 @@
                 <span
                   v-for="(cell, i) in layout.cells"
                   :key="i"
-                  class="absolute rounded-sm bg-surface-gray-5"
+                  class="absolute rounded-1 bg-surface-gray-5"
                   :style="{
                     left: `${cell[0] * 100 + 2}%`,
                     top: `${cell[1] * 100 + 2}%`,

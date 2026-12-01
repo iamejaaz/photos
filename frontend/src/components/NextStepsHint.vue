@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="show"
-    class="mx-3 mt-3 flex items-start gap-3 rounded-2xl border border-outline-gray-2 p-3 sm:mx-5"
+    class="mx-3 mt-3 flex items-start gap-3 rounded-8 border border-outline-gray-2 p-3 sm:mx-5"
     role="note"
   >
     <div class="min-w-0 flex-1">

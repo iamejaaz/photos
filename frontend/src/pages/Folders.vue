@@ -14,7 +14,7 @@
       :to="{ name: 'photos-folder', params: { folder: folder.name } }"
       class="group flex flex-col gap-2"
     >
-      <div class="relative aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
+      <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
         <img
           v-if="folder.cover"
           :src="thumbnailUrl(folder.cover)"

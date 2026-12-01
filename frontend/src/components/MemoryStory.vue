@@ -60,7 +60,7 @@
           <div
             v-for="(item, index) in memory.photos"
             :key="item.name"
-            class="h-0.5 flex-1 overflow-hidden rounded bg-white/35"
+            class="h-0.5 flex-1 overflow-hidden rounded-4 bg-white/35"
           >
             <StyleLayer
               class="h-full origin-left bg-white"

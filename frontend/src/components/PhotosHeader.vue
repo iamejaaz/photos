@@ -116,7 +116,7 @@
       <button
         v-for="action in barActions"
         :key="action.label"
-        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
+        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-6 px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
         :disabled="busy !== null"
         @click="run(action)"
       >
@@ -126,7 +126,7 @@
       </button>
       <button
         v-if="sheetActions.length"
-        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
+        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-6 px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
         :disabled="busy !== null"
         @click="sheetOpen = true"
       >

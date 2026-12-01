@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="show"
-    class="mx-3 mt-3 flex items-center gap-3 rounded-2xl border border-outline-gray-2 p-3 md:hidden"
+    class="mx-3 mt-3 flex items-center gap-3 rounded-8 border border-outline-gray-2 p-3 md:hidden"
     role="note"
   >
     <img :src="photosLogo" class="size-10 shrink-0" alt="" />

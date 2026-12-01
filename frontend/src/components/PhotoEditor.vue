@@ -45,7 +45,7 @@
             <span
               v-for="corner in CORNERS"
               :key="corner"
-              class="absolute size-5 rounded-sm border-2 border-black/30 bg-white shadow"
+              class="absolute size-5 rounded-1 border-2 border-black/30 bg-white shadow"
               :class="cornerClass[corner]"
               @pointerdown.prevent.stop="startDrag($event, corner)"
             />
@@ -82,7 +82,7 @@
             >
               <img
                 :src="thumbnailUrl(photo.name)"
-                class="size-16 rounded-lg object-cover"
+                class="size-16 rounded-6 object-cover"
                 :class="{ 'ring-2 ring-white ring-offset-2 ring-offset-black': state.filter === filter.name }"
                 :style="{ filter: filter.css }"
                 alt=""

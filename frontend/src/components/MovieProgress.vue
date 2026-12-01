@@ -6,7 +6,7 @@
     role="status"
     aria-live="polite"
   >
-    <div v-for="movie in list" :key="movie.id" class="overflow-hidden rounded-xl border bg-surface-base shadow-xl">
+    <div v-for="movie in list" :key="movie.id" class="overflow-hidden rounded-7 border bg-surface-base shadow-xl">
       <div class="flex items-center gap-2 py-2.5 pl-4 pr-2">
         <LoadingIndicator v-if="movie.state === 'running'" class="size-4 shrink-0 text-ink-gray-6" />
         <LucideCircleCheck v-else-if="movie.state === 'ready'" class="size-4 shrink-0 text-ink-green-3" />

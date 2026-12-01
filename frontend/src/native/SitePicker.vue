@@ -50,7 +50,7 @@
           v-for="other in others"
           :key="other.url"
           type="button"
-          class="flex w-full items-center gap-3 rounded-lg border border-outline-gray-2 px-3 py-2.5 text-left active:bg-surface-gray-2"
+          class="flex w-full items-center gap-3 rounded-6 border border-outline-gray-2 px-3 py-2.5 text-left active:bg-surface-gray-2"
           @click="switchAccount(other)"
         >
           <Avatar size="lg" :image="other.image ?? undefined" :label="other.fullName || other.user" />

@@ -60,7 +60,7 @@
       </div>
       <div
         v-if="availableUpdate"
-        class="mx-5 mt-2 flex items-center gap-3 rounded-xl bg-surface-gray-2 px-3 py-2.5"
+        class="mx-5 mt-2 flex items-center gap-3 rounded-7 bg-surface-gray-2 px-3 py-2.5"
       >
         <div class="min-w-0 flex-1">
           <div class="text-base font-medium text-ink-gray-9">{{ __('Update available') }}</div>

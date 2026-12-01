@@ -251,11 +251,11 @@
       >
         <aside
           v-if="lightbox.showInfo"
-          class="flex w-full max-w-sm shrink-0 flex-col overflow-y-auto bg-surface-base text-ink-gray-8 max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[55%] max-sm:z-20 max-sm:max-w-none max-sm:rounded-t-2xl max-sm:shadow-2xl"
+          class="flex w-full max-w-sm shrink-0 flex-col overflow-y-auto bg-surface-base text-ink-gray-8 max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[55%] max-sm:z-20 max-sm:max-w-none max-sm:rounded-t-8 max-sm:shadow-2xl"
         >
           <div class="flex items-center gap-2 px-5 py-4">
             <button
-              class="rounded p-1 hover:bg-surface-gray-2"
+              class="rounded-4 p-1 hover:bg-surface-gray-2"
               :aria-label="__('Close')"
               @click="lightbox.showInfo = false"
             >
@@ -350,7 +350,7 @@
                   >
                     <FaceAvatar :face="entry.face" class="size-12" />
                     <span
-                      class="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-surface-gray-10 px-1 text-xs text-ink-base"
+                      class="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-4 bg-surface-gray-10 px-1 text-xs text-ink-base"
                     >
                       {{ formatTime(entry.timestamp) }}
                     </span>
@@ -412,7 +412,7 @@
                   v-for="album in photoAlbums"
                   :key="album.name"
                   :to="{ name: 'photos-album', params: { album: album.name } }"
-                  class="rounded px-2 py-1.5 hover:bg-surface-gray-2"
+                  class="rounded-4 px-2 py-1.5 hover:bg-surface-gray-2"
                 >
                   {{ album.title }}
                 </router-link>

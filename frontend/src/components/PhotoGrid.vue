@@ -65,7 +65,7 @@
             >
               <div
                 class="absolute inset-0 overflow-hidden transition-[transform,border-radius] duration-200"
-                :class="{ 'rounded-md': selection.has(tile.photo.name) }"
+                :class="{ 'rounded-5': selection.has(tile.photo.name) }"
                 :style="
                   selection.has(tile.photo.name) ? { transform: `scale(${selectedScale(tile)})` } : undefined
                 "
@@ -97,14 +97,14 @@
                 />
                 <div
                   v-if="isVideo(tile.photo)"
-                  class="absolute right-2 top-2 flex items-center gap-1 rounded bg-black/50 px-1.5 py-0.5 text-xs font-medium text-white"
+                  class="absolute right-2 top-2 flex items-center gap-1 rounded-4 bg-black/50 px-1.5 py-0.5 text-xs font-medium text-white"
                 >
                   <span v-if="tile.photo.duration">{{ formatDuration(tile.photo.duration) }}</span>
                   <LucidePlay class="size-3.5 fill-current" />
                 </div>
                 <span
                   v-if="badge?.(tile.photo)"
-                  class="absolute bottom-2 right-2 rounded bg-black/50 px-1.5 py-0.5 text-xs font-medium text-white"
+                  class="absolute bottom-2 right-2 rounded-4 bg-black/50 px-1.5 py-0.5 text-xs font-medium text-white"
                 >
                   {{ badge(tile.photo) }}
                 </span>

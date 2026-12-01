@@ -24,7 +24,7 @@
           <img
             v-if="link.cover"
             :src="thumbnailUrl(link.cover, link.name)"
-            class="size-10 shrink-0 rounded object-cover"
+            class="size-10 shrink-0 rounded-4 object-cover"
             alt=""
           />
           <div class="min-w-0">
@@ -44,12 +44,12 @@
         v-for="library in libraries"
         :key="library.name"
         :to="{ name: 'photos-folder', params: { folder: library.name } }"
-        class="flex items-center gap-3 rounded-lg border p-2 pr-4 hover:bg-surface-gray-1"
+        class="flex items-center gap-3 rounded-6 border p-2 pr-4 hover:bg-surface-gray-1"
       >
         <img
           v-if="library.cover"
           :src="thumbnailUrl(library.cover)"
-          class="size-10 rounded object-cover"
+          class="size-10 rounded-4 object-cover"
           alt=""
         />
         <div>
@@ -76,7 +76,7 @@
       :to="{ name: 'photos-album', params: { album: album.name } }"
       class="group flex flex-col gap-2"
     >
-      <div class="relative aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
+      <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
         <img
           v-if="album.cover"
           :src="thumbnailUrl(album.cover, album.name)"

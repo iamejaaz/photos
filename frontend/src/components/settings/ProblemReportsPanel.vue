@@ -31,7 +31,7 @@
         </p>
         <button
           v-if="report.screenshot"
-          class="w-fit overflow-hidden rounded-lg ring-1 ring-outline-gray-2"
+          class="w-fit overflow-hidden rounded-6 ring-1 ring-outline-gray-2"
           :aria-label="__('Show screenshot')"
           @click="toggle(report.name)"
         >
@@ -46,7 +46,7 @@
           <summary class="cursor-pointer">
             {{ __('Errors the app caught ({0})', [errorsOf(report).length]) }}
           </summary>
-          <pre class="mt-2 whitespace-pre-wrap break-words rounded-lg bg-surface-gray-2 p-3 text-xs">{{
+          <pre class="mt-2 whitespace-pre-wrap break-words rounded-6 bg-surface-gray-2 p-3 text-xs">{{
             errorsOf(report).join('\n')
           }}</pre>
         </details>

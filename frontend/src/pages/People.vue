@@ -23,7 +23,7 @@
   </div>
   <div
     v-if="suggestion && data?.enabled"
-    class="mx-3 mt-3 flex flex-col items-center gap-3 rounded-2xl bg-surface-gray-2 p-4 sm:mx-5 sm:mt-5 sm:flex-row sm:gap-5"
+    class="mx-3 mt-3 flex flex-col items-center gap-3 rounded-8 bg-surface-gray-2 p-4 sm:mx-5 sm:mt-5 sm:flex-row sm:gap-5"
   >
     <div class="flex items-center gap-2">
       <FaceAvatar :face="suggestion.first.cover_face" class="size-16" />

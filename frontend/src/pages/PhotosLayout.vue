@@ -68,7 +68,7 @@
       @dragleave.self="dragging = false"
     >
       <div
-        class="pointer-events-none flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-outline-gray-3 px-16 py-12"
+        class="pointer-events-none flex flex-col items-center gap-3 rounded-8 border-2 border-dashed border-outline-gray-3 px-16 py-12"
       >
         <LucideUpload class="size-8 text-ink-gray-6" />
         <div class="text-lg font-medium text-ink-gray-8">

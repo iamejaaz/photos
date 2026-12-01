@@ -32,12 +32,12 @@
             {{ item.file ? __('liked a photo') : __('liked this album') }}
           </p>
           <button v-if="item.file" class="mt-1.5" @click="emit('open-photo', item.file)">
-            <img :src="thumbnailUrl(item.file, album)" class="size-14 rounded-md object-cover" alt="" />
+            <img :src="thumbnailUrl(item.file, album)" class="size-14 rounded-5 object-cover" alt="" />
           </button>
         </div>
         <button
           v-if="item.owner === sessionUser || canModerate"
-          class="invisible self-start rounded p-1 text-ink-gray-5 hover:bg-surface-gray-2 group-hover:visible"
+          class="invisible self-start rounded-4 p-1 text-ink-gray-5 hover:bg-surface-gray-2 group-hover:visible"
           :aria-label="__('Remove')"
           @click="remove(item.name)"
         >
