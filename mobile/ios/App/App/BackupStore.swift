@@ -39,6 +39,10 @@ final class BackupStore {
         defaults.set(site, forKey: "photos.backup.site")
         defaults.set(user, forKey: "photos.backup.user")
         defaults.set(clientId, forKey: "photos.backup.clientId")
+        if defaults.string(forKey: "photos.backup.pausedFor") == "\(site)|\(user)" {
+            enabled = true
+            defaults.removeObject(forKey: "photos.backup.pausedFor")
+        }
         saveTokens(accessToken: accessToken, refreshToken: refreshToken, expiresIn: expiresIn)
     }
 
@@ -49,6 +53,7 @@ final class BackupStore {
     }
 
     func signOut() {
+        if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }
         for key in ["site", "user", "clientId", "expiresAt", "total", "done"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
         enabled = false
         setKeychain("access", nil)
