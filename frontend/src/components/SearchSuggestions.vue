@@ -1,5 +1,9 @@
 <template>
-  <div v-if="!filter || matches" class="flex flex-col gap-7 px-3 py-5 sm:px-5">
+  <div
+    v-if="!filter || matches"
+    class="flex flex-col px-3 sm:px-5"
+    :class="compact ? 'gap-4 pt-4' : 'gap-7 py-5'"
+  >
     <section v-if="shownRecent.length">
       <div class="mb-2 flex items-center justify-between">
         <h2 class="text-base font-semibold text-ink-gray-8">{{ __('Recent searches') }}</h2>
@@ -102,12 +106,12 @@ const places = computed(() => (explore.value?.places ?? []).filter((place) => pl
 const status = ref<'loading' | 'failed' | 'ready'>('loading')
 const retrying = ref(false)
 
-const props = defineProps<{ filter?: string }>()
+const props = defineProps<{ filter?: string; compact?: boolean }>()
 const matching = <T,>(items: T[], text: (item: T) => string) => {
   const term = props.filter?.toLowerCase()
   return term ? items.filter((item) => text(item).toLowerCase().includes(term)) : items
 }
-const shownRecent = computed(() => matching(recent.value, (term) => term))
+const shownRecent = computed(() => (props.compact ? [] : matching(recent.value, (term) => term)))
 const shownPeople = computed(() => matching(people.value, (person) => person.person_name || ''))
 const shownPlaces = computed(() => matching(places.value, (place) => place.place || '').slice(0, 10))
 const shownThings = computed(() => matching(explore.value?.things ?? [], (thing) => __(thing.thing)).slice(0, 12))

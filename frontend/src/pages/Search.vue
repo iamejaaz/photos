@@ -11,7 +11,7 @@
       <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
     </TextInput>
   </form>
-  <SearchSuggestions v-if="!hasQuery" :filter="query.trim()" />
+  <SearchSuggestions v-if="!hasQuery || routeText" :filter="query.trim()" :compact="hasQuery" />
   <p v-if="hasQuery && pending" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{
       pending === 1
