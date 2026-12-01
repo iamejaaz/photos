@@ -1054,9 +1054,16 @@ function openOriginal() {
 }
 
 async function openCopy(name: string) {
+  const handle = feed.value
+  const source = photo.value
   notifyUploaded()
   const row = await getPhotoRow(name).catch(() => null)
-  if (row) openLightbox(createStaticFeed([row]), row.name)
+  if (!row) return
+  const list = handle?.feed.rows
+  const at = list?.findIndex((each) => each.name === source?.name) ?? -1
+  if (!handle || !list || at < 0) return openLightbox(createStaticFeed([row]), row.name)
+  if (!list.some((each) => each.name === row.name)) list.splice(at, 0, { ...row, album: source?.album })
+  openLightbox(handle, row.name)
 }
 
 async function removeCurrent() {
