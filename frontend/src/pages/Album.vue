@@ -219,7 +219,7 @@
         {{
           trashPhotos
             ? __('People you shared it with lose access. Photos you added move to trash.')
-            : __('People you shared it with lose access. The photos stay in your library and in Drive.')
+            : __('People you shared it with lose access. The photos stay in your library.')
         }}
       </div>
       <Checkbox v-model="trashPhotos" :label="__('Also move the photos to trash')" />
@@ -557,7 +557,7 @@ async function saveTitle() {
 async function remove() {
   await deleteAlbum(props.album, trashPhotos.value)
   await loadAlbums()
-  if (trashPhotos.value) toast.success(__('Album deleted and photos moved to trash'))
+  toast.success(trashPhotos.value ? __('Album deleted and photos moved to trash') : __('Album deleted'))
   router.push({ name: 'photos-albums' })
 }
 
