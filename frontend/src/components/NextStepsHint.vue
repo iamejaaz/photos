@@ -28,6 +28,7 @@ import LucideX from '~icons/lucide/x'
 
 import { getSessionUser } from '@/boot/session'
 import { readJSON, readString, writeJSON, writeString } from '@/utils/localStorage'
+import { useBackupOn } from '../composables/useBackupOn'
 import { albums, albumsLoaded, pickAlbumFor } from '../data/albums'
 import { openSettings } from '../data/dialogs'
 import type { Feed } from '../data/feed'
@@ -64,16 +65,7 @@ function storedFiles() {
     return []
   }
 }
-const backingUp = ref(false)
-let stopBackup: (() => void) | null = null
-if (native)
-  import('../native/backup').then(async ({ photosBackup }) => {
-    const { plugin } = await photosBackup()
-    backingUp.value = Boolean((await plugin.getStatus().catch(() => null))?.enabled)
-    const handle = await plugin.addListener('status', (status) => (backingUp.value = status.enabled))
-    stopBackup = () => handle.remove()
-  })
-onBeforeUnmount(() => stopBackup?.())
+const backingUp = useBackupOn()
 const show = computed(
   () =>
     uploaded.value &&
