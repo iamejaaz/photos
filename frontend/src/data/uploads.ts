@@ -126,7 +126,7 @@ async function run() {
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()
-        notifyUploaded(true)
+        notifyUploaded()
       }
     }
   } finally {
