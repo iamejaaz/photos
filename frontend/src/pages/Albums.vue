@@ -148,7 +148,10 @@
     icon="lucide-link-2-off"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Stop sharing'), variant: 'solid', theme: 'red', onClick: stopLink }]"
+    :actions="[
+      { label: __('Keep sharing'), onClick: () => (stopping = null) },
+      { label: __('Stop sharing'), variant: 'solid', theme: 'red', onClick: stopLink },
+    ]"
     @update:open="(value) => !value && (stopping = null)"
   >
     <div class="text-base text-ink-gray-6">
