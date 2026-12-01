@@ -37,7 +37,7 @@
               />
             </SettingsRow>
           </div>
-          <Progress v-if="status.running && status.total" :value="percent" size="sm" />
+          <Progress v-if="status.running && status.total" :value="percent" size="lg" hint />
           <div v-if="waiting" class="text-p-base text-ink-gray-6">
             {{
               waiting === 'wifi'
@@ -51,7 +51,14 @@
             v-else-if="status.lastError && !status.running"
             :message="errorText(status.lastError)"
           />
-          <div>
+          <div v-if="finished" class="text-base text-ink-gray-8">
+            {{
+              status.backedUp === 1
+                ? __('The 1 item on this phone is backed up.')
+                : __('All {0} items on this phone are backed up.', [status.backedUp])
+            }}
+          </div>
+          <div class="flex flex-wrap gap-2">
             <Button
               :loading="status.running"
               :disabled="!status.enabled || waiting === 'internet'"
@@ -59,10 +66,17 @@
             >
               {{ waiting === 'wifi' ? __('Back up now over mobile data') : __('Back up now') }}
             </Button>
+            <Button v-if="finished" @click="seePhotos">{{ __('See your photos') }}</Button>
           </div>
         </div>
         <div
-          v-if="status.backedUp && status.permission !== 'prompt' && status.permission !== 'denied'"
+          v-if="
+            status.backedUp &&
+            !status.running &&
+            status.done >= status.total &&
+            status.permission !== 'prompt' &&
+            status.permission !== 'denied'
+          "
           class="flex flex-col gap-2"
         >
           <div class="text-base font-medium text-ink-gray-8">{{ __('Free up space') }}</div>
@@ -82,7 +96,7 @@
             }}</span>
           </div>
         </div>
-        <div class="truncate text-sm text-ink-gray-5">
+        <div v-if="status.enabled" class="truncate text-sm text-ink-gray-5">
           {{ __('Backing up to {0} · {1}', [status.user, hostOf(status.site)]) }}
         </div>
       </template>
@@ -104,9 +118,13 @@ import {
   Switch,
 } from 'frappe-ui'
 import dayjs from 'dayjs'
+import { useRouter } from 'vue-router'
 
 import { type BackupStatus, photosBackup, waitingFor } from '../../native/backup'
 import { formatBytes } from '../../format'
+import { settings } from '../../data/dialogs'
+
+const router = useRouter()
 
 const status = ref<BackupStatus | null>(null)
 let stop: (() => void) | undefined
@@ -131,6 +149,18 @@ const waiting = computed(() => (status.value ? waitingFor(status.value) : null))
 const percent = computed(() =>
   status.value?.total ? Math.round((status.value.done / status.value.total) * 100) : 0,
 )
+const finished = computed(() => {
+  const value = status.value
+  return Boolean(
+    value?.enabled &&
+      !value.running &&
+      value.lastRun &&
+      !value.lastError &&
+      !waiting.value &&
+      value.done >= value.total &&
+      value.backedUp,
+  )
+})
 const summary = computed(() => {
   const value = status.value
   if (!value?.enabled) return __('Off')
@@ -142,6 +172,7 @@ const summary = computed(() => {
   if (left > 0) return __('{0} items waiting', [left])
   if (!value.lastRun) return __('Starting…')
   const checked = dayjs(value.lastRun).format('h:mm A')
+  if (finished.value) return __('Up to date, checked at {0}', [checked])
   if (value.backedUp === 1) return __('1 item backed up, checked at {0}', [checked])
   if (value.backedUp) return __('{0} items backed up, checked at {1}', [value.backedUp, checked])
   return __('Up to date, checked at {0}', [checked])
@@ -200,6 +231,11 @@ async function freeUp() {
   } finally {
     freeing.value = false
   }
+}
+
+function seePhotos() {
+  settings.open = false
+  router.replace({ name: 'photos-home' })
 }
 
 async function runNow() {
