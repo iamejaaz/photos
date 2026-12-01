@@ -57,7 +57,7 @@
           </div>
         </div>
         <div
-          v-if="status.permission !== 'prompt' && status.permission !== 'denied'"
+          v-if="status.backedUp && status.permission !== 'prompt' && status.permission !== 'denied'"
           class="flex flex-col gap-2"
         >
           <div class="text-base font-medium text-ink-gray-8">{{ __('Free up space') }}</div>

@@ -113,6 +113,7 @@ public class PhotosBackupPlugin extends Plugin {
         status.put("running", BackupWorker.running);
         status.put("total", store.total());
         status.put("done", store.done());
+        status.put("backedUp", store.backedUp());
         status.put("lastRun", store.lastRun() > 0 ? store.lastRun() : null);
         status.put("lastError", store.lastError().isEmpty() ? null : store.lastError());
         status.put("signedIn", store.signedIn());

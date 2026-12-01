@@ -9,6 +9,7 @@ export type BackupStatus = {
   running: boolean
   total: number
   done: number
+  backedUp: number
   lastRun: number | null
   lastError: string | null
   signedIn: boolean

@@ -101,6 +101,12 @@ final class BackupStore {
         db().getWritableDatabase().insertWithOnConflict("done", null, values, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    int backedUp() {
+        try (Cursor cursor = db().getReadableDatabase().rawQuery("select count(*) from done where account = ?", new String[]{account()})) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+        }
+    }
+
     String hashOf(String key) {
         try (Cursor cursor = db().getReadableDatabase().rawQuery("select sha1 from done where account = ? and key = ?", new String[]{account(), key})) {
             return cursor.moveToFirst() ? cursor.getString(0) : null;
