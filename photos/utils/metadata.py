@@ -77,11 +77,24 @@ def extract(file_name, commit=False):
         )
         if commit:
             frappe.db.commit()
+            frappe.publish_realtime("photos-metadata-ready", user=file.owner)
         if path:
             _prepare_formats(file, path)
     from photos.smart.scan import safe_enrich
 
-    safe_enrich(file_name, retry=commit)
+    if not commit:
+        return safe_enrich(file_name)
+    try:
+        frappe.enqueue(
+            "photos.smart.scan.safe_enrich",
+            name=file_name,
+            retry=True,
+            queue="long",
+            deduplicate=True,
+            job_id=f"photo-enrich::{file_name}",
+        )
+    except frappe.QueueOverloaded:
+        safe_enrich(file_name, retry=True)
 
 
 def _prepare_formats(file, path):

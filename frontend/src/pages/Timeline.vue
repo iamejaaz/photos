@@ -8,6 +8,7 @@
   <div class="flex">
     <div class="min-w-0 flex-1">
       <InstallHint />
+      <NextStepsHint :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
@@ -49,6 +50,7 @@
 
 <script setup lang="ts">
 import { onActivated, onBeforeUnmount } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import { Button, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
@@ -60,16 +62,20 @@ import { defineAsyncComponent } from 'vue'
 import DateScrubber from '../components/DateScrubber.vue'
 import InstallHint from '../components/InstallHint.vue'
 import Memories from '../components/Memories.vue'
+import NextStepsHint from '../components/NextStepsHint.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
 import { onUploaded, pickAndUpload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
+import { subscribe } from '../realtime'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
 onBeforeUnmount(onUploaded(() => handle.refresh()))
+const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
+onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))
 onActivated(() => {
