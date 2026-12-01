@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Photos</string>
-    <string name="title_activity_main">Photos</string>
+    <string name="app_name">Frappe Photos</string>
+    <string name="title_activity_main">Frappe Photos</string>
     <string name="package_name">io.frappe.photos</string>
     <string name="custom_url_scheme">io.frappe.photos</string>
     <string name="share_sign_in_first">Open Photos and sign in first, then share again.</string>
