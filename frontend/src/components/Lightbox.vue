@@ -206,6 +206,24 @@
           <LucideChevronRight class="size-6" />
         </button>
         <div
+          v-if="!isVideo(photo) && !lightbox.slideshow && chrome"
+          class="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center rounded-full bg-black/50 max-sm:hidden [@media(pointer:coarse)]:hidden"
+        >
+          <button class="flex lightbox-button" :aria-label="__('Zoom out')" @click="gestures.zoomOut()">
+            <LucideMinus class="size-4" />
+          </button>
+          <button
+            class="w-12 text-center text-sm tabular-nums text-white/90 hover:text-white"
+            :aria-label="__('Fit to screen')"
+            @click="gestures.zoomReset()"
+          >
+            {{ Math.round(gestures.state.scale * 100) }}%
+          </button>
+          <button class="flex lightbox-button" :aria-label="__('Zoom in')" @click="gestures.zoomIn()">
+            <LucidePlus class="size-4" />
+          </button>
+        </div>
+        <div
           v-show="!lightbox.slideshow && chrome && !lightbox.showInfo"
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
@@ -502,6 +520,8 @@ import LucideHeart from '~icons/lucide/heart'
 import LucideInfo from '~icons/lucide/info'
 import LucideMapPin from '~icons/lucide/map-pin'
 import LucidePencil from '~icons/lucide/pencil'
+import LucidePlus from '~icons/lucide/plus'
+import LucideMinus from '~icons/lucide/minus'
 import LucideUserRound from '~icons/lucide/user-round'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
