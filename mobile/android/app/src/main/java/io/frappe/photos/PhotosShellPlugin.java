@@ -8,6 +8,9 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -42,6 +45,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class PhotosShellPlugin extends Plugin {
     private static final int AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK
         | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+    private Drawable windowBackground;
 
     @PluginMethod
     public void screenLockAvailable(PluginCall call) {
@@ -241,6 +245,17 @@ public class PhotosShellPlugin extends Plugin {
             getActivity().setRequestedOrientation(
                 landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             );
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setDarkWindow(PluginCall call) {
+        boolean dark = Boolean.TRUE.equals(call.getBoolean("dark", false));
+        getActivity().runOnUiThread(() -> {
+            View decor = getActivity().getWindow().getDecorView();
+            if (windowBackground == null) windowBackground = decor.getBackground();
+            decor.setBackground(dark ? new ColorDrawable(Color.BLACK) : windowBackground);
             call.resolve();
         });
     }
