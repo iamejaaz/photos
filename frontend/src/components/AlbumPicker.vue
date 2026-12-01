@@ -6,6 +6,7 @@
           v-model="title"
           class="flex-1"
           :placeholder="albumPicker.create ? __('Album title') : __('New album title')"
+          :autofocus="!targets.length"
         />
         <Button variant="solid" type="submit" :disabled="!title.trim()" :loading="busy">
           {{ __('Create') }}
