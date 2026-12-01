@@ -45,7 +45,7 @@
             <span
               v-for="corner in CORNERS"
               :key="corner"
-              class="absolute size-5 rounded-1 border-2 border-black/30 bg-white shadow"
+              class="absolute size-5 rounded-1 border-2 border-black/30 bg-white shadow before:absolute before:-inset-3.5 before:content-['']"
               :class="cornerClass[corner]"
               @pointerdown.prevent.stop="startDrag($event, corner)"
             />
