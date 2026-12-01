@@ -19,8 +19,8 @@
             <LucideArrowLeft class="size-5" />
           </button>
           <div class="flex items-center gap-1">
-            <Tooltip v-if="albumName && loggedIn" :text="photo.liked ? __('Unlike') : __('Like')">
-              <button class="flex lightbox-button w-auto gap-1.5 px-3" @click="like">
+            <Tooltip v-if="canLike" :text="likeLabel">
+              <button class="flex lightbox-button w-auto gap-1.5 px-3" :aria-label="likeLabel" @click="like">
                 <LucideHeart class="size-5" :class="{ 'fill-current text-ink-red-4': photo.liked }" />
                 <span v-if="photo.likes" class="text-sm">{{ photo.likes }}</span>
               </button>
@@ -705,6 +705,14 @@ const writableAlbum = computed(() =>
   sharedAlbums.value.some((album) => album.name === albumName.value && album.access?.write)
     ? albumName.value
     : null,
+)
+const canLike = computed(
+  () =>
+    Boolean(albumName.value && loggedIn.value) &&
+    albums.value.find((album) => album.name === albumName.value)?.shared !== false,
+)
+const likeLabel = computed(() =>
+  photo.value?.liked ? __('Unlike') : __('Like, people in this album can see it'),
 )
 const albumEdit = computed(() =>
   writableAlbum.value && albumActions.value?.album === writableAlbum.value ? albumActions.value : null,
