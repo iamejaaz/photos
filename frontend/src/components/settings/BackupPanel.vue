@@ -135,9 +135,11 @@ const summary = computed(() => {
   if (waiting.value === 'wifi')
     return left > 0 ? __('{0} items waiting for Wi-Fi', [left]) : __('Waiting for Wi-Fi')
   if (left > 0) return __('{0} items waiting', [left])
-  return value.lastRun
-    ? __('Up to date, checked at {0}', [dayjs(value.lastRun).format('h:mm A')])
-    : __('Starting…')
+  if (!value.lastRun) return __('Starting…')
+  const checked = dayjs(value.lastRun).format('h:mm A')
+  if (value.backedUp === 1) return __('1 item backed up, checked at {0}', [checked])
+  if (value.backedUp) return __('{0} items backed up, checked at {1}', [value.backedUp, checked])
+  return __('Up to date, checked at {0}', [checked])
 })
 
 async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos'>>) {
