@@ -69,6 +69,14 @@
               </button>
             </template>
             <button
+              v-else-if="albumEdit"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="albumEdit.remove([photo.name])"
+            >
+              <LucideImageMinus class="size-5" />
+              <span class="text-sm">{{ __('Remove from album') }}</span>
+            </button>
+            <button
               v-else-if="photo.write"
               class="flex lightbox-button lightbox-label max-sm:hidden"
               @click="removeCurrent"
@@ -250,6 +258,10 @@
               {{ __('Delete forever') }}
             </button>
           </template>
+          <button v-else-if="albumEdit" class="viewer-action" @click="albumEdit.remove([photo.name])">
+            <LucideImageMinus class="size-5" />
+            {{ __('Remove') }}
+          </button>
           <button v-else-if="photo.write" class="viewer-action" @click="removeCurrent">
             <LucideTrash2 class="size-5" />
             {{ __('Trash') }}
@@ -516,6 +528,8 @@ import LucideEyeOff from '~icons/lucide/eye-off'
 import LucideFolder from '~icons/lucide/folder'
 import LucideImage from '~icons/lucide/image'
 import LucideImagePlus from '~icons/lucide/image-plus'
+import LucideImageMinus from '~icons/lucide/image-minus'
+import LucideImageUp from '~icons/lucide/image-up'
 import LucideHeart from '~icons/lucide/heart'
 import LucideInfo from '~icons/lucide/info'
 import LucideMapPin from '~icons/lucide/map-pin'
@@ -542,7 +556,7 @@ import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
 import ActionSheet, { type SheetOption } from './ActionSheet.vue'
 import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
-import { openLightbox, lightbox } from '../data/viewer'
+import { albumActions, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
 import { useBottomBar } from '../data/bottomBar'
 import InfoRow from './InfoRow.vue'
@@ -594,6 +608,14 @@ const moreActions = computed(() => {
         onClick: () => photo.value && hide([photo.value.name], !hidden),
       })
     }
+  }
+  if (albumEdit.value) {
+    items.push({
+      label: __('Use as album cover'),
+      icon: LucideImageUp,
+      onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
+    })
+    if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
   }
   return items
 })
@@ -679,6 +701,9 @@ const writableAlbum = computed(() =>
   sharedAlbums.value.some((album) => album.name === albumName.value && album.access?.write)
     ? albumName.value
     : null,
+)
+const albumEdit = computed(() =>
+  writableAlbum.value && albumActions.value?.album === writableAlbum.value ? albumActions.value : null,
 )
 
 async function like() {

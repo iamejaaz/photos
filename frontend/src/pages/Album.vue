@@ -285,7 +285,7 @@ import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { loadAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
-import { openLightbox } from '../data/viewer'
+import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
 
 const props = defineProps<{ album: string }>()
@@ -570,6 +570,9 @@ async function useAsCover(file: string) {
   toast.success(__('Album cover updated'))
   loadAlbums()
 }
+
+albumActions.value = { album: props.album, remove: removeItems, cover: useAsCover }
+onBeforeUnmount(() => albumActions.value?.album === props.album && (albumActions.value = null))
 
 usePageMeta(() => appPageMeta(album.value?.title, 'Photos'))
 </script>

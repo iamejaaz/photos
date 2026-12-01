@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { reactive, ref, shallowRef } from 'vue'
 import { type Memory } from '../resources/photos'
 import { FeedHandle, activeFeed } from './feed'
 
@@ -22,6 +22,11 @@ export function openLightbox(feed: FeedHandle, name: string, slideshow = false, 
   lightbox.placeholder = thumbnail ? { name, src: thumbnail } : null
   lightbox.open = lightbox.index > -1
 }
+export const albumActions = shallowRef<{
+  album: string
+  remove: (files: string[]) => unknown
+  cover: (file: string) => unknown
+} | null>(null)
 export const memoriesVersion = ref(0)
 export const memoryStory = reactive<{ open: boolean; memories: Memory[]; memory: number; index: number }>({
   open: false,
