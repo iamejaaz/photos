@@ -6,7 +6,7 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import formatdate, get_datetime, now_datetime
 from frappe.utils.password import delete_all_passwords_for, get_decrypted_password
 from pypika import Order
 
@@ -362,12 +362,48 @@ def create_share_link(files: list[str] | str):
     for file in files:
         if not can_access(file, "share"):
             frappe.throw("You can't share one of these photos.", frappe.PermissionError)
-    first = drive.title_of(files[0])
-    title = first if len(files) == 1 else f"{len(files)} photos"
-    album = frappe.get_doc({"doctype": ALBUM, "title": title, "is_link": 1}).insert(ignore_permissions=True)
+    files = list(dict.fromkeys(files))
+    if existing := _open_link(files):
+        return existing
+    album = frappe.get_doc({"doctype": ALBUM, "title": _link_title(files), "is_link": 1}).insert(
+        ignore_permissions=True
+    )
     add_to_album(album.name, files)
     drive.grant(album.node, PUBLIC, drive.READ)
     return album.name
+
+
+def _open_link(files):
+    links = frappe.get_all(
+        ALBUM,
+        filters={"owner": frappe.session.user, "is_link": 1},
+        fields=["name", "link_expires_on"],
+        order_by="creation desc",
+    )
+    for link in links:
+        if link.link_expires_on and now_datetime() > get_datetime(link.link_expires_on):
+            continue
+        items = frappe.get_all("Photo Album Item", filters={"album": link.name}, pluck="file")
+        if set(items) == set(files) and _has_public_link(link.name):
+            return link.name
+
+
+def _link_title(files):
+    first, last = frappe.db.sql(
+        """
+        select min(coalesce(meta.taken_on, node.content_modified, node.creation)),
+            max(coalesce(meta.taken_on, node.content_modified, node.creation))
+        from `tabDrive Node` node
+        left join `tabPhoto Metadata` meta on meta.file = node.name
+        where node.name in %(files)s
+        """,
+        {"files": files},
+    )[0]
+    start, end = (formatdate(value, "d MMM yyyy") for value in (first, last))
+    when = start if start == end else _("{0} to {1}").format(start, end)
+    if len(files) == 1:
+        return _("Photo from {0}").format(when)
+    return _("{0} photos from {1}").format(len(files), when)
 
 
 @frappe.whitelist()
