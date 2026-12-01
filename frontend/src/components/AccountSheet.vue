@@ -41,7 +41,7 @@
         <ListRow
           class="px-5"
           :icon="LucideSettings"
-          :label="__('Photos settings')"
+          :label="__('Settings')"
           @click="openPhotoSettings"
         />
         <ListRow

@@ -70,7 +70,7 @@ import LucideSun from '~icons/lucide/sun'
 import LucideSunMoon from '~icons/lucide/sun-moon'
 
 import photosLogo from '../assets/photos.svg'
-import { useCurrentUser, useSessionStore } from '@/boot/session'
+import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { switchTheme, themeMode } from '@/utils/setupTheme'
 import { albums, sharedAlbums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
@@ -115,8 +115,7 @@ const themeOption = (label: string, value: string, icon: Component) => ({
 
 const menuItems = computed(() => [
   {
-    group: __('Manage'),
-    hideLabel: true,
+    group: getSessionUser() ?? '',
     options: [
       {
         label: __('Share your library'),
@@ -145,7 +144,7 @@ const menuItems = computed(() => [
     hideLabel: true,
     options: [
       {
-        label: __('Log out'),
+        label: __('Sign out'),
         icon: 'lucide-log-out',
         onClick: () => useSessionStore().logout.submit(),
       },
