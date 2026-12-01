@@ -205,7 +205,7 @@
     v-model:open="renaming"
     :title="__('Rename album')"
     size="sm"
-    :actions="[{ label: __('Save'), variant: 'solid', onClick: saveTitle }]"
+    :actions="[{ label: __('Save'), variant: 'solid', disabled: !title.trim(), onClick: saveTitle }]"
   >
     <TextInput v-model="title" autofocus @keydown.enter="saveTitle" />
   </Dialog>

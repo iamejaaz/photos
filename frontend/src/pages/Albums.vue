@@ -153,7 +153,7 @@
     v-model:open="creating"
     :title="__('New album')"
     size="sm"
-    :actions="[{ label: __('Create'), variant: 'solid', onClick: create }]"
+    :actions="[{ label: __('Create'), variant: 'solid', disabled: !title.trim(), onClick: create }]"
   >
     <TextInput v-model="title" :placeholder="__('Album title')" autofocus @keydown.enter="create" />
   </Dialog>
