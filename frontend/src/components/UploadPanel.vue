@@ -12,6 +12,7 @@
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
       <span class="min-w-0 flex-1 truncate text-base font-medium text-ink-gray-9">{{ title }}</span>
       <Button v-if="!upload.active && failed" variant="ghost" :label="__('Retry')" @click="retryFailed" />
+      <Button v-if="upload.active && count('waiting')" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
       <Button variant="ghost" :aria-label="expanded ? __('Hide details') : __('Show details')" @click="expanded = !expanded">
         <template #icon>
           <LucideChevronDown class="size-4 transition-transform" :class="{ 'rotate-180': !expanded }" />
@@ -34,14 +35,17 @@
       <li v-for="(item, index) in upload.items" :key="index" class="flex items-center gap-2.5 px-4 py-1.5">
         <span class="min-w-0 flex-1">
           <span class="block truncate text-p-sm text-ink-gray-8">{{ item.name }}</span>
-          <span v-if="item.status === 'failed' || item.status === 'skipped'" class="block truncate text-p-xs text-ink-gray-5">
-            {{ item.status === 'skipped' ? __('Already in Photos') : item.error || __('Could not upload') }}
+          <span v-if="NOTES[item.status]" class="block truncate text-p-xs text-ink-gray-5">
+            {{ (item.status === 'failed' && item.error) || NOTES[item.status] }}
           </span>
         </span>
         <LoadingIndicator v-if="item.status === 'uploading'" class="size-4 shrink-0 text-ink-gray-6" />
         <LucideCircleCheck v-else-if="item.status === 'done'" class="size-4 shrink-0 text-ink-green-3" />
         <LucideCircleAlert v-else-if="item.status === 'failed'" class="size-4 shrink-0 text-ink-red-3" />
-        <LucideCircleMinus v-else-if="item.status === 'skipped'" class="size-4 shrink-0 text-ink-gray-4" />
+        <LucideCircleMinus
+          v-else-if="item.status === 'skipped' || item.status === 'cancelled'"
+          class="size-4 shrink-0 text-ink-gray-4"
+        />
         <LucideClock v-else class="size-4 shrink-0 text-ink-gray-4" />
       </li>
     </ul>
@@ -58,15 +62,21 @@ import LucideCircleMinus from '~icons/lucide/circle-minus'
 import LucideClock from '~icons/lucide/clock'
 import LucideX from '~icons/lucide/x'
 
-import { retryFailed, upload } from '../data/uploads'
+import { type UploadStatus, cancelUpload, retryFailed, upload } from '../data/uploads'
 
 const expanded = ref(false)
+const NOTES: Partial<Record<UploadStatus, string>> = {
+  failed: __('Could not upload'),
+  skipped: __('Already in Photos'),
+  cancelled: __('Cancelled'),
+}
 const count = (status: string) => upload.items.filter((item) => item.status === status).length
 const failed = computed(() => count('failed'))
 const percent = computed(() => Math.min(100, Math.round((upload.bytes / Math.max(upload.totalBytes, 1)) * 100)))
 
 const title = computed(() => {
-  const queued = upload.items.length - count('skipped')
+  const cancelled = count('cancelled')
+  const queued = upload.items.length - count('skipped') - cancelled
   if (upload.active)
     return upload.preparing
       ? upload.items.length === 1
@@ -75,6 +85,7 @@ const title = computed(() => {
       : __('Uploading {0} of {1}', [Math.min(upload.done + 1, queued), queued])
   const done = count('done')
   if (failed.value) return __('{0} uploaded, {1} failed', [done, failed.value])
+  if (cancelled) return done ? __('{0} uploaded, {1} cancelled', [done, cancelled]) : __('Upload cancelled')
   if (!done) return __('Already in Photos')
   return done === 1 ? __('1 item uploaded') : __('{0} items uploaded', [done])
 })

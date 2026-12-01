@@ -4,7 +4,7 @@ import { addToAlbum } from '../resources/albums'
 import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
 import { uploadFile } from '../resources/drive'
 
-export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped'
+export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled'
 export interface UploadItem {
   name: string
   size: number
@@ -65,6 +65,7 @@ async function knownUploads(files: File[]) {
 let refreshed = 0
 let running = false
 let preparing = 0
+let cancels = 0
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   const media = files.filter((file) => /^(image|video)\//.test(file.type))
@@ -83,12 +84,14 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   const items = media.map((file) => reactive<UploadItem>({ name: file.name, size: file.size, status: 'waiting' }))
   upload.items.push(...items)
   upload.total += media.length
+  const started = cancels
   const existing = await knownUploads(media).catch(() => new Set<string>())
+  const stopped = started !== cancels
   const tasks = media
     .map((file, index) => ({ file, item: items[index], album }))
     .filter(({ item }, index) => {
-      if (!existing.has(String(index))) return true
-      item.status = 'skipped'
+      if (!stopped && !existing.has(String(index))) return true
+      item.status = stopped ? 'cancelled' : 'skipped'
       return false
     })
   upload.totalBytes += tasks.reduce((sum, { file }) => sum + file.size, 0)
@@ -150,6 +153,15 @@ function fail(task: Task, error?: string) {
   task.item.error = error || __('Upload failed. Try again.')
   upload.totalBytes -= task.file.size
   failedTasks.push(task)
+}
+
+export function cancelUpload() {
+  cancels++
+  for (const task of queue.splice(0)) {
+    task.item.status = 'cancelled'
+    upload.totalBytes -= task.file.size
+    if (!--task.batch.left) task.batch.finish(task.batch.names)
+  }
 }
 
 export function retryFailed() {
