@@ -682,7 +682,9 @@ onBeforeUnmount(() => {
   if (document.fullscreenElement) setLandscape(false)
 })
 
+let playOnOpen: string | undefined
 watch(videoEl, (video) => {
+  if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return
   video?.play().catch((error) => {
     if (error.name !== 'NotAllowedError') return
     video.muted = true
@@ -1023,6 +1025,7 @@ const onPopState = () => lightbox.open && close()
 watch(
   () => lightbox.open,
   (open) => {
+    playOnOpen = open ? photo.value?.name : undefined
     if (open) heroIn()
     else if (phone.value) lightbox.showInfo = false
     if (!open && feed.value?.feed.method === 'favourites')
