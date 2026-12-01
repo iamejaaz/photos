@@ -26,7 +26,11 @@
               </button>
             </Tooltip>
             <Tooltip v-if="inDrive" :text="photo.is_favourite ? __('Remove from favourites') : __('Favourite')">
-              <button class="flex lightbox-button" @click="toggleFavourite([photo])">
+              <button
+                class="flex lightbox-button"
+                :aria-label="photo.is_favourite ? __('Remove from favourites') : __('Favourite')"
+                @click="toggleFavourite([photo])"
+              >
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
