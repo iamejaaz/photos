@@ -266,6 +266,7 @@ import { readString, writeString } from '@/utils/localStorage'
 import {
   ALBUM_PHOTOS,
   type Album,
+  addToAlbum,
   albumGate,
   collectUpload,
   deleteAlbum,
@@ -576,8 +577,22 @@ async function removeItems(files: string[]) {
   }
   handle.remove(files)
   clearSelection()
-  toast.success(__('Removed from album'))
+  toast.success(files.length === 1 ? __('Removed from album') : __('{0} items removed from album', [files.length]), {
+    duration: 8000,
+    action: { label: __('Undo'), onClick: () => putBack(files) },
+  })
   refresh()
+}
+
+async function putBack(files: string[]) {
+  try {
+    await addToAlbum(props.album, files)
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not undo. Try again.'))
+  }
+  await handle.refresh()
+  refresh()
+  toast.success(files.length === 1 ? __('Put back in the album') : __('{0} items put back in the album', [files.length]))
 }
 
 async function useAsCover(file: string) {
