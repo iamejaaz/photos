@@ -19,7 +19,7 @@ export async function toggleFavourite(photos: Photo[], value?: boolean) {
     target,
   )
   photos.forEach((photo) => (photo.is_favourite = target ? photo.name : null))
-  if (!target && activeFeed.value?.feed.method === 'favourites') {
+  if (!target && !lightbox.open && activeFeed.value?.feed.method === 'favourites') {
     activeFeed.value.remove(photos.map((photo) => photo.name))
   }
 }

@@ -960,6 +960,8 @@ watch(
   (open) => {
     if (open) heroIn()
     else if (phone.value) lightbox.showInfo = false
+    if (!open && feed.value?.feed.method === 'favourites')
+      feed.value.remove(rows.value.filter((row) => !row.is_favourite).map((row) => row.name))
     if (open && !history.state?.photosViewer) {
       chrome.value = true
       history.pushState({ ...history.state, photosViewer: true }, '')
