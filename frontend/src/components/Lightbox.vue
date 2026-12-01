@@ -19,96 +19,67 @@
             <LucideArrowLeft class="size-5" />
           </button>
           <div class="flex items-center gap-1">
-            <Tooltip :text="__('Slideshow')">
-              <button class="flex lightbox-button max-sm:hidden" @click="lightbox.slideshow = true">
-                <LucidePlay class="size-5" />
-              </button>
-            </Tooltip>
             <Tooltip v-if="albumName && loggedIn" :text="photo.liked ? __('Unlike') : __('Like')">
               <button class="flex lightbox-button w-auto gap-1.5 px-3" @click="like">
                 <LucideHeart class="size-5" :class="{ 'fill-current text-ink-red-4': photo.liked }" />
                 <span v-if="photo.likes" class="text-sm">{{ photo.likes }}</span>
               </button>
             </Tooltip>
-            <Tooltip :text="__('Info')">
-              <button
-                class="flex lightbox-button max-sm:hidden"
-                :class="{ 'bg-white/15': lightbox.showInfo }"
-                @click="lightbox.showInfo = !lightbox.showInfo"
-              >
-                <LucideInfo class="size-5" />
+            <Tooltip v-if="inDrive" :text="photo.is_favourite ? __('Remove from favourites') : __('Favourite')">
+              <button class="flex lightbox-button" @click="toggleFavourite([photo])">
+                <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
-            <template v-if="inDrive">
-              <Tooltip :text="photo.is_favourite ? __('Remove from favourites') : __('Favourite')">
-                <button class="flex lightbox-button" @click="toggleFavourite([photo])">
-                  <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
-                </button>
-              </Tooltip>
-              <Tooltip :text="__('Add to album')">
-                <button class="flex lightbox-button max-sm:hidden" @click="pickAlbumFor([photo.name])">
-                  <LucideImagePlus class="size-5" />
-                </button>
-              </Tooltip>
+            <button
+              v-if="inDrive"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="openShare([photo.name])"
+            >
+              <LucideShare2 class="size-5" />
+              <span class="text-sm">{{ __('Share') }}</span>
+            </button>
+            <button
+              v-if="inDrive"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="editing = true"
+            >
+              <LucideSlidersHorizontal class="size-5" />
+              <span class="text-sm">{{ isVideo(photo) ? __('Trim') : __('Edit') }}</span>
+            </button>
+            <button
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              :class="{ 'bg-white/15': lightbox.showInfo }"
+              @click="lightbox.showInfo = !lightbox.showInfo"
+            >
+              <LucideInfo class="size-5" />
+              <span class="text-sm">{{ __('Info') }}</span>
+            </button>
+            <template v-if="trashed && photo.write">
+              <button class="flex lightbox-button lightbox-label max-sm:hidden" @click="restore([photo.name])">
+                <LucideRotateCcw class="size-5" />
+                <span class="text-sm">{{ __('Restore') }}</span>
+              </button>
+              <button class="flex lightbox-button lightbox-label max-sm:hidden" @click="confirmForever = true">
+                <LucideTrash2 class="size-5" />
+                <span class="text-sm">{{ __('Delete forever') }}</span>
+              </button>
             </template>
-            <Tooltip v-if="inDrive" :text="isVideo(photo) ? __('Trim') : __('Edit')">
-              <button class="flex lightbox-button max-sm:hidden" @click="editing = true">
-                <LucideSlidersHorizontal class="size-5" />
+            <button
+              v-else-if="photo.write"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="removeCurrent"
+            >
+              <LucideTrash2 class="size-5" />
+              <span class="text-sm">{{ __('Move to trash') }}</span>
+            </button>
+            <Dropdown :options="moreActions">
+              <button class="flex lightbox-button max-sm:hidden" :aria-label="__('More')">
+                <LucideEllipsisVertical class="size-5" />
               </button>
-            </Tooltip>
-            <Tooltip v-if="inDrive" :text="__('Share')">
-              <button class="flex lightbox-button max-sm:hidden" @click="openShare([photo.name])">
-                <LucideShare2 class="size-5" />
-              </button>
-            </Tooltip>
-            <Tooltip v-if="photo.download !== 0" :text="__('Download')">
-              <a
-                class="flex lightbox-button max-sm:hidden"
-                :href="downloadUrl(photo.name, photo.album)"
-                @click="nativeDownload($event, photo)"
-              >
-                <LucideDownload class="size-5" />
-              </a>
-            </Tooltip>
-            <template v-if="inDrive && !detailsFailed">
-              <Tooltip :text="details?.archived ? __('Unarchive') : __('Archive')">
-                <button class="flex lightbox-button max-sm:hidden" @click="toggleArchive">
-                  <component :is="details?.archived ? LucideArchiveRestore : LucideArchive" class="size-5" />
-                </button>
-              </Tooltip>
-            </template>
+            </Dropdown>
             <button class="flex lightbox-button sm:hidden" :aria-label="__('More')" @click="moreOpen = true">
               <LucideEllipsisVertical class="size-5" />
             </button>
-            <template v-if="trashed && photo.write">
-              <Tooltip :text="__('Restore')">
-                <button
-                  class="flex lightbox-button max-sm:hidden"
-                  :aria-label="__('Restore')"
-                  @click="restore([photo.name])"
-                >
-                  <LucideRotateCcw class="size-5" />
-                </button>
-              </Tooltip>
-              <Tooltip :text="__('Delete forever')">
-                <button
-                  class="flex lightbox-button max-sm:hidden"
-                  :aria-label="__('Delete forever')"
-                  @click="confirmForever = true"
-                >
-                  <LucideTrash2 class="size-5" />
-                </button>
-              </Tooltip>
-            </template>
-            <Tooltip v-else-if="photo.write" :text="__('Move to trash')">
-              <button
-                class="flex lightbox-button max-sm:hidden"
-                :aria-label="__('Move to trash')"
-                @click="removeCurrent"
-              >
-                <LucideTrash2 class="size-5" />
-              </button>
-            </Tooltip>
           </div>
         </div>
 
@@ -537,7 +508,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { type Photo, getDetails, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
-import { contentUrl, downloadUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
+import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
 import { editCaption } from '../resources/edit'
 import { activeFeed, createStaticFeed } from '../data/feed'
 import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
@@ -584,11 +555,6 @@ const moreActions = computed(() => {
       onClick: () => pickAlbumFor([photo.value!.name]),
     })
     items.push({
-      label: isVideo(photo.value!) ? __('Trim') : __('Edit'),
-      icon: LucideSlidersHorizontal,
-      onClick: () => (editing.value = true),
-    })
-    items.push({
       label: details.value?.archived ? __('Unarchive') : __('Archive'),
       icon: details.value?.archived ? LucideArchiveRestore : LucideArchive,
       onClick: toggleArchive,
@@ -603,12 +569,6 @@ watch(
   () => (livePlaying.value = Boolean(liveSource.value)),
   { immediate: true },
 )
-
-function nativeDownload(event: MouseEvent, item: Photo) {
-  if (!import.meta.env.VITE_NATIVE) return
-  event.preventDefault()
-  download([item])
-}
 
 const movingFace = ref<PhotoPerson | null>(null)
 const moveOpen = ref(false)
@@ -1139,5 +1099,8 @@ onBeforeUnmount(() => {
     padding: 0.5rem 0.75rem;
     font-size: 0.8125rem;
   }
+}
+.lightbox-label {
+  @apply w-auto gap-1.5 whitespace-nowrap px-3;
 }
 </style>
