@@ -26,6 +26,7 @@ Favourite = frappe.qb.DocType(drive.FAVOURITE)
 PUBLIC = "$PUBLIC"
 LINK = "$LINK:"
 GENERAL = "$GENERAL"
+SHARING_SEEN = "photos_sharing_seen"
 NODE_FIELDS = (
     Node.name,
     Node.title.as_("file_name"),
@@ -420,11 +421,18 @@ def shared_albums():
         if row.principal != GENERAL:
             direct.add(row.album)
     rows = [row for row in _summaries(list(shared_on)) if row.owner != user and not row.is_link]
+    seen = frappe.defaults.get_user_default(SHARING_SEEN, user)
     for row in rows:
         row.access = album_access(row.name, user)
         row.shared_on = shared_on.get(row.name)
         row.direct = row.name in direct
+        row.unseen = bool(row.direct and row.shared_on and (not seen or row.shared_on > get_datetime(seen)))
     return [row for row in rows if row.access["read"]]
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_sharing_seen():
+    frappe.defaults.set_user_default(SHARING_SEEN, str(now_datetime()))
 
 
 def link_preview(path):

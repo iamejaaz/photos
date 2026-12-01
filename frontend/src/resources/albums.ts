@@ -16,6 +16,7 @@ export interface Album {
   people?: number
   shared_on?: string | null
   direct?: boolean
+  unseen?: boolean
   creation?: string
   modified?: string
   latest?: string | null
@@ -36,6 +37,7 @@ export const albumLink = (album: string) => `${siteOrigin()}/photos/albums/${alb
 export const getShareLinks = () => call(`${ALBUMS}.share_links`) as Promise<Album[]>
 export const getAlbums = () => call(`${ALBUMS}.albums`) as Promise<Album[]>
 export const getSharedAlbums = () => call(`${ALBUMS}.shared_albums`) as Promise<Album[]>
+export const markSharingSeen = () => call(`${ALBUMS}.mark_sharing_seen`)
 export const getAlbum = (album: string) => call(`${ALBUMS}.get_album`, { album }) as Promise<Album>
 export const getAlbumFiles = (album: string) => call(`${ALBUMS}.album_files`, { album }) as Promise<string[]>
 export const createAlbum = (title: string, files: string[] = []) =>

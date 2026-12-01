@@ -10,8 +10,11 @@
           :icon="item.icon"
           :route="item.to"
           :active="item.active"
-          :suffix="item.suffix"
-        />
+        >
+          <template v-if="item.dot" #suffix>
+            <span class="mr-2 size-2 rounded-full bg-surface-gray-7" :aria-label="__('New')" />
+          </template>
+        </SidebarItem>
       </SidebarSection>
       <SidebarSection :label="__('Library')">
         <SidebarItem
@@ -72,21 +75,17 @@ import LucideSunMoon from '~icons/lucide/sun-moon'
 import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { switchTheme, themeMode } from '@/utils/setupTheme'
-import { albums, sharedAlbums } from '../data/albums'
+import { albums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
-import { checkLibraryMedia, libraryHasMedia, sharingSeen } from '../data/prefs'
+import { checkLibraryMedia, libraryHasMedia, hasNewShares } from '../data/prefs'
 
 const route = useRoute()
 const collapsed = ref<boolean | null>(window.innerWidth < 1024 ? true : null)
 const { fullName } = useCurrentUser()
-const hasNewShares = computed(() =>
-  sharedAlbums.value.some((album) => album.shared_on && album.shared_on > sharingSeen.value),
-)
-
-const item = (label: string, icon: Component, name: string, suffix?: string) => ({
+const item = (label: string, icon: Component, name: string, dot = false) => ({
   label,
   icon,
-  suffix,
+  dot,
   to: { name },
   active: route.name === name,
 })
@@ -94,7 +93,7 @@ const mainItems = computed(() => [
   item(__('Photos'), LucideImages, 'photos-home'),
   item(__('Explore'), LucideCompass, 'photos-explore'),
   item(__('People'), LucideUsersRound, 'photos-people'),
-  item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value ? '●' : undefined),
+  item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value),
 ])
 checkLibraryMedia()
 const libraryItems = computed(() => [

@@ -1,18 +1,15 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { readString, writeString } from '@/utils/localStorage'
+import { markSharingSeen as saveSharingSeen } from '../resources/albums'
 import { hasMedia } from '../resources/photos'
 import { sharedAlbums } from './albums'
 import { onUploaded } from './uploads'
 
-export const sharingSeen = ref(readString('photos-sharing-seen', ''))
-export function markSharingSeen() {
-  const latest = sharedAlbums.value.reduce(
-    (max, album) => (album.shared_on && album.shared_on > max ? album.shared_on : max),
-    '',
-  )
-  if (latest <= sharingSeen.value) return
-  sharingSeen.value = latest
-  writeString('photos-sharing-seen', latest)
+export const hasNewShares = computed(() => sharedAlbums.value.some((album) => album.unseen))
+export async function markSharingSeen() {
+  if (!hasNewShares.value) return
+  await saveSharingSeen()
+  sharedAlbums.value.forEach((album) => (album.unseen = false))
 }
 export const zoom = ref(Number(readString('photos-zoom', '1')) || 1)
 watch(zoom, (value) => writeString('photos-zoom', String(value)))
