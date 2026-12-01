@@ -441,7 +441,14 @@ const busy = ref<string | null>(null)
 const phone = useMediaQuery('(max-width: 639px)')
 const sheetOpen = ref(false)
 const PHONE_BAR = 4
-const PHONE_LABELS: Record<string, string> = { [__('Add to album')]: __('Album'), [__('Move to trash')]: __('Trash') }
+const PHONE_LABELS: Record<string, string> = {
+  [__('Add to album')]: __('Album'),
+  [__('Move to trash')]: __('Trash'),
+  [__('Create movie')]: __('Movie'),
+  [__('Remove from album')]: __('Remove'),
+  [__('Use as album cover')]: __('Cover'),
+  [__('Save to your photos')]: __('Save'),
+}
 const PHONE_FIRST = [__('Share'), __('Add to album'), __('Download'), __('Move to trash')]
 const phoneOrder = computed(() =>
   [...actions.value].sort((a, b) => {

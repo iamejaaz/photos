@@ -49,11 +49,10 @@
         v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found"
         variant="subtle"
         :loading="finding"
-        :aria-label="__('Find me')"
         @click="startFindMe"
       >
-        <template #[iconSlot]><LucideScanFace class="size-4" /></template>
-        <template v-if="!phone">{{ __('Find me') }}</template>
+        <template #prefix><LucideScanFace class="size-4" /></template>
+        {{ __('Find me') }}
       </Button>
       <input
         ref="selfieInput"
