@@ -49,7 +49,13 @@
         </slot>
       </div>
       <div class="flex items-center gap-2">
-        <form v-if="searchable" class="hidden sm:block" data-photos-search @submit.prevent="search">
+        <form
+          v-if="searchable"
+          ref="searchForm"
+          class="hidden sm:block"
+          data-photos-search
+          @submit.prevent="search"
+        >
           <TextInput
             v-model="query"
             class="w-72"
@@ -146,7 +152,7 @@
 </template>
 
 <script setup lang="ts">
-import { type Component, computed, onActivated, onDeactivated, ref, watch } from 'vue'
+import { type Component, computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import { Avatar, Button, Dialog, Dropdown, LoadingIndicator, PageHeader, TextInput, Tooltip, toast } from 'frappe-ui'
@@ -241,11 +247,13 @@ function goBack() {
   if (window.history.state?.back) router.back()
   else router.push({ name: 'photos-library' })
 }
-const query = ref(String(route.query.q || ''))
+const query = defineModel<string>('query', { default: '' })
 watch(query, (value) => {
-  if (!value.trim() && route.name === 'photos-search' && route.query.q)
-    router.replace({ name: 'photos-search' })
+  if (!value.trim() || route.name === 'photos-search') return
+  router.push({ name: 'photos-search', state: { typed: value } }).then(() => (query.value = ''))
 })
+const searchForm = ref<HTMLFormElement>()
+onMounted(() => history.state?.typed && searchForm.value?.querySelector('input')?.focus())
 const confirmDelete = ref(false)
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 
