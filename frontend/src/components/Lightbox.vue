@@ -489,6 +489,8 @@ import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
 import LucideShare2 from '~icons/lucide/share-2'
 import LucideEllipsisVertical from '~icons/lucide/ellipsis-vertical'
+import LucideEye from '~icons/lucide/eye'
+import LucideEyeOff from '~icons/lucide/eye-off'
 import LucideFolder from '~icons/lucide/folder'
 import LucideImage from '~icons/lucide/image'
 import LucideImagePlus from '~icons/lucide/image-plus'
@@ -510,10 +512,11 @@ import { type Photo, getDetails, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
 import { editCaption } from '../resources/edit'
+import { HIDDEN_PHOTOS } from '../resources/hidden'
 import { activeFeed, createStaticFeed } from '../data/feed'
 import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
 import ActionSheet, { type SheetOption } from './ActionSheet.vue'
-import { archive, download, removeForever, restore, toggleFavourite, trash } from '../data/actions'
+import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
 import { openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
@@ -559,6 +562,14 @@ const moreActions = computed(() => {
       icon: details.value?.archived ? LucideArchiveRestore : LucideArchive,
       onClick: toggleArchive,
     })
+    if (photo.value?.write) {
+      const hidden = feed.value?.feed.method === HIDDEN_PHOTOS
+      items.push({
+        label: hidden ? __('Unhide') : __('Hide'),
+        icon: hidden ? LucideEye : LucideEyeOff,
+        onClick: () => photo.value && hide([photo.value.name], !hidden),
+      })
+    }
   }
   return items
 })

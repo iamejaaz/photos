@@ -1,4 +1,5 @@
 import { toast } from 'frappe-ui'
+import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
 import { downloadUrl } from '../resources/media'
@@ -143,14 +144,21 @@ export async function archive(names: string[], value = true) {
     (all) => setArchived(all, !value),
   )
 }
+const HIDE_TIP = 'photos-hide-tip'
 export async function hide(names: string[], value = true) {
   if (!(await attempt(() => setHidden(names, value), __('Could not update. Try again.')))) return false
-  dropFromFeed(names)
-  notifyUploaded()
-  toast.success(
-    value
-      ? countLabel('Hidden', '{0} items hidden', names.length)
-      : countLabel('Moved back to photos', '{0} items moved back to photos', names.length),
+  const tip = value && !readString(HIDE_TIP)
+  if (tip) writeString(HIDE_TIP, '1')
+  removeWithUndo(
+    `hide:${value}`,
+    names,
+    (count) =>
+      tip
+        ? __('Hidden. To see it again, open Hidden and unlock it with your password or a code we email you.')
+        : value
+          ? countLabel('Hidden', '{0} items hidden', count)
+          : countLabel('Moved back to photos', '{0} items moved back to photos', count),
+    (all) => setHidden(all, !value),
   )
 }
 export const download = async (photos: Photo[]) => {
