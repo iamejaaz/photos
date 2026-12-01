@@ -71,11 +71,7 @@
   </form>
   <template v-else-if="unlocked">
     <div class="px-3 pt-3 text-base text-ink-gray-5 sm:px-5">
-      {{
-        __(
-          'Hidden photos stay out of your timeline, search, memories and albums here. They are still in your Drive.',
-        )
-      }}
+      {{ __('Hidden photos stay out of your timeline, search, memories and albums here.') }}
     </div>
     <PhotoGrid
       :handle="handle"

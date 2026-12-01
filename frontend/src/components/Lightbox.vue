@@ -469,7 +469,7 @@
     <Dialog
       v-model:open="confirmForever"
       :title="__('Delete forever?')"
-      :message="__('This item will be removed from Drive for good. This cannot be undone.')"
+      :message="__('This item will be removed from your library for good. This cannot be undone.')"
       icon="lucide-trash-2"
       theme="red"
       size="sm"
