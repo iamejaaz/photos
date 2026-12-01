@@ -32,10 +32,15 @@ export const getPeople = (includeHidden = false) =>
 export function noPeopleText({ scanned = 0, total }: FaceScan, stalled = false) {
   if (total === undefined) return __('People show up here once photos with faces are processed.')
   if (!total) return __('Add photos with faces and the people in them show up here.')
-  if (scanned < total && stalled) return __('{0} of {1} photos checked.', [scanned, total])
+  if (scanned < total && stalled)
+    return __('This is taking longer than usual. We will keep checking. {0} of {1} photos checked.', [
+      scanned,
+      total,
+    ])
   if (scanned < total) return __('Looking for faces: {0} of {1} photos checked.', [scanned, total])
   return __('No one is in enough photos yet. A person shows up once they are in 3 photos.')
 }
+export const rescanPeople = () => call(`${PEOPLE}.rescan`)
 export const getPerson = (person: string) => call(`${PEOPLE}.person`, { person }) as Promise<Person>
 export const getPhotoPeople = (file: string, album?: string) =>
   call(`${PEOPLE}.photo_people`, { file, album }) as Promise<PhotoPerson[]>

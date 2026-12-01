@@ -84,17 +84,24 @@ def extract(file_name, commit=False):
 
     if not commit:
         return safe_enrich(file_name)
-    try:
-        frappe.enqueue(
-            "photos.smart.scan.safe_enrich",
-            name=file_name,
-            retry=True,
-            queue="long",
-            deduplicate=True,
-            job_id=f"photo-enrich::{file_name}",
-        )
-    except frappe.QueueOverloaded:
+    if not enqueue_enrich([file_name]):
         safe_enrich(file_name, retry=True)
+
+
+def enqueue_enrich(names):
+    for name in names:
+        try:
+            frappe.enqueue(
+                "photos.smart.scan.safe_enrich",
+                name=name,
+                retry=True,
+                queue="long",
+                deduplicate=True,
+                job_id=f"photo-enrich::{name}",
+            )
+        except frappe.QueueOverloaded:
+            return False
+    return True
 
 
 def _prepare_formats(file, path):

@@ -70,7 +70,8 @@
     class="flex flex-col items-center gap-3 py-24 text-center text-base text-ink-gray-5"
   >
     <LoadingIndicator v-if="scanning" class="size-5" />
-    {{ noPeopleText(data, !scanning) }}
+    {{ noPeopleText(data, stalled) }}
+    <Button v-if="stalled" :loading="rescanning" @click="tryAgain">{{ __('Try again') }}</Button>
   </div>
 </template>
 
@@ -88,6 +89,7 @@ import {
   mergeSuggestions,
   noPeopleText,
   notSamePeople,
+  rescanPeople,
 } from '../resources/people'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -124,19 +126,32 @@ const answering = ref(false)
 const failed = ref(false)
 const retrying = ref(false)
 const unchanged = ref(0)
-const scanning = computed(
-  () => (data.value?.scanned ?? 0) < (data.value?.total ?? 0) && unchanged.value < 6,
-)
+const rescanning = ref(false)
+const scanning = computed(() => (data.value?.scanned ?? 0) < (data.value?.total ?? 0))
+const stalled = computed(() => scanning.value && unchanged.value >= 6)
 const poll = useIntervalFn(
   async () => {
     const before = data.value?.scanned
     await load()
     unchanged.value = data.value?.scanned === before ? unchanged.value + 1 : 0
   },
-  10000,
+  () => (stalled.value ? 30000 : 10000),
   { immediate: false },
 )
 watch(scanning, (value) => (value ? poll.resume() : poll.pause()))
+
+async function tryAgain() {
+  rescanning.value = true
+  try {
+    await rescanPeople()
+    unchanged.value = 0
+    await load()
+  } catch {
+    toast.error(__('Could not start the scan again'))
+  } finally {
+    rescanning.value = false
+  }
+}
 
 async function load() {
   try {
