@@ -9,9 +9,10 @@ export function useBottomBar(el: Ref<HTMLElement | undefined>, active: () => boo
   const key = Symbol()
   const observer = new ResizeObserver(() => measure())
   const measure = () => {
-    if (el.value?.offsetHeight && active())
-      bars.set(key, Math.max(0, window.innerHeight - el.value.getBoundingClientRect().top))
-    else bars.delete(key)
+    if (el.value?.offsetHeight && active()) {
+      const shift = new DOMMatrixReadOnly(getComputedStyle(el.value).transform).m42
+      bars.set(key, Math.max(0, window.innerHeight - el.value.getBoundingClientRect().top + shift))
+    } else bars.delete(key)
     apply()
   }
   watch(
