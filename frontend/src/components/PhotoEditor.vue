@@ -81,7 +81,7 @@
               @click="state.filter = filter.name"
             >
               <img
-                :src="thumbnailUrl(photo.name)"
+                :src="preview || thumbnailUrl(photo.name)"
                 class="size-16 rounded-6 object-cover"
                 :class="{ 'ring-2 ring-white ring-offset-2 ring-offset-black': state.filter === filter.name }"
                 :style="{ filter: filter.css }"
@@ -244,8 +244,8 @@ useBackClose(
   () => {},
 )
 
-function cssFilter() {
-  const parts = [FILTERS.find((f) => f.name === state.filter)?.css ?? 'none']
+function cssFilter(filter = state.filter) {
+  const parts = [FILTERS.find((f) => f.name === filter)?.css ?? 'none']
   parts.push(`brightness(${1 + state.brightness / 200})`)
   parts.push(`contrast(${1 + state.contrast / 200})`)
   parts.push(`saturate(${1 + state.saturation / 100})`)
@@ -262,7 +262,7 @@ function fullSize() {
   }
 }
 
-function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean) {
+function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean, filter = state.filter) {
   if (!source) return
   const full = fullSize()
   const crop = cropped ? state.crop : { x: 0, y: 0, w: 1, h: 1 }
@@ -272,7 +272,7 @@ function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean) {
   whole.width = Math.round(full.width * scale)
   whole.height = Math.round(full.height * scale)
   const wctx = whole.getContext('2d')!
-  wctx.filter = cssFilter()
+  wctx.filter = cssFilter(filter)
   wctx.translate(whole.width / 2, whole.height / 2)
   wctx.rotate((state.rotation * Math.PI) / 180)
   if (state.flip) wctx.scale(-1, 1)
@@ -400,8 +400,13 @@ watch(
   { immediate: true },
 )
 
+const preview = ref('')
 function draw() {
   if (canvas.value) render(canvas.value, 1600, active.value !== 'crop')
+  if (active.value !== 'filters' || !source) return
+  const small = document.createElement('canvas')
+  render(small, 160, true, 'none')
+  preview.value = small.toDataURL('image/jpeg', 0.8)
 }
 watch([state, active], draw, { deep: true })
 
