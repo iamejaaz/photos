@@ -1,5 +1,6 @@
 package io.frappe.photos;
 
+import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -9,14 +10,13 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.TypedValue;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.Window;
@@ -45,7 +45,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class PhotosShellPlugin extends Plugin {
     private static final int AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK
         | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
-    private Drawable windowBackground;
+    static boolean darkWindow;
 
     @PluginMethod
     public void screenLockAvailable(PluginCall call) {
@@ -263,13 +263,18 @@ public class PhotosShellPlugin extends Plugin {
         });
     }
 
+    static void paintWindow(Activity activity) {
+        TypedValue themed = new TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.windowBackground, themed, true);
+        activity.getWindow().getDecorView().setBackgroundColor(darkWindow ? Color.BLACK : themed.data);
+    }
+
     @PluginMethod
     public void setDarkWindow(PluginCall call) {
         boolean dark = Boolean.TRUE.equals(call.getBoolean("dark", false));
+        darkWindow = dark;
         getActivity().runOnUiThread(() -> {
-            View decor = getActivity().getWindow().getDecorView();
-            if (windowBackground == null) windowBackground = decor.getBackground();
-            decor.setBackground(dark ? new ColorDrawable(Color.BLACK) : windowBackground);
+            paintWindow(getActivity());
             call.resolve();
         });
     }
