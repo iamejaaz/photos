@@ -1,5 +1,10 @@
 <template>
-  <PhotosHeader v-model:query="query" :title="title" searchable hide-upload />
+  <PhotosHeader v-model:query="query" :title="title" searchable hide-upload>
+    <template #title>
+      <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ title }}</h1>
+      <span v-if="count" class="shrink-0 text-base text-ink-gray-5">{{ count }}</span>
+    </template>
+  </PhotosHeader>
   <form class="px-3 pt-3 sm:hidden" @submit.prevent="search">
     <TextInput
       v-model="query"
@@ -7,10 +12,15 @@
       autocorrect="off"
       :placeholder="__('Search people, places, things, dates')"
       autofocus
+      @keydown.esc="query = ''"
     >
       <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
+      <template v-if="query" #suffix><ClearSearch @click="query = ''" /></template>
     </TextInput>
   </form>
+  <p v-if="query.trim().length === 1" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
+    {{ __('Type one more letter to search.') }}
+  </p>
   <SearchSuggestions v-if="!hasQuery || routeText" :filter="query.trim()" :compact="hasQuery" />
   <p v-if="hasQuery && pending" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{
@@ -49,6 +59,7 @@ import LucideSearchX from '~icons/lucide/search-x'
 import LucideUpload from '~icons/lucide/upload'
 
 import { appPageMeta } from '@/platform/page-meta'
+import ClearSearch from '../components/ClearSearch.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import SearchSuggestions from '../components/SearchSuggestions.vue'
@@ -56,6 +67,7 @@ import { createFeed } from '../data/feed'
 import { rememberSearch } from '../data/search'
 import { pickAndUpload } from '../data/uploads'
 import { getMonths, getScanPending } from '../resources/photos'
+import { itemCount } from '../utils'
 
 const route = useRoute()
 const router = useRouter()
@@ -75,6 +87,11 @@ const libraryEmpty = ref(false)
 getMonths()
   .then((months) => (libraryEmpty.value = !months.length))
   .catch(() => {})
+const count = computed(() => {
+  const { rows, hasNext } = handle.feed
+  if (!hasQuery.value || !rows.length) return ''
+  return hasNext ? __('{0}+ items', [rows.length]) : itemCount(rows.length)
+})
 const pending = ref(0)
 async function checkPending() {
   const before = pending.value

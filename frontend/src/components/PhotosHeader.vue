@@ -73,8 +73,10 @@
             autocapitalize="off"
             autocorrect="off"
             :placeholder="__('Search people, places, things, dates')"
+            @keydown.esc="query = ''"
           >
             <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
+            <template v-if="query" #suffix><ClearSearch @click="query = ''" /></template>
           </TextInput>
         </form>
         <Button
@@ -199,6 +201,7 @@ import LucideX from '~icons/lucide/x'
 
 import { fullName, imageURL, useSessionStore } from '@/boot/session'
 import ActionSheet from './ActionSheet.vue'
+import ClearSearch from './ClearSearch.vue'
 import { type Album } from '../resources/albums'
 import { type Photo, getPhotoRow, isVideo, saveToLibrary } from '../resources/photos'
 import { createAnimation } from '../resources/edit'
