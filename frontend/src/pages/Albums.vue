@@ -60,7 +60,6 @@
         </div>
       </router-link>
     </div>
-    <h2 class="mb-1 mt-6 text-base font-semibold text-ink-gray-8">{{ __('Albums') }}</h2>
   </section>
   <LoadFailed
     v-if="albumsStatus === 'failed'"
@@ -71,38 +70,48 @@
   <div v-else-if="albumsStatus === 'loading'" class="flex justify-center py-24">
     <LoadingIndicator class="size-5" />
   </div>
-  <div v-else class="grid grid-cols-2 gap-x-4 gap-y-6 p-3 sm:grid-cols-3 sm:p-5 lg:grid-cols-4 xl:grid-cols-5">
-    <router-link
-      v-for="album in list"
-      :key="album.name"
-      :to="{ name: 'photos-album', params: { album: album.name } }"
-      class="group flex flex-col gap-2"
-    >
-      <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
-        <img
-          v-if="album.cover"
-          :src="thumbnailUrl(album.cover, album.name)"
-          class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-          alt=""
-        />
-        <div v-else class="flex size-full items-center justify-center">
-          <LucideImages class="size-8 text-ink-gray-4" />
-        </div>
-        <div
-          v-if="album.shared"
-          class="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/50 text-white"
+  <template v-else>
+    <section v-for="section in sections" :key="section.key">
+      <h2 v-if="section.title" class="px-3 pt-4 text-base font-semibold text-ink-gray-8 sm:px-5">
+        {{ section.title }}
+      </h2>
+      <div
+        class="grid grid-cols-2 gap-x-4 gap-y-6 p-3 sm:grid-cols-3 sm:p-5 lg:grid-cols-4 xl:grid-cols-5"
+        :class="{ 'pt-2 sm:pt-2': section.title }"
+      >
+        <router-link
+          v-for="album in section.albums"
+          :key="album.name"
+          :to="{ name: 'photos-album', params: { album: album.name } }"
+          class="group flex flex-col gap-2"
         >
-          <component :is="album.general === 'public' ? LucideGlobe : LucideUsers" class="size-3.5" />
-        </div>
+          <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
+            <img
+              v-if="album.cover"
+              :src="thumbnailUrl(album.cover, album.name)"
+              class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+              alt=""
+            />
+            <div v-else class="flex size-full items-center justify-center">
+              <LucideImages class="size-8 text-ink-gray-4" />
+            </div>
+            <div
+              v-if="album.shared"
+              class="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/50 text-white"
+            >
+              <component :is="album.general === 'public' ? LucideGlobe : LucideUsers" class="size-3.5" />
+            </div>
+          </div>
+          <div>
+            <div class="truncate text-base font-medium text-ink-gray-8">{{ album.title }}</div>
+            <div class="truncate text-sm text-ink-gray-5">
+              {{ subtitle(section.key, album) }}
+            </div>
+          </div>
+        </router-link>
       </div>
-      <div>
-        <div class="truncate text-base font-medium text-ink-gray-8">{{ album.title }}</div>
-        <div class="truncate text-sm text-ink-gray-5">
-          {{ shared ? `${album.owner_name} · ${itemCount(album.count)}` : itemCount(album.count) }}
-        </div>
-      </div>
-    </router-link>
-  </div>
+    </section>
+  </template>
   <div v-if="albumsStatus === 'ready' && !list.length" class="flex flex-col items-center gap-3 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <component :is="shared ? LucideUsers : LucideImages" class="size-6 text-ink-gray-6" />
@@ -202,9 +211,27 @@ const sortOptions = computed(() =>
     },
   })),
 )
-const list = computed(() =>
-  [...(props.shared ? sharedAlbums.value : albums.value)].sort(sorts[sort.value].compare),
-)
+const sections = computed(() => {
+  const sorted = (rows: Album[]) => [...rows].sort(sorts[sort.value].compare)
+  if (!props.shared) return [{ key: 'mine', title: '', albums: sorted(albums.value) }]
+  return [
+    { key: 'with-you', title: __('Shared with you'), albums: sorted(sharedAlbums.value.filter((a) => a.direct)) },
+    {
+      key: 'everyone',
+      title: __('Shared with everyone on this site'),
+      albums: sorted(sharedAlbums.value.filter((a) => !a.direct)),
+    },
+    { key: 'by-you', title: __('Shared by you'), albums: sorted(albums.value.filter((a) => a.shared)) },
+  ].filter((section) => section.albums.length)
+})
+const list = computed(() => sections.value.flatMap((section) => section.albums))
+function subtitle(section: string, album: Album) {
+  if (section === 'mine') return itemCount(album.count)
+  if (section !== 'by-you') return `${album.owner_name} · ${itemCount(album.count)}`
+  if (album.general === 'public') return __('Anyone with the link')
+  if (album.general === 'site') return __('Everyone on this site')
+  return album.people === 1 ? __('Shared with 1 person') : __('Shared with {0} people', [album.people])
+}
 const libraries = ref<Folder[]>([])
 const links = ref<Album[]>([])
 if (props.shared) getShareLinks().then((rows) => (links.value = rows))

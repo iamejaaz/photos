@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from collections import Counter
 
 import frappe
 from frappe import _
@@ -285,12 +286,12 @@ def _summaries(names):
     shares = _shares(None, names)
     public = {row.album for row in shares if _is_link(row.principal)}
     site = {row.album for row in shares if row.principal == GENERAL}
-    shared_with_people = {
+    people = Counter(
         row.album
         for row in shares
         if row.principal.startswith("$GROUP:")
         or (not row.principal.startswith("$") and row.principal != owners.get(row.album))
-    }
+    )
     span = {
         album: (earliest, latest)
         for album, earliest, latest in frappe.db.sql(
@@ -318,7 +319,8 @@ def _summaries(names):
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")
         row.general = "public" if row.name in public else "site" if row.name in site else None
-        row.shared = bool(row.general) or row.name in shared_with_people
+        row.people = people[row.name]
+        row.shared = bool(row.general or row.people)
         row.auto_people = json.loads(row.auto_people or "[]")
         row.auto_people_names = [
             frappe.db.get_value("Photo Person", person, "person_name") or _("Unnamed")

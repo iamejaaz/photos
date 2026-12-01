@@ -12,6 +12,7 @@ export interface Album {
   owner_name: string
   general: 'public' | 'site' | null
   shared: boolean
+  people?: number
   shared_on?: string | null
   direct?: boolean
   creation?: string
