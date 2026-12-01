@@ -37,7 +37,7 @@
         <nav
           ref="mobileNavBar"
           class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-3 transition-transform duration-200 ease-out [view-transition-name:photos-nav]"
-          :class="{ 'translate-y-[150%]': selection.size || $route.name === 'photos-settings' }"
+          :class="{ 'translate-y-[150%]': hideMobileNav }"
         >
           <div
             class="pointer-events-auto flex items-center gap-1 rounded-full p-1.5 shadow-xl ring-1 ring-black/5"
@@ -103,7 +103,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useEventListener, useMediaQuery } from '@vueuse/core'
+import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
   Button,
   DesktopShell,
@@ -263,7 +263,16 @@ const signIn = () =>
 const isDesktop = useMediaQuery('(min-width: 768px)')
 const mobileNavBar = ref<HTMLElement>()
 const uploadPanel = ref<InstanceType<typeof UploadPanel> | null>(null)
-useBottomBar(mobileNavBar, () => !selection.size && route.name !== 'photos-settings')
+const focused = useActiveElement()
+const { height: viewportHeight } = useWindowSize({ type: 'visual' })
+const typingField = 'input:not([type=checkbox],[type=radio],[type=range]), textarea, [contenteditable]'
+const keyboardOpen = computed(
+  () => !!focused.value?.matches(typingField) && viewportHeight.value < window.screen.height * 0.75,
+)
+const hideMobileNav = computed(
+  () => selection.size > 0 || route.name === 'photos-settings' || keyboardOpen.value,
+)
+useBottomBar(mobileNavBar, () => !hideMobileNav.value)
 const dragging = ref(false)
 
 const mobileNav = [
