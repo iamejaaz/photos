@@ -91,30 +91,6 @@
       </div>
     </section>
 
-    <section v-if="data?.cameras.length">
-      <h2 class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('Cameras') }}</h2>
-      <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-        <router-link
-          v-for="camera in data.cameras"
-          :key="camera.camera"
-          :to="{ name: 'photos-search', query: { camera: camera.camera } }"
-          class="group flex flex-col gap-2"
-        >
-          <div class="aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
-            <img
-              :src="thumbnailUrl(camera.cover)"
-              class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-              alt=""
-            />
-          </div>
-          <div>
-            <div class="truncate text-base font-medium text-ink-gray-8">{{ camera.camera }}</div>
-            <div class="text-sm text-ink-gray-5">{{ itemCount(camera.count) }}</div>
-          </div>
-        </router-link>
-      </div>
-    </section>
-
     <section v-if="data?.videos.count">
       <h2 class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('Media types') }}</h2>
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
@@ -134,6 +110,30 @@
           <div>
             <div class="text-base font-medium text-ink-gray-8">{{ __('Videos') }}</div>
             <div class="text-sm text-ink-gray-5">{{ itemCount(data.videos.count) }}</div>
+          </div>
+        </router-link>
+      </div>
+    </section>
+
+    <section v-if="data?.cameras.length">
+      <h2 class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('Cameras') }}</h2>
+      <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <router-link
+          v-for="camera in data.cameras"
+          :key="camera.camera"
+          :to="{ name: 'photos-search', query: { camera: camera.camera } }"
+          class="group flex flex-col gap-2"
+        >
+          <div class="aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
+            <img
+              :src="thumbnailUrl(camera.cover)"
+              class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+              alt=""
+            />
+          </div>
+          <div>
+            <div class="truncate text-base font-medium text-ink-gray-8">{{ camera.camera }}</div>
+            <div class="text-sm text-ink-gray-5">{{ itemCount(camera.count) }}</div>
           </div>
         </router-link>
       </div>
