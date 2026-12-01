@@ -134,6 +134,9 @@
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
+      <div v-if="album.count && !found" class="px-4 pt-3 text-base text-ink-gray-5 sm:px-5">
+        {{ albumSpan }}
+      </div>
       <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
         <span class="flex-1 text-base font-medium text-ink-gray-8">
           {{ foundLabel }}
@@ -194,7 +197,7 @@
       <TextInput v-model="guestName" :placeholder="__('Your name')" @keydown.enter="pickContributions" />
     </div>
   </Dialog>
-  <AddPhotosDialog v-if="album" v-model="adding" :album="album" @added="handle.reload()" />
+  <AddPhotosDialog v-if="album" v-model="adding" :album="album" @added="(handle.reload(), refresh())" />
   <Dialog
     v-model:open="renaming"
     :title="__('Rename album')"
@@ -227,6 +230,7 @@
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
 import { computed, onBeforeUnmount, ref } from 'vue'
+import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import {
@@ -293,6 +297,7 @@ import { loadAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
+import { itemCount } from '../utils'
 
 const props = defineProps<{ album: string }>()
 const router = useRouter()
@@ -321,6 +326,14 @@ const foundLabel = computed(() => {
     videos && (videos === 1 ? __('1 video') : __('{0} videos', [videos])),
   ].filter(Boolean)
   return __("You're in {0}", [parts.join(__(' and '))])
+})
+
+const albumSpan = computed(() => {
+  if (!album.value?.count) return ''
+  const from = album.value.earliest ? dayjs(album.value.earliest).format('MMM YYYY') : ''
+  const to = album.value.latest ? dayjs(album.value.latest).format('MMM YYYY') : ''
+  const range = from && to && from !== to ? __('{0} to {1}', [from, to]) : to || from
+  return range ? `${itemCount(album.value.count)} · ${range}` : itemCount(album.value.count)
 })
 
 const camera = ref(false)

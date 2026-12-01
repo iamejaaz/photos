@@ -291,10 +291,13 @@ def _summaries(names):
         if row.principal.startswith("$GROUP:")
         or (not row.principal.startswith("$") and row.principal != owners.get(row.album))
     }
-    latest = dict(
-        frappe.db.sql(
+    span = {
+        album: (earliest, latest)
+        for album, earliest, latest in frappe.db.sql(
             """
-            select item.album, max(coalesce(meta.taken_on, node.content_modified, node.creation))
+            select item.album,
+                min(coalesce(meta.taken_on, node.content_modified, node.creation)),
+                max(coalesce(meta.taken_on, node.content_modified, node.creation))
             from `tabPhoto Album Item` item
             join `tabDrive Node` node on node.name = item.file
             left join `tabPhoto Metadata` meta on meta.file = item.file
@@ -306,11 +309,11 @@ def _summaries(names):
             """,
             {"names": names or [""]},
         )
-    )
+    }
     for row in rows:
         items = visible_files(row.name, Order.desc)
         row.count = len(items)
-        row.latest = latest.get(row.name)
+        row.earliest, row.latest = span.get(row.name, (None, None))
         if not row.cover or row.cover not in items:
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")

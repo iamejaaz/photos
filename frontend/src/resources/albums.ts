@@ -15,6 +15,7 @@ export interface Album {
   shared_on?: string
   modified?: string
   latest?: string | null
+  earliest?: string | null
   auto_people?: string[]
   auto_people_names?: string[]
   find_me?: number
