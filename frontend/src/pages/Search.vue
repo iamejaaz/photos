@@ -1,11 +1,11 @@
 <template>
-  <PhotosHeader v-model:query="query" :title="title" searchable hide-upload>
+  <PhotosHeader v-model:query="query" :title="title" :searchable="!filtered" hide-upload>
     <template #title>
       <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ title }}</h1>
       <span v-if="count" class="shrink-0 text-base text-ink-gray-5">{{ count }}</span>
     </template>
   </PhotosHeader>
-  <form class="px-3 pt-3 sm:hidden" @submit.prevent="search">
+  <form v-if="!filtered" class="px-3 pt-3 sm:hidden" @submit.prevent="search">
     <TextInput
       v-model="query"
       autocapitalize="off"
@@ -21,7 +21,7 @@
   <p v-if="query.trim().length === 1" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{ __('Type one more letter to search.') }}
   </p>
-  <SearchSuggestions v-if="!hasQuery || routeText" :filter="query.trim()" :compact="hasQuery" />
+  <SearchSuggestions v-if="!filtered" :filter="query.trim()" :compact="hasQuery" />
   <p v-if="hasQuery && pending" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{
       pending === 1
@@ -79,6 +79,7 @@ const params = computed(() => ({
   place: route.query.place || undefined,
 }))
 const hasQuery = computed(() => Object.values(params.value).some(Boolean))
+const filtered = computed(() => Boolean(params.value.thing || params.value.camera || params.value.place))
 const routeText = computed(() => String(route.query.q || ''))
 const query = ref(String(route.query.q || history.state?.typed || ''))
 const typed = refDebounced(query, 300)
