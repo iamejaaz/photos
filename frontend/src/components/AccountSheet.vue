@@ -173,6 +173,6 @@ async function signOut() {
     return signOutOfThisSite()
   }
   await useSessionStore().logout.submit()
-  window.location.href = '/login'
+  window.location.href = `/login?redirect-to=${encodeURIComponent('/photos')}`
 }
 </script>
