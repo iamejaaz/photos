@@ -13,7 +13,7 @@
       <div class="relative flex min-w-0 flex-1 flex-col">
         <div
           v-show="!lightbox.slideshow && chrome"
-          class="absolute inset-x-0 top-0 z-10 flex items-center justify-between bg-gradient-to-b from-black/60 to-transparent p-3"
+          class="absolute inset-x-0 top-0 z-10 flex items-center justify-between bg-gradient-to-b from-black/75 via-black/40 to-transparent p-3"
         >
           <button class="flex lightbox-button" :aria-label="__('Close')" @click="close">
             <LucideArrowLeft class="size-5" />
@@ -1193,5 +1193,9 @@ onBeforeUnmount(() => {
 }
 .lightbox-label {
   @apply w-auto gap-1.5 whitespace-nowrap px-3;
+}
+.lightbox-button > *,
+.viewer-action {
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7));
 }
 </style>
