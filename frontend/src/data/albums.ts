@@ -55,11 +55,13 @@ export function deleteAlbumWithUndo(album: Album, trashPhotos: boolean) {
     },
   })
 }
-export const albumPicker = reactive<{ open: boolean; files: string[] }>({
+export const albumPicker = reactive<{ open: boolean; files: string[]; create: boolean }>({
   open: false,
   files: [],
+  create: false,
 })
-export function pickAlbumFor(files: string[]) {
+export function pickAlbumFor(files: string[], create = false) {
   albumPicker.files = files
+  albumPicker.create = create
   albumPicker.open = true
 }

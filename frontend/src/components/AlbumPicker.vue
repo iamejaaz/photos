@@ -1,8 +1,12 @@
 <template>
-  <Dialog v-model:open="albumPicker.open" :title="__('Add to album')" size="sm">
+  <Dialog v-model:open="albumPicker.open" :title="heading" size="sm">
     <div class="-mx-2 flex max-h-80 flex-col overflow-y-auto">
       <form class="flex gap-2 p-2" @submit.prevent="create">
-        <TextInput v-model="title" class="flex-1" :placeholder="__('New album title')" />
+        <TextInput
+          v-model="title"
+          class="flex-1"
+          :placeholder="albumPicker.create ? __('Album title') : __('New album title')"
+        />
         <Button variant="solid" type="submit" :disabled="!title.trim()" :loading="busy">
           {{ __('Create') }}
         </Button>
@@ -49,10 +53,12 @@ import { itemCount } from '../utils'
 
 const router = useRouter()
 const title = ref('')
-const targets = computed(() => [
-  ...albums.value,
-  ...sharedAlbums.value.filter((album) => album.access?.write),
-])
+const targets = computed(() =>
+  albumPicker.create ? [] : [...albums.value, ...sharedAlbums.value.filter((album) => album.access?.write)],
+)
+const heading = computed(() =>
+  albumPicker.create ? __('New album with {0}', [itemCount(albumPicker.files.length)]) : __('Add to album'),
+)
 const busy = ref(false)
 const adding = ref<string | null>(null)
 

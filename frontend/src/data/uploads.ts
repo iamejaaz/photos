@@ -21,9 +21,11 @@ export const upload = reactive({
   items: [] as UploadItem[],
   open: false,
 })
-const uploadListeners = new Set<(fresh: boolean) => void>()
-export const notifyUploaded = (fresh = false) => uploadListeners.forEach((fn) => fn(fresh))
-export const onUploaded = (fn: (fresh: boolean) => void) => {
+type UploadListener = (fresh: boolean, names: string[]) => void
+const uploadListeners = new Set<UploadListener>()
+export const notifyUploaded = (fresh = false, names: string[] = []) =>
+  uploadListeners.forEach((fn) => fn(fresh, names))
+export const onUploaded = (fn: UploadListener) => {
   uploadListeners.add(fn)
   return () => uploadListeners.delete(fn)
 }
@@ -41,6 +43,7 @@ interface Batch {
 }
 const queue: Task[] = []
 const failedTasks: Task[] = []
+const uploadedNames: string[] = []
 const HASH_LIMIT = 200 * 1024 * 1024
 
 async function knownUploads(files: File[]) {
@@ -72,6 +75,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
+    uploadedNames.length = 0
   }
   upload.open = true
   preparing++
@@ -114,6 +118,7 @@ async function run() {
         const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded))
         if (name) {
           batch.names.push(name)
+          uploadedNames.push(name)
           if (album) await addToAlbum(album, [name])
         }
         item.status = 'done'
@@ -164,7 +169,10 @@ export function retryFailed() {
 function finish() {
   upload.active = false
   upload.preparing = false
-  notifyUploaded(upload.items.some((item) => item.status === 'done'))
+  notifyUploaded(
+    upload.items.some((item) => item.status === 'done'),
+    [...uploadedNames],
+  )
 }
 
 export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif'

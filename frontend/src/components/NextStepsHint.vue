@@ -9,7 +9,7 @@
       <template #prefix><LucideCloudUpload class="size-4" /></template>
       {{ __('Back up this phone') }}
     </Button>
-    <Button v-else @click="pickAlbumFor(props.feed.rows.map((row) => row.name))">
+    <Button v-else @click="pickAlbumFor(fresh, true)">
       <template #prefix><LucidePlus class="size-4" /></template>
       {{ __('New album') }}
     </Button>
@@ -27,7 +27,7 @@ import LucidePlus from '~icons/lucide/plus'
 import LucideX from '~icons/lucide/x'
 
 import { getSessionUser } from '@/boot/session'
-import { readString, writeString } from '@/utils/localStorage'
+import { readJSON, readString, writeJSON, writeString } from '@/utils/localStorage'
 import { pickAlbumFor } from '../data/albums'
 import { openSettings } from '../data/dialogs'
 import type { Feed } from '../data/feed'
@@ -36,17 +36,34 @@ import { onUploaded } from '../data/uploads'
 const props = defineProps<{ feed: Feed }>()
 const KEY = `photos-next-steps-hint:${getSessionUser()}`
 const UPLOADED_KEY = `photos-next-steps-uploaded:${getSessionUser()}`
+const FILES_KEY = `photos-next-steps-files:${getSessionUser()}`
 const NEW_LIBRARY = 50
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const dismissed = ref(Boolean(readString(KEY, '')))
 const uploaded = ref(Boolean(readString(UPLOADED_KEY, '')))
+const files = ref<string[]>(storedFiles())
+const fresh = computed(() => {
+  const names = new Set(files.value)
+  return props.feed.rows.filter((row) => names.has(row.name)).map((row) => row.name)
+})
 onBeforeUnmount(
-  onUploaded((fresh) => {
-    if (!fresh || uploaded.value) return
+  onUploaded((isFresh, names) => {
+    if (!isFresh) return
     uploaded.value = true
+    files.value = names.length < NEW_LIBRARY ? names : []
     writeString(UPLOADED_KEY, '1')
+    writeJSON(FILES_KEY, files.value)
   }),
 )
+
+function storedFiles() {
+  try {
+    const names = readJSON(FILES_KEY)
+    return Array.isArray(names) ? (names as string[]) : []
+  } catch {
+    return []
+  }
+}
 const backingUp = ref(false)
 let stopBackup: (() => void) | null = null
 if (native)
@@ -61,6 +78,7 @@ const show = computed(
   () =>
     uploaded.value &&
     !dismissed.value &&
+    ((native && !backingUp.value) || fresh.value.length > 0) &&
     props.feed.loaded &&
     !props.feed.hasNext &&
     props.feed.rows.length > 0 &&
