@@ -69,17 +69,26 @@
     v-if="data?.enabled && !people.length"
     class="flex flex-col items-center gap-3 py-24 text-center text-base text-ink-gray-5"
   >
-    {{ __('People show up here once photos with faces are processed.') }}
+    <LoadingIndicator v-if="scanning" class="size-5" />
+    {{ noPeopleText(data) }}
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { useIntersectionObserver } from '@vueuse/core'
+import { useIntersectionObserver, useIntervalFn } from '@vueuse/core'
 import { Button, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
 
 import { appPageMeta } from '@/platform/page-meta'
-import { type Person, getPeople, mergePeople, mergeSuggestions, notSamePeople } from '../resources/people'
+import {
+  type FaceScan,
+  type Person,
+  getPeople,
+  mergePeople,
+  mergeSuggestions,
+  noPeopleText,
+  notSamePeople,
+} from '../resources/people'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
@@ -87,7 +96,7 @@ import { openSettings, settings } from '../data/dialogs'
 import { itemCount } from '../utils'
 import { mergedToast } from '../data/actions'
 
-const data = ref<{ enabled: boolean; people: Person[] }>()
+const data = ref<FaceScan & { enabled: boolean; people: Person[] }>()
 const showHidden = ref(false)
 const PAGE = 60
 const limit = ref(PAGE)
@@ -114,6 +123,9 @@ const answering = ref(false)
 
 const failed = ref(false)
 const retrying = ref(false)
+const scanning = computed(() => (data.value?.scanned ?? 0) < (data.value?.total ?? 0))
+const poll = useIntervalFn(load, 10000, { immediate: false })
+watch(scanning, (value) => (value ? poll.resume() : poll.pause()))
 
 async function load() {
   try {

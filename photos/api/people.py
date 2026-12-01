@@ -2,9 +2,10 @@ import json
 from io import BytesIO
 
 import frappe
+from pypika import functions as fn
 from werkzeug.wrappers import Response
 
-from photos.api.photos import Face, Node, media_query, page
+from photos.api.photos import Face, Metadata, Node, media_base, media_query, page
 from photos.smart import faces as engine
 from photos.utils import auto_albums
 from photos.utils.permissions import can_access
@@ -37,7 +38,19 @@ def people(include_hidden: bool = False):
     rows.sort(key=lambda row: -row.face_count)
     named = [row for row in rows if row.person_name]
     unnamed = [row for row in rows if not row.person_name]
-    return {"enabled": True, "people": named + unnamed}
+    result = {"enabled": True, "people": named + unnamed}
+    if not rows:
+        result.update(_face_scan())
+    return result
+
+
+def _face_scan():
+    total, scanned = (
+        media_base(shared=False)
+        .select(fn.Count("*"), fn.Sum(fn.Coalesce(Metadata.faces_scanned, 0)))
+        .run()[0]
+    )
+    return {"total": total, "scanned": int(scanned or 0)}
 
 
 @frappe.whitelist()

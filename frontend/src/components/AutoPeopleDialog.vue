@@ -44,7 +44,7 @@
         {{ __('Turn on People in Settings to group photos by face first.') }}
       </div>
       <div v-else class="text-base text-ink-gray-5">
-        {{ __('People show up here once photos with faces are processed.') }}
+        {{ noPeopleText(scan) }}
       </div>
     </div>
   </Dialog>
@@ -57,7 +57,7 @@ import { Button, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideCheck from '~icons/lucide/check'
 
 import { type Album, setAutoPeople } from '../resources/albums'
-import { type Person, getPeople } from '../resources/people'
+import { type FaceScan, type Person, getPeople, noPeopleText } from '../resources/people'
 import FaceAvatar from './FaceAvatar.vue'
 
 const props = defineProps<{ album: Album }>()
@@ -66,6 +66,7 @@ const emit = defineEmits<{ saved: [] }>()
 const people = ref<Person[]>([])
 const picked = ref(new Set<string>())
 const enabled = ref(true)
+const scan = ref<FaceScan>({})
 const status = ref<'loading' | 'failed' | 'ready'>('loading')
 
 async function load() {
@@ -74,6 +75,7 @@ async function load() {
     const result = await getPeople()
     enabled.value = result.enabled
     people.value = result.people
+    scan.value = result
     status.value = 'ready'
   } catch {
     status.value = 'failed'

@@ -18,11 +18,23 @@ export interface PhotoPerson {
 const PEOPLE = 'photos.api.people'
 export const PERSON_PHOTOS = `${PEOPLE}.person_photos`
 export const faceUrl = (face: string) => mediaUrl(`/api/method/${PEOPLE}.face_thumbnail?face=${face}`)
+export interface FaceScan {
+  scanned?: number
+  total?: number
+}
 export const getPeople = (includeHidden = false) =>
-  call(`${PEOPLE}.people`, { include_hidden: includeHidden }) as Promise<{
-    enabled: boolean
-    people: Person[]
-  }>
+  call(`${PEOPLE}.people`, { include_hidden: includeHidden }) as Promise<
+    FaceScan & {
+      enabled: boolean
+      people: Person[]
+    }
+  >
+export function noPeopleText({ scanned = 0, total }: FaceScan) {
+  if (total === undefined) return __('People show up here once photos with faces are processed.')
+  if (!total) return __('Add photos with faces and the people in them show up here.')
+  if (scanned < total) return __('Looking for faces: {0} of {1} photos checked.', [scanned, total])
+  return __('No one is in enough photos yet. A person shows up once they are in 3 photos.')
+}
 export const getPerson = (person: string) => call(`${PEOPLE}.person`, { person }) as Promise<Person>
 export const getPhotoPeople = (file: string, album?: string) =>
   call(`${PEOPLE}.photo_people`, { file, album }) as Promise<PhotoPerson[]>
