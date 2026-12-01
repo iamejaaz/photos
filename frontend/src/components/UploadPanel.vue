@@ -53,7 +53,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Button, LoadingIndicator } from 'frappe-ui'
 import LucideChevronDown from '~icons/lucide/chevron-down'
 import LucideCircleAlert from '~icons/lucide/circle-alert'
@@ -72,6 +72,18 @@ const NOTES: Partial<Record<UploadStatus, string>> = {
 }
 const count = (status: string) => upload.items.filter((item) => item.status === status).length
 const failed = computed(() => count('failed'))
+const CLOSE_MS = 5000
+let closing: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => upload.active,
+  (active) => {
+    clearTimeout(closing)
+    if (active || failed.value) return
+    closing = setTimeout(() => {
+      if (!upload.active && !expanded.value) upload.open = false
+    }, CLOSE_MS)
+  },
+)
 const percent = computed(() => Math.min(100, Math.round((upload.bytes / Math.max(upload.totalBytes, 1)) * 100)))
 
 const title = computed(() => {
