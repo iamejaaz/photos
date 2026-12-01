@@ -62,6 +62,7 @@ export const getMemories = () => call(`${PHOTOS}.memories`) as Promise<Memory[]>
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
 export const getPlaces = () => call(`${PHOTOS}.places`) as Promise<Place[]>
 export const getMonths = () => call(`${PHOTOS}.months`) as Promise<MonthCount[]>
+export const hasMedia = () => call(`${PHOTOS}.has_media`) as Promise<boolean>
 export interface Folder {
   name: string
   title: string

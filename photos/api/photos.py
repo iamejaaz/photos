@@ -421,6 +421,11 @@ def months():
 
 
 @frappe.whitelist()
+def has_media():
+    return bool(media_base(archived=None, hidden=None).select(Node.name).limit(1).run())
+
+
+@frappe.whitelist()
 def memories():
     from photos.api.preferences import get_preferences
 

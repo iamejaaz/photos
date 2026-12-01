@@ -74,7 +74,7 @@ import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { switchTheme, themeMode } from '@/utils/setupTheme'
 import { albums, sharedAlbums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
-import { sharingSeen } from '../data/prefs'
+import { checkLibraryMedia, libraryHasMedia, sharingSeen } from '../data/prefs'
 
 const route = useRoute()
 const collapsed = ref<boolean | null>(window.innerWidth < 1024 ? true : null)
@@ -96,14 +96,19 @@ const mainItems = computed(() => [
   item(__('People'), LucideUsersRound, 'photos-people'),
   item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value ? '●' : undefined),
 ])
+checkLibraryMedia()
 const libraryItems = computed(() => [
   item(__('Favourites'), LucideStar, 'photos-favourites'),
   item(__('Albums'), LucideBookImage, 'photos-albums'),
-  item(__('Folders'), LucideFolder, 'photos-folders'),
+  ...(libraryHasMedia.value ? [item(__('Folders'), LucideFolder, 'photos-folders')] : []),
   item(__('Recently added'), LucideHistory, 'photos-recent'),
-  item(__('Archive'), LucideArchive, 'photos-archive'),
-  item(__('Hidden'), LucideEyeOff, 'photos-hidden'),
-  item(__('Duplicates'), LucideCopy, 'photos-duplicates'),
+  ...(libraryHasMedia.value
+    ? [
+        item(__('Archive'), LucideArchive, 'photos-archive'),
+        item(__('Hidden'), LucideEyeOff, 'photos-hidden'),
+        item(__('Duplicates'), LucideCopy, 'photos-duplicates'),
+      ]
+    : []),
   item(__('Trash'), LucideTrash2, 'photos-trash'),
 ])
 

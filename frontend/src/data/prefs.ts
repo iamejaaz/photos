@@ -1,6 +1,8 @@
 import { ref, watch } from 'vue'
 import { readString, writeString } from '@/utils/localStorage'
+import { hasMedia } from '../resources/photos'
 import { sharedAlbums } from './albums'
+import { onUploaded } from './uploads'
 
 export const sharingSeen = ref(readString('photos-sharing-seen', ''))
 export function markSharingSeen() {
@@ -17,3 +19,9 @@ watch(zoom, (value) => writeString('photos-zoom', String(value)))
 export function changeZoom(step: number) {
   zoom.value = Math.min(1.8, Math.max(0.5, Math.round((zoom.value + step) * 10) / 10))
 }
+export const libraryHasMedia = ref(true)
+export const checkLibraryMedia = () =>
+  hasMedia()
+    .then((value) => (libraryHasMedia.value = value))
+    .catch(() => {})
+onUploaded(() => libraryHasMedia.value || checkLibraryMedia())

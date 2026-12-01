@@ -3,7 +3,7 @@
   <div class="flex flex-col gap-6 px-3 pb-6 pt-3 sm:px-5">
     <nav class="grid grid-cols-2 gap-2 sm:grid-cols-4 md:hidden">
       <router-link
-        v-for="item in shortcuts"
+        v-for="item in shortcuts.filter((entry) => libraryHasMedia || !entry.needsMedia)"
         :key="item.label"
         :to="{ name: item.route }"
         class="flex items-center gap-3 rounded-7 bg-surface-gray-2 px-4 py-3.5 text-base font-medium text-ink-gray-8 transition-colors hover:bg-surface-gray-3 active:bg-surface-gray-3"
@@ -98,20 +98,22 @@ import PhotosHeader from '../components/PhotosHeader.vue'
 import { thumbnailUrl } from '../resources/media'
 import { albums, albumsLoaded, loadAlbums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
+import { checkLibraryMedia, libraryHasMedia } from '../data/prefs'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const ALBUM_PREVIEW = 5
 
 if (!albumsLoaded.value) loadAlbums()
+checkLibraryMedia()
 
 const shortcuts = [
   { label: __('Favourites'), icon: LucideStar, route: 'photos-favourites' },
-  { label: __('Archive'), icon: LucideArchive, route: 'photos-archive' },
+  { label: __('Archive'), icon: LucideArchive, route: 'photos-archive', needsMedia: true },
   { label: __('Trash'), icon: LucideTrash2, route: 'photos-trash' },
-  { label: __('Hidden'), icon: LucideEyeOff, route: 'photos-hidden' },
+  { label: __('Hidden'), icon: LucideEyeOff, route: 'photos-hidden', needsMedia: true },
   { label: __('Recently added'), icon: LucideHistory, route: 'photos-recent' },
-  { label: __('Folders'), icon: LucideFolder, route: 'photos-folders' },
-  { label: __('Duplicates'), icon: LucideCopy, route: 'photos-duplicates' },
+  { label: __('Folders'), icon: LucideFolder, route: 'photos-folders', needsMedia: true },
+  { label: __('Duplicates'), icon: LucideCopy, route: 'photos-duplicates', needsMedia: true },
 ]
 
 const actions: { label: string; icon: Component; route?: string; onClick?: () => void }[] = [
