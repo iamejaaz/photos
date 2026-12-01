@@ -32,23 +32,42 @@
         autofocus
       />
     </template>
+    <div v-else-if="!hasPassword" class="text-base text-ink-gray-5">
+      {{ __('Your account has no password yet. Get a code by email to see them.') }}
+    </div>
     <template v-else>
       <div class="text-base text-ink-gray-5">{{ __('Enter your account password to see them.') }}</div>
       <Password v-model="password" class="w-full" :aria-label="__('Password')" :autofocus="!screenLock" />
     </template>
     <ErrorMessage :message="passwordError" />
-    <Button variant="solid" class="w-full" type="submit" :loading="unlocking">{{ __('Unlock') }}</Button>
+    <Button v-if="codeSentTo || hasPassword" variant="solid" class="w-full" type="submit" :loading="unlocking">
+      {{ __('Unlock') }}
+    </Button>
     <Button v-if="screenLock" variant="ghost" class="w-full" :loading="unlocking" @click="screenUnlock">
       <template #prefix><component :is="nativePlatform() === 'ios' ? LucideScanFace : LucideFingerprint" class="size-4" /></template>
       {{ __('Use screen lock') }}
     </Button>
-    <Button variant="ghost" class="w-full" :loading="sendingCode" @click="sendCode">
+    <Button
+      :variant="codeSentTo || hasPassword ? 'ghost' : 'solid'"
+      class="w-full"
+      :loading="sendingCode"
+      @click="sendCode"
+    >
       <template #prefix><LucideMail class="size-4" /></template>
       {{ codeSentTo ? __('Send a new code') : __('Email me a code') }}
     </Button>
-    <Button v-if="codeSentTo" variant="ghost" class="w-full" @click="codeSentTo = ''">
+    <Button v-if="codeSentTo && hasPassword" variant="ghost" class="w-full" @click="codeSentTo = ''">
       {{ __('Use password instead') }}
     </Button>
+    <template v-if="!hasPassword">
+      <div v-if="passwordLinkSent" class="text-base text-ink-gray-5">
+        {{ __('We emailed you a link to set a password.') }}
+      </div>
+      <Button v-else variant="ghost" class="w-full" :loading="sendingPasswordLink" @click="sendPasswordLink">
+        <template #prefix><LucideKeyRound class="size-4" /></template>
+        {{ __('Set a password') }}
+      </Button>
+    </template>
   </form>
   <template v-else-if="unlocked">
     <div class="px-3 pt-3 text-base text-ink-gray-5 sm:px-5">
@@ -73,6 +92,7 @@ import { onBeforeUnmount, ref } from 'vue'
 import { Button, ErrorMessage, LoadingIndicator, Password, TextInput, usePageMeta } from 'frappe-ui'
 import LucideEyeOff from '~icons/lucide/eye-off'
 import LucideFingerprint from '~icons/lucide/fingerprint'
+import LucideKeyRound from '~icons/lucide/key-round'
 import LucideLock from '~icons/lucide/lock'
 import LucideScanFace from '~icons/lucide/scan-face'
 import LucideMail from '~icons/lucide/mail'
@@ -80,6 +100,7 @@ import LucideMail from '~icons/lucide/mail'
 import { appPageMeta } from '@/platform/page-meta'
 import {
   HIDDEN_PHOTOS,
+  emailPasswordLink,
   emailUnlockCode,
   hiddenState,
   lockHidden,
@@ -99,6 +120,9 @@ const unlocking = ref(false)
 const code = ref('')
 const codeSentTo = ref('')
 const sendingCode = ref(false)
+const hasPassword = ref(true)
+const sendingPasswordLink = ref(false)
+const passwordLinkSent = ref(false)
 const handle = createFeed(HIDDEN_PHOTOS)
 
 const screenLock = ref(false)
@@ -111,6 +135,7 @@ async function check() {
   try {
     const state = await hiddenState()
     unlocked.value = state.unlocked
+    hasPassword.value = state.has_password
     checkFailed.value = false
     if (!import.meta.env.VITE_NATIVE) return
     screenLock.value = await (await import('../native/deviceUnlock')).screenLockAvailable()
@@ -168,6 +193,19 @@ async function sendCode() {
     passwordError.value = errorText(error) || __('Could not send the code. Try again in a bit.')
   } finally {
     sendingCode.value = false
+  }
+}
+
+async function sendPasswordLink() {
+  sendingPasswordLink.value = true
+  passwordError.value = ''
+  try {
+    await emailPasswordLink()
+    passwordLinkSent.value = true
+  } catch (error) {
+    passwordError.value = errorText(error) || __('Could not send the link. Try again in a bit.')
+  } finally {
+    sendingPasswordLink.value = false
   }
 }
 

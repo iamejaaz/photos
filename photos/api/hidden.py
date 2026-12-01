@@ -4,7 +4,7 @@ import secrets
 
 import frappe
 from frappe.rate_limiter import rate_limit
-from frappe.utils.password import check_password
+from frappe.utils.password import check_password, has_password
 
 from photos.api.photos import media_query, page
 from photos.utils.permissions import can_access
@@ -34,7 +34,11 @@ def set_hidden(files: list[str] | str, hidden: bool = True):
 
 @frappe.whitelist()
 def hidden_state():
-    return {"unlocked": _unlocked(), "count": frappe.db.count("Photo Hidden", {"user": frappe.session.user})}
+    return {
+        "unlocked": _unlocked(),
+        "count": frappe.db.count("Photo Hidden", {"user": frappe.session.user}),
+        "has_password": has_password(frappe.session.user),
+    }
 
 
 @frappe.whitelist(methods=["POST"])
@@ -66,6 +70,16 @@ def email_unlock_code():
         frappe.clear_last_message()
         frappe.throw("This site cannot send email yet, so the code could not be sent. Use your password.")
     return {"email": email}
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=3, seconds=60 * 60, user_based=True)
+def email_password_link():
+    try:
+        frappe.get_doc("User", frappe.session.user)._reset_password(send_email=True)
+    except frappe.OutgoingEmailError:
+        frappe.clear_last_message()
+        frappe.throw("This site cannot send email yet, so the link could not be sent.")
 
 
 @frappe.whitelist(methods=["POST"])
