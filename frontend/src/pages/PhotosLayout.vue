@@ -90,7 +90,6 @@
     <CollageDialog />
     <PhotosSettings />
     <AccountSheet v-if="loggedIn && !isDesktop" />
-    <InstallHint v-if="loggedIn && !isDesktop" />
     <OpenInApp v-if="!isDesktop" />
     <UpdateBanner v-if="loggedIn && native" />
     <OfflineNotice v-if="loggedIn && native" />
@@ -137,7 +136,6 @@ import MovieProgress from '../components/MovieProgress.vue'
 import PhotosSettings from '../components/settings/PhotosSettings.vue'
 import AccountSheet from '../components/AccountSheet.vue'
 import ReportProblemDialog from '../components/ReportProblemDialog.vue'
-import InstallHint from '../components/InstallHint.vue'
 import { useBottomBar } from '../data/bottomBar'
 import OpenInApp from '../components/OpenInApp.vue'
 import SharePhotosDialog from '../components/SharePhotosDialog.vue'

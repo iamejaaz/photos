@@ -7,6 +7,7 @@
   </PhotosHeader>
   <div class="flex">
     <div class="min-w-0 flex-1">
+      <InstallHint />
       <Memories />
       <PhotoGrid
         :handle="handle"
@@ -57,6 +58,7 @@ import LucideImages from '~icons/lucide/images'
 import { appPageMeta } from '@/platform/page-meta'
 import { defineAsyncComponent } from 'vue'
 import DateScrubber from '../components/DateScrubber.vue'
+import InstallHint from '../components/InstallHint.vue'
 import Memories from '../components/Memories.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
