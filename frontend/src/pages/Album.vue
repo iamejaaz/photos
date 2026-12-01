@@ -183,12 +183,6 @@
     :album="album"
     @saved="(handle.reload(), refresh())"
   />
-  <AlbumLinkDialog
-    v-if="album?.access?.owner"
-    v-model="linkSettings"
-    :album="props.album"
-    @share="((linkSettings = false), (sharing = true))"
-  />
   <Dialog
     v-model:open="askingName"
     :title="__('Add your photos')"
@@ -250,7 +244,6 @@ import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
 import LucideEllipsis from '~icons/lucide/ellipsis'
 import LucideImagePlus from '~icons/lucide/image-plus'
-import LucideLink from '~icons/lucide/link'
 import LucideLogOut from '~icons/lucide/log-out'
 import LucideMessageCircle from '~icons/lucide/message-circle'
 import LucidePencil from '~icons/lucide/pencil'
@@ -284,7 +277,6 @@ import ActionSheet, { type SheetOption } from '../components/ActionSheet.vue'
 import ActivityPanel from '../components/ActivityPanel.vue'
 import SelfieCamera from '../components/SelfieCamera.vue'
 import AddPhotosDialog from '../components/AddPhotosDialog.vue'
-import AlbumLinkDialog from '../components/AlbumLinkDialog.vue'
 import AutoPeopleDialog from '../components/AutoPeopleDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
@@ -480,12 +472,6 @@ const menu = computed(() => {
       onClick: () => (autoPeople.value = true),
     })
   if (access.owner)
-    items.push({
-      label: __('Link settings'),
-      icon: LucideLink,
-      onClick: () => (linkSettings.value = true),
-    })
-  if (access.owner)
     items.push({ label: __('Delete album'), icon: LucideTrash2, onClick: () => (deleting.value = true) })
   else if (loggedIn.value) items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: leave })
   return items
@@ -501,7 +487,6 @@ const gate = ref<'locked' | 'expired' | 'missing' | null>(null)
 const password = ref('')
 const passwordError = ref('')
 const unlocking = ref(false)
-const linkSettings = ref(false)
 const autoPeople = ref(false)
 const askingName = ref(false)
 const guestName = ref(readString('photos-guest-name'))
