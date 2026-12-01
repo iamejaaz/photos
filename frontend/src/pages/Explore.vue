@@ -29,7 +29,11 @@
     <section v-if="people.length || scan.enabled">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-lg font-semibold text-ink-gray-9">{{ __('People') }}</h2>
-        <router-link :to="{ name: 'photos-people' }" class="text-base text-ink-gray-6 hover:text-ink-gray-9">
+        <router-link
+          v-if="people.length"
+          :to="{ name: 'photos-people' }"
+          class="text-base text-ink-gray-6 hover:text-ink-gray-9"
+        >
           {{ __('View all') }}
         </router-link>
       </div>
