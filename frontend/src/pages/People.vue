@@ -70,7 +70,7 @@
     class="flex flex-col items-center gap-3 py-24 text-center text-base text-ink-gray-5"
   >
     <LoadingIndicator v-if="scanning" class="size-5" />
-    {{ noPeopleText(data) }}
+    {{ noPeopleText(data, !scanning) }}
   </div>
 </template>
 
@@ -123,8 +123,19 @@ const answering = ref(false)
 
 const failed = ref(false)
 const retrying = ref(false)
-const scanning = computed(() => (data.value?.scanned ?? 0) < (data.value?.total ?? 0))
-const poll = useIntervalFn(load, 10000, { immediate: false })
+const unchanged = ref(0)
+const scanning = computed(
+  () => (data.value?.scanned ?? 0) < (data.value?.total ?? 0) && unchanged.value < 6,
+)
+const poll = useIntervalFn(
+  async () => {
+    const before = data.value?.scanned
+    await load()
+    unchanged.value = data.value?.scanned === before ? unchanged.value + 1 : 0
+  },
+  10000,
+  { immediate: false },
+)
 watch(scanning, (value) => (value ? poll.resume() : poll.pause()))
 
 async function load() {
