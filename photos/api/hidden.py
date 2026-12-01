@@ -12,6 +12,7 @@ from photos.utils.permissions import can_access
 UNLOCK_SECONDS = 10 * 60
 CODE_SECONDS = 10 * 60
 CODE_TRIES = 5
+UNDO_SECONDS = 60
 
 
 @frappe.whitelist(methods=["POST"])
@@ -28,7 +29,9 @@ def set_hidden(files: list[str] | str, hidden: bool = True):
                     ignore_permissions=True
                 )
     else:
-        _require_unlocked()
+        since = frappe.utils.add_to_date(None, seconds=-UNDO_SECONDS)
+        if frappe.db.exists("Photo Hidden", {"user": user, "file": ["in", files], "creation": ["<", since]}):
+            _require_unlocked()
         frappe.db.delete("Photo Hidden", {"user": user, "file": ["in", files]})
 
 
