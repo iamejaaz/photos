@@ -18,9 +18,14 @@
           >
             {{ __('Reset') }}
           </button>
-          <Button variant="solid" :loading="saving" :disabled="status !== 'ready' || !dirty" @click="save">{{
-            __('Save copy')
-          }}</Button>
+          <button
+            class="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
+            :disabled="status !== 'ready' || !dirty || saving"
+            @click="save"
+          >
+            <LoadingIndicator v-if="saving" class="size-4" />
+            {{ __('Save copy') }}
+          </button>
         </div>
       </div>
 
