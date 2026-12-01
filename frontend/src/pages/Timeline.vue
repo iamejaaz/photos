@@ -49,6 +49,7 @@
 
 <script setup lang="ts">
 import { onActivated, onBeforeUnmount } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import { Button, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
@@ -65,11 +66,14 @@ import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
 import { onUploaded, pickAndUpload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
+import { subscribe } from '../realtime'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
 onBeforeUnmount(onUploaded(() => handle.refresh()))
+const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
+onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))
 onActivated(() => {
