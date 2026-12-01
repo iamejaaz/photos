@@ -330,7 +330,11 @@
                     </Button>
                   </template>
                 </InfoRow>
-                <InfoRow :icon="LucideImage" :title="details.file_name" :subtitle="sizeLine" />
+                <InfoRow
+                  :icon="isVideo(photo) ? LucideVideo : LucideImage"
+                  :title="details.file_name"
+                  :subtitle="sizeLine"
+                />
                 <InfoRow v-if="meta?.camera" :icon="LucideAperture" :title="meta.camera" />
                 <InfoRow
                   v-if="details.added_by"
@@ -544,6 +548,7 @@ import LucidePencil from '~icons/lucide/pencil'
 import LucidePlus from '~icons/lucide/plus'
 import LucideMinus from '~icons/lucide/minus'
 import LucideUserRound from '~icons/lucide/user-round'
+import LucideVideo from '~icons/lucide/video'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'
@@ -792,6 +797,7 @@ const takenSubtitle = computed(() => {
 })
 const sizeLine = computed(() => {
   const parts = []
+  if (isVideo(photo.value) && meta.value?.duration) parts.push(formatTime(meta.value.duration))
   if (meta.value?.width) {
     const megapixels = (meta.value.width * meta.value.height) / 1e6
     if (!isVideo(photo.value)) parts.push(`${megapixels.toFixed(1)} MP`)
