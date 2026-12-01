@@ -1,47 +1,56 @@
 <template>
   <Dialog v-model:open="open" :title="__('Add photos to {0}', [album.title])" size="4xl">
     <div class="-mx-2 h-[60vh] overflow-y-auto" @scroll="onScroll">
-      <div v-for="(group, index) in groups" :key="group.key">
+      <div v-for="(line, index) in lines" :key="line.key">
         <h2
-          v-if="group.month"
+          v-if="line.month"
           class="px-2 pb-1 text-xl font-semibold text-ink-gray-9"
           :class="{ 'pt-6': index }"
         >
-          {{ group.month }}
+          {{ line.month }}
         </h2>
-        <div class="flex h-9 items-center px-2 pt-1 text-sm font-medium text-ink-gray-7">
-          {{ group.label }}
-        </div>
-        <div class="grid grid-cols-4 gap-1 sm:grid-cols-6">
-          <button
-            v-for="photo in group.photos"
-            :key="photo.name"
-            class="relative aspect-square overflow-hidden bg-surface-gray-2"
-            :disabled="inAlbum.has(photo.name)"
-            :title="inAlbum.has(photo.name) ? __('Already in this album') : undefined"
-            @click="toggle(photo.name)"
+        <div class="grid gap-x-3" :style="{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }">
+          <div
+            v-for="group in line.groups"
+            :key="group.key"
+            class="min-w-0"
+            :style="{ gridColumn: `span ${span(group)}` }"
           >
-            <img
-              :src="thumbnailUrl(photo.name)"
-              loading="lazy"
-              class="size-full object-cover"
-              :class="{ 'opacity-50': inAlbum.has(photo.name) }"
-              alt=""
-            />
-            <div
-              v-if="picked.has(photo.name)"
-              class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
-            />
-            <span class="pointer-events-none absolute left-2 top-2 flex p-0.5">
-              <Checkbox size="md" :model-value="picked.has(photo.name) || inAlbum.has(photo.name)" />
-            </span>
-            <span
-              v-if="inAlbum.has(photo.name)"
-              class="pointer-events-none absolute bottom-1 left-1 rounded-3 bg-black/60 px-1.5 py-0.5 text-xs text-white"
-            >
-              {{ __('In album') }}
-            </span>
-          </button>
+            <div class="flex h-9 items-center px-2 pt-1 text-sm font-medium text-ink-gray-7">
+              <span class="truncate">{{ group.label }}</span>
+            </div>
+            <div class="grid gap-1" :style="{ gridTemplateColumns: `repeat(${span(group)}, minmax(0, 1fr))` }">
+              <button
+                v-for="photo in group.photos"
+                :key="photo.name"
+                class="relative aspect-square overflow-hidden bg-surface-gray-2"
+                :disabled="inAlbum.has(photo.name)"
+                :title="inAlbum.has(photo.name) ? __('Already in this album') : undefined"
+                @click="toggle(photo.name)"
+              >
+                <img
+                  :src="thumbnailUrl(photo.name)"
+                  loading="lazy"
+                  class="size-full object-cover"
+                  :class="{ 'opacity-50': inAlbum.has(photo.name) }"
+                  alt=""
+                />
+                <div
+                  v-if="picked.has(photo.name)"
+                  class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
+                />
+                <span class="pointer-events-none absolute left-2 top-2 flex p-0.5">
+                  <Checkbox size="md" :model-value="picked.has(photo.name) || inAlbum.has(photo.name)" />
+                </span>
+                <span
+                  v-if="inAlbum.has(photo.name)"
+                  class="pointer-events-none absolute bottom-1 left-1 rounded-3 bg-black/60 px-1.5 py-0.5 text-xs text-white"
+                >
+                  {{ __('In album') }}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       <div v-if="handle.feed.loading" class="flex justify-center py-6">
@@ -67,6 +76,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { Button, Checkbox, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideUpload from '~icons/lucide/upload'
 
@@ -82,6 +92,23 @@ const emit = defineEmits<{ added: [] }>()
 
 const handle = createFeed('timeline')
 const groups = computed(() => dayGroups(handle.feed.rows, 'taken', true))
+const phone = useMediaQuery('(max-width: 639px)')
+const columns = computed(() => (phone.value ? 4 : 6))
+type Group = (typeof groups.value)[number]
+const span = (group: Group) => Math.min(group.photos.length, columns.value)
+const lines = computed(() => {
+  const result: { key: string; month: string | null; groups: Group[]; used: number }[] = []
+  for (const group of groups.value) {
+    const line = result[result.length - 1]
+    if (!line || group.month || line.used + span(group) > columns.value)
+      result.push({ key: group.key, month: group.month, groups: [group], used: span(group) })
+    else {
+      line.groups.push(group)
+      line.used += span(group)
+    }
+  }
+  return result
+})
 const picked = reactive(new Set<string>())
 const inAlbum = ref(new Set<string>())
 const saving = ref(false)
