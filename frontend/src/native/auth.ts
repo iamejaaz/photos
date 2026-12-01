@@ -101,6 +101,7 @@ export const defaultDeps: AuthDeps = {
 
 export const rejectedExchange = (reason: string) =>
   Object.assign(new Error(reason), { rejected: true as const })
+export const isCancelledSignIn = (e: unknown): boolean => !!(e as { cancelled?: boolean } | null)?.cancelled
 export const isRejectedExchange = (e: unknown): boolean => !!(e as { rejected?: boolean } | null)?.rejected
 
 const exchange = async (
@@ -122,7 +123,7 @@ const exchange = async (
 }
 
 const readCallback = (url: string | null, state: string): Callback => {
-  if (url === null) throw new Error('Sign-in was cancelled')
+  if (url === null) throw Object.assign(new Error('Sign-in was cancelled'), { cancelled: true as const })
   const callback = parseCallback(url)
   if (!callback) throw new Error('Sign-in came back to an address that is not ours')
   if (callback.error) {

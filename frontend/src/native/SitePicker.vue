@@ -17,10 +17,20 @@
         class="w-full"
         size="lg"
         placeholder="photos.example.com"
+        inputmode="url"
+        enterkeyhint="go"
         autocapitalize="off"
         autocorrect="off"
+        autofocus
       />
-      <ErrorMessage :message="error || notice" />
+      <ErrorMessage v-if="error" :message="error" />
+      <p v-else-if="!cancellable" class="text-sm text-ink-gray-5">
+        {{
+          __(
+            'This is the address where you open Photos in a browser. No site yet? Ask whoever set up Photos for you.',
+          )
+        }}
+      </p>
       <Button
         variant="solid"
         size="lg"
@@ -31,6 +41,9 @@
       >
         {{ __('Continue') }}
       </Button>
+      <p v-if="ios" class="text-sm text-ink-gray-5">
+        {{ __('iOS then asks to let Photos open your site to sign in.') }}
+      </p>
       <div v-if="others.length" class="flex w-full flex-col gap-2 pt-2">
         <div class="text-sm text-ink-gray-5">{{ __('Or go to a site you are signed in to') }}</div>
         <button
@@ -57,10 +70,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
-import { signIn } from './auth'
+import { isCancelledSignIn, signIn } from './auth'
+import { nativePlatform } from './platform'
 import { tokenStore } from './auth'
 import {
   type Account,
@@ -79,10 +93,13 @@ import {
 
 const props = defineProps<{ site?: Site | null; notice?: string; cancellable?: boolean }>()
 const address = ref(props.site?.url.replace(/^https:\/\//, '') ?? '')
-const error = ref('')
+const error = ref(props.notice ?? '')
 const busy = ref(false)
 const others = ref<Account[]>([])
 const hostOf = (url: string) => new URL(url).host
+const ios = nativePlatform() === 'ios'
+
+watch(address, () => (error.value = ''))
 
 if (!address.value && !props.cancellable) {
   lastSiteAddress().then((last) => {
@@ -138,7 +155,7 @@ async function connect() {
     await saveSite(probe.site)
     window.location.replace('/')
   } catch (e) {
-    error.value = (e as Error).message
+    if (!isCancelledSignIn(e)) error.value = (e as Error).message
   } finally {
     busy.value = false
   }
