@@ -55,7 +55,7 @@
           :icon="LucideLogOut"
           :label="native ? __('Sign out of this site') : __('Sign out')"
           :disabled="signingOut"
-          @click="signOut"
+          @click="native ? (confirmSignOut = true) : signOut()"
         />
       </div>
       <div
@@ -81,11 +81,21 @@
       </div>
     </div>
   </BottomSheet>
+  <Dialog
+    v-if="native"
+    v-model:open="confirmSignOut"
+    :title="__('Sign out of this site?')"
+    :message="__('Backup of this phone stops until you sign in again.')"
+    icon="lucide-log-out"
+    theme="red"
+    size="sm"
+    :actions="[{ label: __('Sign out'), variant: 'solid', theme: 'red', onClick: signOut }]"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Avatar, BottomSheet, Button } from 'frappe-ui'
+import { Avatar, BottomSheet, Button, Dialog } from 'frappe-ui'
 import LucideLogOut from '~icons/lucide/log-out'
 import LucideMessageSquareWarning from '~icons/lucide/message-square-warning'
 import LucidePlus from '~icons/lucide/plus'
@@ -108,6 +118,7 @@ const hostOf = (url: string) => new URL(url).host
 const host = ref(window.location.host)
 const others = ref<Account[]>([])
 const signingOut = ref(false)
+const confirmSignOut = ref(false)
 
 checkForUpdate()
 
