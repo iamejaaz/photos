@@ -7,7 +7,7 @@
           <span class="hidden sm:inline">{{ sortLabel }}</span>
         </Button>
       </Dropdown>
-      <Button v-if="!shared" variant="subtle" @click="creating = true">
+      <Button v-if="!shared && (list.length || albumsStatus !== 'ready')" variant="subtle" @click="creating = true">
         <template #prefix><LucidePlus class="size-4" /></template>
         {{ __('New album') }}
       </Button>

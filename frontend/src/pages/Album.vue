@@ -27,7 +27,7 @@
     </template>
     <template #actions>
       <Button
-        v-if="album?.access?.write"
+        v-if="album?.access?.write && (handle.feed.rows.length || !handle.feed.loaded)"
         :variant="found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
