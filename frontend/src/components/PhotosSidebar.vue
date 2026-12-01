@@ -62,23 +62,19 @@ import LucideHistory from '~icons/lucide/history'
 import LucideTrash2 from '~icons/lucide/trash-2'
 import LucideUsersRound from '~icons/lucide/users-round'
 import LucideUsers from '~icons/lucide/users'
-import LucideCheck from '~icons/lucide/check'
 import LucideFolder from '~icons/lucide/folder'
 import LucideMessageSquareWarning from '~icons/lucide/message-square-warning'
 import LucideImages from '~icons/lucide/images'
-import LucideMonitor from '~icons/lucide/monitor'
-import LucideMoon from '~icons/lucide/moon'
 import LucideStar from '~icons/lucide/star'
-import LucideSun from '~icons/lucide/sun'
 import LucideSunMoon from '~icons/lucide/sun-moon'
 
 import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
-import { switchTheme, themeMode } from '@/utils/setupTheme'
 import { albums } from '../data/albums'
 import { getStorage, storageText } from '../resources/account'
 import { upload } from '../data/uploads'
 import { libraryShare, openSettings } from '../data/dialogs'
+import { themeOptions } from '../data/theme'
 import { checkLibraryMedia, libraryHasMedia, hasNewShares } from '../data/prefs'
 
 const route = useRoute()
@@ -124,12 +120,6 @@ watch(
   { immediate: true },
 )
 
-const themeOption = (label: string, value: string, icon: Component) => ({
-  label,
-  icon: themeMode.value === value.toLowerCase() ? LucideCheck : icon,
-  onClick: () => switchTheme(value),
-})
-
 const menuItems = computed(() => [
   {
     group: getSessionUser() ?? '',
@@ -151,11 +141,7 @@ const menuItems = computed(() => [
       {
         label: __('Theme'),
         icon: LucideSunMoon,
-        submenu: [
-          themeOption(__('Light'), 'Light', LucideSun),
-          themeOption(__('Dark'), 'Dark', LucideMoon),
-          themeOption(__('Automatic'), 'Automatic', LucideMonitor),
-        ],
+        submenu: themeOptions.value,
       },
     ],
   },
