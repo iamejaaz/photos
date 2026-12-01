@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-full flex-col items-center justify-center bg-surface-base px-6 py-10">
+  <div class="fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface-base px-6 py-10 sm:justify-center">
     <form class="flex w-full max-w-sm flex-col items-center gap-5 text-center" @submit.prevent="connect">
       <img src="/pwa/icon-192.png" alt="" class="size-16" />
       <div>
@@ -24,7 +24,7 @@
         autofocus
       />
       <ErrorMessage v-if="error" :message="error" />
-      <p v-else-if="!cancellable" class="text-sm text-ink-gray-5">
+      <p v-if="!cancellable" class="text-sm text-ink-gray-5">
         {{
           __(
             'This is the address where you open Photos in a browser. No site yet? Ask whoever set up Photos for you.',
