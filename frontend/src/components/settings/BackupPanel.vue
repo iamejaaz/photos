@@ -6,8 +6,13 @@
         {{ __('Backup is connecting to your account. Open this again in a moment.') }}
       </div>
       <template v-else>
-        <div v-if="status.permission === 'prompt'">
-          <Button variant="solid" @click="allow">{{ __('Allow photo access') }}</Button>
+        <div v-if="status.permission === 'prompt'" class="flex flex-col gap-2">
+          <div>
+            <Button variant="solid" @click="allow">{{ __('Allow photo access') }}</Button>
+          </div>
+          <div v-if="status.asksNotifications" class="text-p-base text-ink-gray-6">
+            {{ __('Android then asks to show notifications, so you can see backup progress.') }}
+          </div>
         </div>
         <div v-else-if="status.permission !== 'granted'" class="flex flex-col gap-2">
           <div class="text-base text-ink-gray-7">

@@ -128,6 +128,7 @@ public class PhotosBackupPlugin extends Plugin {
         if ("prompt".equals(status.getString("permission")) && getPermissionState(alias) == PermissionState.DENIED) {
             status.put("permission", "denied");
         }
+        status.put("asksNotifications", Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") == PermissionState.PROMPT);
         return status;
     }
 
