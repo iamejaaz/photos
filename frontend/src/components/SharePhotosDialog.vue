@@ -6,7 +6,9 @@
   >
     <div class="flex flex-col gap-3">
       <template v-if="link">
-        <div class="text-base text-ink-gray-6">{{ __('Anyone with this link can see these photos.') }}</div>
+        <div class="text-base text-ink-gray-6">
+          {{ count === 1 ? __('Anyone with this link can see this photo.') : __('Anyone with this link can see these photos.') }}
+        </div>
         <div class="flex items-center gap-2">
           <TextInput
             :model-value="link"
@@ -21,7 +23,9 @@
         </div>
       </template>
       <template v-else>
-        <div class="text-base text-ink-gray-6">{{ __('Anyone with the link can see these photos.') }}</div>
+        <div class="text-base text-ink-gray-6">
+          {{ count === 1 ? __('Anyone with the link can see this photo.') : __('Anyone with the link can see these photos.') }}
+        </div>
         <Button variant="solid" class="w-full" :loading="creating" @click="createLink">
           <template #prefix><LucideLink class="size-4" /></template>
           {{ __('Create link') }}
