@@ -70,7 +70,7 @@
 import { ref, watch } from 'vue'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
-import { signIn } from './auth'
+import { isCancelledSignIn, signIn } from './auth'
 import { tokenStore } from './auth'
 import {
   type Account,
@@ -150,7 +150,7 @@ async function connect() {
     await saveSite(probe.site)
     window.location.replace('/')
   } catch (e) {
-    error.value = (e as Error).message
+    if (!isCancelledSignIn(e)) error.value = (e as Error).message
   } finally {
     busy.value = false
   }
