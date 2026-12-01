@@ -17,10 +17,13 @@
         class="w-full"
         size="lg"
         placeholder="photos.example.com"
+        inputmode="url"
+        enterkeyhint="go"
         autocapitalize="off"
         autocorrect="off"
+        autofocus
       />
-      <ErrorMessage :message="error || notice" />
+      <ErrorMessage :message="error" />
       <Button
         variant="solid"
         size="lg"
@@ -57,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
 import { signIn } from './auth'
@@ -79,10 +82,12 @@ import {
 
 const props = defineProps<{ site?: Site | null; notice?: string; cancellable?: boolean }>()
 const address = ref(props.site?.url.replace(/^https:\/\//, '') ?? '')
-const error = ref('')
+const error = ref(props.notice ?? '')
 const busy = ref(false)
 const others = ref<Account[]>([])
 const hostOf = (url: string) => new URL(url).host
+
+watch(address, () => (error.value = ''))
 
 if (!address.value && !props.cancellable) {
   lastSiteAddress().then((last) => {
