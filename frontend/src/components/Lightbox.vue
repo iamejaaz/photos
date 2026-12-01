@@ -442,7 +442,7 @@
       :folder="details?.folder"
       :album="writableAlbum"
       @close="editing = false"
-      @saved="notifyUploaded"
+      @saved="openCopy"
     />
     <Dialog
       v-model:open="confirmForever"
@@ -508,7 +508,7 @@ import LucideX from '~icons/lucide/x'
 
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
-import { type Photo, getDetails, isVideo } from '../resources/photos'
+import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
 import { editCaption } from '../resources/edit'
@@ -989,6 +989,12 @@ function openOriginal() {
   if (!details.value?.original) return
   lightbox.showInfo = false
   openLightbox(createStaticFeed([details.value.original]), details.value.original.name)
+}
+
+async function openCopy(name: string) {
+  notifyUploaded()
+  const row = await getPhotoRow(name).catch(() => null)
+  if (row) openLightbox(createStaticFeed([row]), row.name)
 }
 
 async function removeCurrent() {

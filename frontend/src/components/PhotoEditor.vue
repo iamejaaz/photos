@@ -156,7 +156,7 @@ import { uploadFile } from '../resources/drive'
 import { useBackClose } from '../composables/useBackClose'
 
 const props = defineProps<{ photo: Photo | null; folder?: string | null; album?: string | null }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: [name: string] }>()
 const root = ref<HTMLElement>()
 providePortalTarget(root)
 const confirmDiscard = ref(false)
@@ -421,8 +421,8 @@ async function save() {
     if (saved && props.album) await addToAlbum(props.album, [saved]).catch(() => (added = false))
     if (added) toast.success(__('Saved a copy next to the original'))
     else toast.error(__("Saved the copy, but couldn't add it to the album"))
-    emit('saved')
     emit('close')
+    if (saved) emit('saved', saved)
   } catch {
     toast.error(__("Couldn't save the copy. Try again."))
   } finally {
