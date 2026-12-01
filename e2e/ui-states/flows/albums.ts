@@ -169,7 +169,7 @@ async function openSeeded(scene: Scene): Promise<void> {
 }
 
 async function menuItem(scene: Scene, label: string): Promise<void> {
-	await scene.page.getByRole("menuitem", { name: label }).tap();
+	await scene.page.getByRole("button", { name: label, exact: true }).tap();
 }
 
 export const albums = defineFlow<Event>({
@@ -252,7 +252,7 @@ export const albums = defineFlow<Event>({
 		},
 		async OPEN_MENU(scene) {
 			await scene.page.getByRole("button", { name: "Album options" }).tap();
-			await expect(scene.page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+			await expect(scene.page.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
 		},
 		async OPEN_RENAME(scene) {
 			await menuItem(scene, "Rename");

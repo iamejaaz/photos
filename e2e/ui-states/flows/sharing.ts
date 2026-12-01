@@ -217,7 +217,7 @@ export const sharing = defineFlow<Event>({
 		},
 		async OPEN_LINK_SETTINGS(scene) {
 			await scene.page.getByRole("button", { name: "Album options" }).tap();
-			await scene.page.getByRole("menuitem", { name: "Link settings" }).tap();
+			await scene.page.getByRole("button", { name: "Link settings", exact: true }).tap();
 			await expect(scene.page.getByText("Let people add photos")).toBeVisible();
 		},
 		async PEER_OPENS_SHARING(scene) {
@@ -233,7 +233,7 @@ export const sharing = defineFlow<Event>({
 		},
 		async PEER_OPENS_MENU(scene) {
 			await scene.page.getByRole("button", { name: "Album options" }).tap();
-			await expect(scene.page.getByRole("menuitem", { name: "Leave album" })).toBeVisible();
+			await expect(scene.page.getByRole("button", { name: "Leave album", exact: true })).toBeVisible();
 		},
 		async VISITOR_OPENS_LINK(scene) {
 			await share(scene, PUBLIC);

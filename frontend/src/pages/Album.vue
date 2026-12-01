@@ -87,7 +87,10 @@
       >
         <template #icon><LucidePlay class="size-4" /></template>
       </Button>
-      <Dropdown v-if="menu.length" :options="menu">
+      <Button v-if="menu.length && phone" variant="ghost" :aria-label="__('Album options')" @click="menuOpen = true">
+        <template #icon><LucideEllipsis class="size-4" /></template>
+      </Button>
+      <Dropdown v-else-if="menu.length" :options="menu">
         <Button variant="ghost" :aria-label="__('Album options')">
           <template #icon><LucideEllipsis class="size-4" /></template>
         </Button>
@@ -160,6 +163,7 @@
     />
   </div>
 
+  <ActionSheet v-model:open="menuOpen" :options="menu" />
   <ShareAlbumDialog v-if="album" v-model="sharing" :album="album" @changed="refresh" />
   <AutoPeopleDialog
     v-if="album?.access?.owner"
@@ -233,12 +237,18 @@ import {
 } from 'frappe-ui'
 import LucideLock from '~icons/lucide/lock'
 import LucideChevronRight from '~icons/lucide/chevron-right'
+import LucideDownload from '~icons/lucide/download'
 import LucideEllipsis from '~icons/lucide/ellipsis'
 import LucideImagePlus from '~icons/lucide/image-plus'
+import LucideLink from '~icons/lucide/link'
+import LucideLogOut from '~icons/lucide/log-out'
 import LucideMessageCircle from '~icons/lucide/message-circle'
+import LucidePencil from '~icons/lucide/pencil'
 import LucidePlay from '~icons/lucide/play'
 import LucideShare2 from '~icons/lucide/share-2'
 import LucideScanFace from '~icons/lucide/scan-face'
+import LucideTrash2 from '~icons/lucide/trash-2'
+import LucideUsersRound from '~icons/lucide/users-round'
 
 import { useSessionStore } from '@/boot/session'
 import { appPageMeta } from '@/platform/page-meta'
@@ -260,6 +270,7 @@ import {
 } from '../resources/albums'
 import { type Photo } from '../resources/photos'
 import { exportAlbum } from '../resources/export'
+import ActionSheet, { type SheetOption } from '../components/ActionSheet.vue'
 import ActivityPanel from '../components/ActivityPanel.vue'
 import SelfieCamera from '../components/SelfieCamera.vue'
 import AddPhotosDialog from '../components/AddPhotosDialog.vue'
@@ -408,25 +419,26 @@ onBeforeUnmount(
 const phone = useMediaQuery('(max-width: 639px)')
 const iconSlot = computed(() => (phone.value ? 'icon' : 'prefix'))
 
+const menuOpen = ref(false)
 const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
-  const items = []
+  const items: SheetOption[] = []
   if (phone.value) {
     items.push({
       label: __('Activity'),
-      icon: 'lucide-message-circle',
+      icon: LucideMessageCircle,
       onClick: () => (showActivity.value = true),
     })
     if (handle.feed.rows.length)
-      items.push({ label: __('Slideshow'), icon: 'lucide-play', onClick: slideshow })
+      items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
   if (album.value?.count && access.download)
-    items.push({ label: __('Download album'), icon: 'lucide-download', onClick: downloadAll })
+    items.push({ label: __('Download album'), icon: LucideDownload, onClick: downloadAll })
   if (access.write)
     items.push({
       label: __('Rename'),
-      icon: 'lucide-pencil',
+      icon: LucidePencil,
       onClick: () => {
         title.value = album.value?.title ?? ''
         renaming.value = true
@@ -435,18 +447,18 @@ const menu = computed(() => {
   if (access.owner)
     items.push({
       label: __('Auto-add people'),
-      icon: 'lucide-users-round',
+      icon: LucideUsersRound,
       onClick: () => (autoPeople.value = true),
     })
   if (access.owner)
     items.push({
       label: __('Link settings'),
-      icon: 'lucide-link',
+      icon: LucideLink,
       onClick: () => (linkSettings.value = true),
     })
   if (access.owner)
-    items.push({ label: __('Delete album'), icon: 'lucide-trash-2', onClick: () => (deleting.value = true) })
-  else if (loggedIn.value) items.push({ label: __('Leave album'), icon: 'lucide-log-out', onClick: leave })
+    items.push({ label: __('Delete album'), icon: LucideTrash2, onClick: () => (deleting.value = true) })
+  else if (loggedIn.value) items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: leave })
   return items
 })
 
