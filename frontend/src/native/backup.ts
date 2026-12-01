@@ -59,10 +59,13 @@ export type PhotosBackupPlugin = {
 
 export const photosBackup = nativePlugin<PhotosBackupPlugin>('PhotosBackup')
 
+export const canBackUp = (status: BackupStatus) =>
+  status.permission === 'granted' || status.permission === 'partial'
+
 export async function startBackup(): Promise<BackupStatus> {
   const { plugin } = await photosBackup()
   const status = await plugin.requestPermission()
-  if (status.permission !== 'granted' && status.permission !== 'partial') return status
+  if (!canBackUp(status)) return status
   return plugin.setOptions({ enabled: true })
 }
 

@@ -18,17 +18,21 @@
           </div>
         </div>
         <div v-else-if="status.permission !== 'granted'" class="flex flex-col gap-2">
-          <div class="text-base text-ink-gray-7">
-            {{ status.permission === 'denied' ? __('Photo access is off.') : __('Only selected photos are backed up.') }}
-          </div>
+          <div class="text-p-base text-ink-gray-7">{{ accessHelp }}</div>
           <div>
-            <Button variant="solid" @click="openSettings">{{ __('Open settings') }}</Button>
+            <Button :variant="status.permission === 'denied' ? 'solid' : 'subtle'" @click="openSettings">
+              {{ status.permission === 'denied' ? __('Open settings') : __('Allow all photos') }}
+            </Button>
           </div>
         </div>
         <div class="flex flex-col gap-3">
           <div class="divide-y divide-outline-gray-1">
             <SettingsRow :title="__('Back up this phone')" :description="summary">
-              <Switch :model-value="status.enabled" @update:model-value="set({ enabled: !!$event })" />
+              <Switch
+                :model-value="status.enabled"
+                :disabled="status.permission === 'denied' && !status.enabled"
+                @update:model-value="set({ enabled: !!$event })"
+              />
             </SettingsRow>
             <SettingsRow :title="__('Only on Wi-Fi')" :description="__('Saves mobile data.')">
               <Switch :model-value="status.wifiOnly" @update:model-value="set({ wifiOnly: !!$event })" />
@@ -61,15 +65,18 @@
                 : __('All {0} items on this phone are backed up.', [status.backedUp])
             }}
           </div>
+          <div v-else-if="upToDate" class="text-base text-ink-gray-8">
+            {{ __('The photos you selected are backed up.') }}
+          </div>
           <div class="flex flex-wrap gap-2">
             <Button
               :loading="status.running"
-              :disabled="!status.enabled || waiting === 'internet'"
+              :disabled="!status.enabled || !canBackUp(status) || waiting === 'internet'"
               @click="runNow"
             >
               {{ waiting === 'wifi' ? __('Back up now over mobile data') : __('Back up now') }}
             </Button>
-            <Button v-if="finished" @click="seePhotos">{{ __('See your photos') }}</Button>
+            <Button v-if="upToDate" @click="seePhotos">{{ __('See your photos') }}</Button>
           </div>
         </div>
         <div
@@ -123,7 +130,8 @@ import {
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 
-import { type BackupStatus, photosBackup, startBackup, waitingFor } from '../../native/backup'
+import { type BackupStatus, canBackUp, photosBackup, startBackup, waitingFor } from '../../native/backup'
+import { nativePlatform } from '../../native/platform'
 import { formatBytes } from '../../format'
 import { settings } from '../../data/dialogs'
 
@@ -152,10 +160,29 @@ const waiting = computed(() => (status.value ? waitingFor(status.value) : null))
 const percent = computed(() =>
   status.value?.total ? Math.round((status.value.done / status.value.total) * 100) : 0,
 )
-const finished = computed(() => {
+const accessHelp = computed(() => {
+  const ios = nativePlatform() === 'ios'
+  if (status.value?.permission === 'denied')
+    return ios
+      ? __(
+          'Frappe Photos cannot back up this phone without photo access. Open settings, tap Photos and choose Full Access.',
+        )
+      : __(
+          'Frappe Photos cannot back up this phone without photo access. Open settings, tap Permissions, then Photos and videos, and choose Always allow all.',
+        )
+  return ios
+    ? __(
+        'Only the photos you selected are backed up. To back up every photo, open settings, tap Photos and choose Full Access.',
+      )
+    : __(
+        'Only the photos you selected are backed up. To back up every photo, open settings, tap Permissions, then Photos and videos, and choose Always allow all.',
+      )
+})
+const upToDate = computed(() => {
   const value = status.value
   return Boolean(
     value?.enabled &&
+      canBackUp(value) &&
       !value.running &&
       value.lastRun &&
       !value.lastError &&
@@ -164,9 +191,11 @@ const finished = computed(() => {
       value.backedUp,
   )
 })
+const finished = computed(() => upToDate.value && status.value?.permission === 'granted')
 const summary = computed(() => {
   const value = status.value
   if (!value?.enabled) return __('Off')
+  if (!canBackUp(value)) return __('Waiting for photo access')
   if (value.running) return __('Backing up {0} of {1}', [value.done, value.total])
   const left = value.total - value.done
   if (waiting.value === 'internet') return __('Waiting for an internet connection')
@@ -176,6 +205,7 @@ const summary = computed(() => {
   if (!value.lastRun) return __('Starting…')
   const checked = dayjs(value.lastRun).format('h:mm A')
   if (finished.value) return __('Up to date, checked at {0}', [checked])
+  if (upToDate.value) return __('Selected photos backed up, checked at {0}', [checked])
   if (value.backedUp === 1) return __('1 item backed up, checked at {0}', [checked])
   if (value.backedUp) return __('{0} items backed up, checked at {1}', [value.backedUp, checked])
   return __('Up to date, checked at {0}', [checked])
@@ -183,8 +213,10 @@ const summary = computed(() => {
 
 async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos'>>) {
   const { plugin } = await photosBackup()
-  if (options.enabled && status.value?.permission === 'prompt')
+  if (options.enabled && status.value?.permission === 'prompt') {
     status.value = await plugin.requestPermission()
+    if (!canBackUp(status.value)) return
+  }
   status.value = await plugin.setOptions(options)
 }
 

@@ -32,6 +32,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.engine.start()
+            self?.engine.onStatus?()
         }
     }
 

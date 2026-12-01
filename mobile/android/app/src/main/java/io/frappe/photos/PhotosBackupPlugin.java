@@ -97,6 +97,12 @@ public class PhotosBackupPlugin extends Plugin {
         });
     }
 
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        emit(getContext());
+    }
+
     static void emit(Context context) {
         PhotosBackupPlugin plugin = instance.get();
         if (plugin != null) plugin.notifyListeners("status", plugin.current());
