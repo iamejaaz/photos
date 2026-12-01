@@ -28,7 +28,7 @@
     <template #actions>
       <Button
         v-if="album?.access?.write"
-        :variant="found ? 'subtle' : 'solid'"
+        :variant="found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
       >
@@ -149,8 +149,15 @@
         :handle="handle"
         :empty-icon="LucideImagePlus"
         :empty-title="__('This album is empty')"
-        :empty-text="album?.access?.write ? __('Use Add photos to pick from your library.') : ''"
-      />
+        :empty-text="album?.access?.write ? __('Pick photos from your library to fill it.') : ''"
+      >
+        <template v-if="album?.access?.write" #empty-action>
+          <Button class="mt-2" variant="solid" size="md" @click="adding = true">
+            <template #prefix><LucideImagePlus class="size-4" /></template>
+            {{ __('Add photos') }}
+          </Button>
+        </template>
+      </PhotoGrid>
     </div>
     <ActivityPanel
       v-if="showActivity"
