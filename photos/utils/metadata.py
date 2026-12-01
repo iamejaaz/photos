@@ -181,7 +181,7 @@ def _image_metadata(path, file_name=None):
         width, height = height, width
 
     details = exif.get_ifd(EXIF_IFD)
-    camera = " ".join(filter(None, [exif.get(MAKE), exif.get(MODEL)])).strip()
+    camera = camera_name(" ".join(filter(None, [exif.get(MAKE), exif.get(MODEL)])))
     latitude, longitude = _gps(exif.get_ifd(GPS_IFD))
     return {
         "width": width,
@@ -192,6 +192,14 @@ def _image_metadata(path, file_name=None):
         "longitude": longitude,
         "phash": phash,
     }
+
+
+def camera_name(text):
+    words = text.split()
+    for index, word in enumerate(words[1:], 1):
+        if word.lower() == words[0].lower():
+            return " ".join(words[index:])
+    return " ".join(words)
 
 
 def _video_metadata(path):

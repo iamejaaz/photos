@@ -9,6 +9,7 @@ photos.patches.album_nodes
 photos.patches.store_file_dates
 photos.patches.regroup_people
 photos.patches.reclassify_animal_things
+photos.patches.drop_repeated_camera_make
 
 [post_fixture_sync]
 # Patches added in this section will be executed after fixtures and customizations
