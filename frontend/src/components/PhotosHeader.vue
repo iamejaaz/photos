@@ -8,8 +8,19 @@
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
       </div>
       <div v-if="!phone" class="flex items-center gap-1">
-        <Tooltip v-for="action in actions.filter((a) => !a.more)" :key="action.label" :text="action.label">
+        <Tooltip v-for="action in inlineActions" :key="action.label" :text="action.label" :disabled="labelled">
           <Button
+            v-if="labelled"
+            variant="ghost"
+            :loading="busy === action.label"
+            :disabled="busy !== null"
+            @click="run(action)"
+          >
+            <template #prefix><component :is="action.icon" class="size-4" /></template>
+            {{ action.label }}
+          </Button>
+          <Button
+            v-else
             variant="ghost"
             :aria-label="action.label"
             :loading="busy === action.label"
@@ -436,11 +447,17 @@ const actions = computed<Action[]>(() => {
   ]
 })
 
-const moreActions = computed(() =>
-  actions.value
-    .filter((action) => action.more)
-    .map((action) => ({ label: action.label, icon: action.icon, onClick: () => run(action) })),
+const overflow = computed(() => actions.value.filter((action) => action.more))
+const inlineActions = computed(() =>
+  overflow.value.length > 1 ? actions.value.filter((action) => !action.more) : actions.value,
 )
+const moreActions = computed(() =>
+  overflow.value.length > 1
+    ? overflow.value.map((action) => ({ label: action.label, icon: action.icon, onClick: () => run(action) }))
+    : [],
+)
+const wide = useMediaQuery('(min-width: 1280px)')
+const labelled = computed(() => wide.value || inlineActions.value.length <= 3)
 
 const busy = ref<string | null>(null)
 const phone = useMediaQuery('(max-width: 639px)')
