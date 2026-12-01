@@ -41,6 +41,9 @@
       >
         {{ __('Continue') }}
       </Button>
+      <p v-if="ios" class="text-sm text-ink-gray-5">
+        {{ __('iOS then asks to let Photos open your site to sign in.') }}
+      </p>
       <div v-if="others.length" class="flex w-full flex-col gap-2 pt-2">
         <div class="text-sm text-ink-gray-5">{{ __('Or go to a site you are signed in to') }}</div>
         <button
@@ -71,6 +74,7 @@ import { ref, watch } from 'vue'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
 import { isCancelledSignIn, signIn } from './auth'
+import { nativePlatform } from './platform'
 import { tokenStore } from './auth'
 import {
   type Account,
@@ -93,6 +97,7 @@ const error = ref(props.notice ?? '')
 const busy = ref(false)
 const others = ref<Account[]>([])
 const hostOf = (url: string) => new URL(url).host
+const ios = nativePlatform() === 'ios'
 
 watch(address, () => (error.value = ''))
 
