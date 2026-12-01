@@ -8,7 +8,11 @@
       <template v-else>
         <div v-if="status.permission === 'prompt'" class="flex flex-col gap-2">
           <div class="text-p-base text-ink-gray-7">
-            {{ __('To back up this phone, Photos needs access to your photos and videos.') }}
+            {{
+              __(
+                'To back up this phone, Frappe Photos needs access to your photos and videos. Allow all photos when your phone asks, so every photo is backed up.',
+              )
+            }}
           </div>
           <div>
             <Button variant="solid" @click="allow">{{ __('Allow photo access') }}</Button>

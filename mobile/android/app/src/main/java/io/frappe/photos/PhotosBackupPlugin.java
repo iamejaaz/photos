@@ -180,6 +180,7 @@ public class PhotosBackupPlugin extends Plugin {
     public void setOptions(PluginCall call) {
         new BackupStore(getContext()).setOptions(call.getBoolean("enabled"), call.getBoolean("wifiOnly"), call.getBoolean("includeVideos"));
         BackupScheduler.schedule(getContext());
+        emit(getContext());
         call.resolve(current());
     }
 

@@ -1,4 +1,6 @@
-import { nativePlugin } from './platform'
+import { onBeforeUnmount, ref } from 'vue'
+
+import { listenNative, nativePlugin } from './platform'
 
 export type BackupStatus = {
   enabled: boolean
@@ -74,4 +76,16 @@ export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
   if (status.network === 'none') return 'internet'
   if (status.wifiOnly && status.network === 'mobile') return 'wifi'
   return null
+}
+
+export function useBackupStatus() {
+  const status = ref<BackupStatus | null>(null)
+  onBeforeUnmount(
+    listenNative(async () => {
+      const { plugin } = await photosBackup()
+      status.value = await plugin.getStatus()
+      return plugin.addListener('status', (next) => (status.value = next))
+    }),
+  )
+  return status
 }

@@ -76,6 +76,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         engine.schedule()
         DispatchQueue.main.async {
             self.engine.start()
+            self.notifyListeners("status", data: self.status())
             call.resolve(self.status())
         }
     }
