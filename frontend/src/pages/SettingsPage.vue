@@ -7,7 +7,7 @@
       <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ current?.label ?? __('Settings') }}</h1>
     </div>
   </PageHeader>
-  <nav v-if="!section" class="flex flex-col divide-y divide-outline-gray-1 px-4">
+  <nav v-if="!section" class="flex w-full max-w-3xl flex-col divide-y divide-outline-gray-1 px-4">
     <ListRow
       v-for="item in sections"
       :key="item.key"
@@ -18,7 +18,7 @@
       chevron
     />
   </nav>
-  <div v-else-if="current" class="photos-settings settings-page flex flex-col">
+  <div v-else-if="current" class="photos-settings settings-page flex w-full max-w-3xl flex-col">
     <component :is="current.panel" />
   </div>
   <LoadFailed v-else-if="failed" :retrying="retrying" @retry="load" />
