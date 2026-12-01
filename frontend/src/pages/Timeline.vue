@@ -24,7 +24,7 @@
         <template #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
             <div class="flex flex-wrap justify-center gap-2">
-              <Button v-if="native" variant="solid" size="md" @click="openSettings('backup')">
+              <Button v-if="native" variant="solid" size="md" @click="backUpPhone">
                 <template #prefix><LucideCloudUpload class="size-4" /></template>
                 {{ __('Back up this phone') }}
               </Button>
@@ -76,6 +76,12 @@ const handle = createFeed('timeline')
 onBeforeUnmount(onUploaded(() => handle.refresh()))
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
+
+async function backUpPhone() {
+  const { startBackup } = await import('../native/backup')
+  await startBackup()
+  openSettings('backup')
+}
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))
 onActivated(() => {

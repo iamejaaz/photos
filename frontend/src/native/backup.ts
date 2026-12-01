@@ -59,6 +59,13 @@ export type PhotosBackupPlugin = {
 
 export const photosBackup = nativePlugin<PhotosBackupPlugin>('PhotosBackup')
 
+export async function startBackup(): Promise<BackupStatus> {
+  const { plugin } = await photosBackup()
+  const status = await plugin.requestPermission()
+  if (status.permission !== 'granted' && status.permission !== 'partial') return status
+  return plugin.setOptions({ enabled: true })
+}
+
 export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
   if (!status.enabled || status.running) return null
   if (status.network === 'none') return 'internet'

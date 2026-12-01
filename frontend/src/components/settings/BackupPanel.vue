@@ -7,6 +7,9 @@
       </div>
       <template v-else>
         <div v-if="status.permission === 'prompt'" class="flex flex-col gap-2">
+          <div class="text-p-base text-ink-gray-7">
+            {{ __('To back up this phone, Photos needs access to your photos and videos.') }}
+          </div>
           <div>
             <Button variant="solid" @click="allow">{{ __('Allow photo access') }}</Button>
           </div>
@@ -120,7 +123,7 @@ import {
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 
-import { type BackupStatus, photosBackup, waitingFor } from '../../native/backup'
+import { type BackupStatus, photosBackup, startBackup, waitingFor } from '../../native/backup'
 import { formatBytes } from '../../format'
 import { settings } from '../../data/dialogs'
 
@@ -186,10 +189,7 @@ async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 
 }
 
 async function allow() {
-  const { plugin } = await photosBackup()
-  status.value = await plugin.requestPermission()
-  if (status.value.permission === 'granted' || status.value.permission === 'partial')
-    status.value = await plugin.setOptions({ enabled: true })
+  status.value = await startBackup()
 }
 
 async function openSettings() {
