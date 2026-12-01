@@ -8,6 +8,7 @@
 	.choose-account p { margin: 8px 0 0; color: var(--ink-gray-6); }
 	.choose-account .btn { width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
 	.choose-account .btn-primary { color: white; background: var(--gray-900); border-color: var(--gray-900); }
+	.choose-account-email { display: block; font-weight: var(--weight-regular); opacity: 0.8; }
 	.choose-account-actions { display: flex; flex-direction: column; gap: 12px; }
 	@media (max-width: 575.98px) {
 		.error-page .details { padding: 0; }
@@ -20,7 +21,10 @@
 		<p>{{ _("to continue to {0}").format(app_name) }}</p>
 	</div>
 	<div class="choose-account-actions">
-		<a href="{{ continue_url }}" class="btn btn-primary">{{ _("Continue as {0}").format(user) }}</a>
+		<a href="{{ continue_url }}" class="btn btn-primary">
+			{{ _("Continue as {0}").format(user) }}
+			{% if email %}<span class="choose-account-email">{{ email }}</span>{% endif %}
+		</a>
 		<form method="POST" action="/api/method/photos.api.native.use_another_account">
 			<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 			<input type="hidden" name="query" value="{{ query }}">
