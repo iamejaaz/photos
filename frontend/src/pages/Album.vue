@@ -8,7 +8,7 @@
     @set-cover="useAsCover"
   >
     <template #title>
-      <template v-if="loggedIn">
+      <template v-if="loggedIn && album">
         <router-link
           :to="{ name: album?.access?.owner ? 'photos-albums' : 'photos-sharing' }"
           class="hidden text-lg font-semibold text-ink-gray-5 hover:text-ink-gray-8 sm:inline"
@@ -126,8 +126,8 @@
     </div>
     <div class="text-lg font-medium text-ink-gray-8">{{ __("You can't open this album") }}</div>
     <div class="max-w-sm text-base text-ink-gray-5">{{ error }}</div>
-    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-albums' }">
-      {{ __('Go to albums') }}
+    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-sharing' }">
+      {{ __('Go to Sharing') }}
     </Button>
   </div>
   <LoadFailed v-else-if="failed" :title="__('Couldn\'t load this album')" :retrying="retrying" @retry="retry" />
