@@ -28,7 +28,7 @@ import LucideX from '~icons/lucide/x'
 
 import { getSessionUser } from '@/boot/session'
 import { readJSON, readString, writeJSON, writeString } from '@/utils/localStorage'
-import { pickAlbumFor } from '../data/albums'
+import { albums, albumsLoaded, pickAlbumFor } from '../data/albums'
 import { openSettings } from '../data/dialogs'
 import type { Feed } from '../data/feed'
 import { onUploaded } from '../data/uploads'
@@ -78,7 +78,7 @@ const show = computed(
   () =>
     uploaded.value &&
     !dismissed.value &&
-    ((native && !backingUp.value) || fresh.value.length > 0) &&
+    ((native && !backingUp.value) || (fresh.value.length > 0 && albumsLoaded.value && !albums.value.length)) &&
     props.feed.loaded &&
     !props.feed.hasNext &&
     props.feed.rows.length > 0 &&
