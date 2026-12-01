@@ -30,7 +30,7 @@
               :class="
                 selection.size
                   ? 'w-6 opacity-100'
-                  : 'w-0 opacity-0 group-hover/day:w-6 group-hover/day:opacity-100'
+                  : 'w-0 opacity-0 group-hover/day:w-6 group-hover/day:opacity-100 [@media(pointer:fine)]:w-6 [@media(pointer:fine)]:opacity-40 [@media(pointer:fine)]:group-hover/day:opacity-100'
               "
               :aria-label="__('Select all from {0}', [group.label])"
               @click.stop="toggleGroup(group)"
