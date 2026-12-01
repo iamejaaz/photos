@@ -48,7 +48,7 @@
               :key="item.label"
               :to="item.to"
               :aria-label="item.label"
-              class="flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-sm transition-colors"
+              class="flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
               :class="
                 $route.name === item.to.name
                   ? 'bg-surface-gray-3 font-semibold text-ink-gray-9'
@@ -56,7 +56,7 @@
               "
             >
               <component :is="item.icon" class="size-5" />
-              <span v-if="$route.name === item.to.name">{{ item.label }}</span>
+              <span>{{ item.label }}</span>
             </router-link>
           </div>
         </nav>
@@ -90,7 +90,6 @@
     <CollageDialog />
     <PhotosSettings />
     <AccountSheet v-if="loggedIn && !isDesktop" />
-    <InstallHint v-if="loggedIn && !isDesktop" />
     <OpenInApp v-if="!isDesktop" />
     <UpdateBanner v-if="loggedIn && native" />
     <OfflineNotice v-if="loggedIn && native" />
@@ -137,7 +136,6 @@ import MovieProgress from '../components/MovieProgress.vue'
 import PhotosSettings from '../components/settings/PhotosSettings.vue'
 import AccountSheet from '../components/AccountSheet.vue'
 import ReportProblemDialog from '../components/ReportProblemDialog.vue'
-import InstallHint from '../components/InstallHint.vue'
 import { useBottomBar } from '../data/bottomBar'
 import OpenInApp from '../components/OpenInApp.vue'
 import SharePhotosDialog from '../components/SharePhotosDialog.vue'

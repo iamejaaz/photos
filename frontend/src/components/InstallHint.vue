@@ -1,17 +1,13 @@
 <template>
   <div
     v-if="show"
-    class="fixed inset-x-3 bottom-24 z-30 flex items-center gap-3 rounded-2xl bg-surface-base p-3 shadow-xl ring-1 ring-black/5"
+    class="mx-3 mt-3 flex items-center gap-3 rounded-2xl border border-outline-gray-2 p-3 md:hidden"
     role="note"
   >
     <img :src="photosLogo" class="size-10 shrink-0" alt="" />
     <div class="min-w-0 flex-1 text-sm text-ink-gray-7">
       <div class="text-base font-medium text-ink-gray-9">{{ __('Install Photos on your iPhone') }}</div>
-      <span class="inline-flex flex-wrap items-center gap-1">
-        {{ __('Tap') }}
-        <LucideShare class="inline size-4 text-ink-blue-3" />
-        {{ __('then Add to Home Screen.') }}
-      </span>
+      {{ __('In Safari, open the Share menu and tap Add to Home Screen.') }}
     </div>
     <Button variant="ghost" :aria-label="__('Close')" @click="dismiss">
       <template #icon><LucideX class="size-4" /></template>
@@ -22,7 +18,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Button } from 'frappe-ui'
-import LucideShare from '~icons/lucide/share'
 import LucideX from '~icons/lucide/x'
 
 import { readString, writeString } from '@/utils/localStorage'
