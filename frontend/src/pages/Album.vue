@@ -136,6 +136,9 @@
     <div class="min-w-0 flex-1">
       <div v-if="album.count && !found" class="px-4 pt-3 text-base text-ink-gray-5 sm:px-5">
         {{ albumSpan }}
+        <span v-if="!album.access?.owner && album.owner_name" class="sm:hidden">
+          · {{ __('by {0}', [album.owner_name]) }}
+        </span>
       </div>
       <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
         <span class="flex-1 text-base font-medium text-ink-gray-8">
