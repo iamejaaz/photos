@@ -34,7 +34,7 @@
     <template v-else>
       <div class="flex min-w-0 items-center gap-2">
         <Button
-          v-if="!isTab"
+          v-if="!isTab && (loggedIn || route.name !== 'photos-album')"
           class="-ml-2 shrink-0"
           :class="{ 'sm:hidden': !showsOnDesktop }"
           variant="ghost"
