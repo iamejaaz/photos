@@ -16,18 +16,30 @@
     v-if="hasQuery"
     :handle="handle"
     :empty-icon="LucideSearchX"
-    :empty-title="__('No results')"
-    :empty-text="__('Try other words, a person, a place, a month like October or a year like 2025.')"
-  />
+    :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
+    :empty-text="
+      libraryEmpty
+        ? __('Photos and videos you add can be searched here.')
+        : __('Try other words, a person, a place, a month like October or a year like 2025.')
+    "
+  >
+    <template v-if="libraryEmpty" #empty-action>
+      <Button variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
+        <template #prefix><LucideUpload class="size-4" /></template>
+        {{ __('Upload photos') }}
+      </Button>
+    </template>
+  </PhotoGrid>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { refDebounced } from '@vueuse/core'
-import { TextInput, usePageMeta } from 'frappe-ui'
+import { Button, TextInput, usePageMeta } from 'frappe-ui'
 import LucideSearch from '~icons/lucide/search'
 import LucideSearchX from '~icons/lucide/search-x'
+import LucideUpload from '~icons/lucide/upload'
 
 import { appPageMeta } from '@/platform/page-meta'
 import PhotoGrid from '../components/PhotoGrid.vue'
@@ -35,6 +47,8 @@ import PhotosHeader from '../components/PhotosHeader.vue'
 import SearchSuggestions from '../components/SearchSuggestions.vue'
 import { createFeed } from '../data/feed'
 import { rememberSearch } from '../data/search'
+import { pickAndUpload } from '../data/uploads'
+import { getMonths } from '../resources/photos'
 
 const route = useRoute()
 const router = useRouter()
@@ -50,6 +64,10 @@ const routeText = computed(() => String(route.query.q || ''))
 const query = ref(String(route.query.q || history.state?.typed || ''))
 const typed = refDebounced(query, 300)
 const handle = createFeed('timeline', params.value)
+const libraryEmpty = ref(false)
+getMonths()
+  .then((months) => (libraryEmpty.value = !months.length))
+  .catch(() => {})
 watch(params, (value) => {
   handle.feed.params = value
   if (hasQuery.value) handle.reload()
