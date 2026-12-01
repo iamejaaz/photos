@@ -409,13 +409,19 @@ def _link_title(files):
 @frappe.whitelist()
 def shared_albums():
     user = frappe.session.user
-    shared_on = {}
+    joined = frappe.db.get_value("User", user, "creation")
+    shared_on, direct = {}, set()
     for row in _shares(own_principals(user)):
-        shared_on.setdefault(row.album, row.creation)
+        shared_on.setdefault(row.album, None)
+        if not shared_on[row.album] and row.creation > joined:
+            shared_on[row.album] = row.creation
+        if row.principal != GENERAL:
+            direct.add(row.album)
     rows = [row for row in _summaries(list(shared_on)) if row.owner != user and not row.is_link]
     for row in rows:
         row.access = album_access(row.name, user)
         row.shared_on = shared_on.get(row.name)
+        row.direct = row.name in direct
     return [row for row in rows if row.access["read"]]
 
 
