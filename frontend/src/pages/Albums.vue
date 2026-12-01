@@ -71,11 +71,41 @@
     <LoadingIndicator class="size-5" />
   </div>
   <template v-else>
+    <div v-if="!list.length" class="flex flex-col items-center gap-3 py-24 text-center">
+      <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
+        <component :is="shared ? LucideUsers : LucideImages" class="size-6 text-ink-gray-6" />
+      </div>
+      <div class="text-lg font-medium text-ink-gray-8">
+        {{ shared ? __('Nothing shared with you yet') : __('No albums yet') }}
+      </div>
+      <div class="max-w-sm text-base text-ink-gray-5">
+        {{
+          shared
+            ? __('Albums people share with you show up here.')
+            : __('Group photos into albums and share them. A photo can be in many albums at once.')
+        }}
+      </div>
+      <Button v-if="!shared" class="mt-2" variant="solid" size="md" @click="creating = true">
+        <template #prefix><LucidePlus class="size-4" /></template>
+        {{ __('New album') }}
+      </Button>
+    </div>
     <section v-for="section in sections" :key="section.key">
-      <h2 v-if="section.title" class="px-3 pt-4 text-base font-semibold text-ink-gray-8 sm:px-5">
+      <button
+        v-if="section.key === 'everyone'"
+        class="flex w-full items-center gap-1.5 px-3 pt-4 text-left text-base font-semibold text-ink-gray-8 sm:px-5"
+        :aria-expanded="showEveryone"
+        @click="toggleEveryone"
+      >
+        <LucideChevronRight class="size-4 text-ink-gray-5 transition-transform" :class="{ 'rotate-90': showEveryone }" />
+        {{ section.title }}
+        <span class="font-normal text-ink-gray-5">{{ section.albums.length }}</span>
+      </button>
+      <h2 v-else-if="section.title" class="px-3 pt-4 text-base font-semibold text-ink-gray-8 sm:px-5">
         {{ section.title }}
       </h2>
       <div
+        v-if="section.key !== 'everyone' || showEveryone"
         class="grid grid-cols-2 gap-x-4 gap-y-6 p-3 sm:grid-cols-3 sm:p-5 lg:grid-cols-4 xl:grid-cols-5"
         :class="{ 'pt-2 sm:pt-2': section.title }"
       >
@@ -112,25 +142,6 @@
       </div>
     </section>
   </template>
-  <div v-if="albumsStatus === 'ready' && !list.length" class="flex flex-col items-center gap-3 py-24 text-center">
-    <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
-      <component :is="shared ? LucideUsers : LucideImages" class="size-6 text-ink-gray-6" />
-    </div>
-    <div class="text-lg font-medium text-ink-gray-8">
-      {{ shared ? __('Nothing shared with you yet') : __('No albums yet') }}
-    </div>
-    <div class="max-w-sm text-base text-ink-gray-5">
-      {{
-        shared
-          ? __('Albums people share with you show up here.')
-          : __('Group photos into albums and share them. A photo can be in many albums at once.')
-      }}
-    </div>
-    <Button v-if="!shared" class="mt-2" variant="solid" size="md" @click="creating = true">
-      <template #prefix><LucidePlus class="size-4" /></template>
-      {{ __('New album') }}
-    </Button>
-  </div>
   <Dialog
     :open="Boolean(stopping)"
     :title="__('Stop sharing this link?')"
@@ -165,6 +176,7 @@ import dayjs from 'dayjs'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Dialog, Dropdown, LoadingIndicator, TextInput, toast, usePageMeta } from 'frappe-ui'
 import LucideArrowUpDown from '~icons/lucide/arrow-up-down'
+import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideGlobe from '~icons/lucide/globe'
 import LucideImages from '~icons/lucide/images'
 import LucidePlus from '~icons/lucide/plus'
@@ -216,15 +228,23 @@ const sections = computed(() => {
   if (!props.shared) return [{ key: 'mine', title: '', albums: sorted(albums.value) }]
   return [
     { key: 'with-you', title: __('Shared with you'), albums: sorted(sharedAlbums.value.filter((a) => a.direct)) },
+    { key: 'by-you', title: __('Shared by you'), albums: sorted(albums.value.filter((a) => a.shared)) },
     {
       key: 'everyone',
       title: __('Shared with everyone on this site'),
-      albums: sorted(sharedAlbums.value.filter((a) => !a.direct)),
+      albums: sorted(everyone.value),
     },
-    { key: 'by-you', title: __('Shared by you'), albums: sorted(albums.value.filter((a) => a.shared)) },
   ].filter((section) => section.albums.length)
 })
-const list = computed(() => sections.value.flatMap((section) => section.albums))
+const showEveryone = ref(readString('photos-sharing-everyone') === 'open')
+function toggleEveryone() {
+  showEveryone.value = !showEveryone.value
+  writeString('photos-sharing-everyone', showEveryone.value ? 'open' : '')
+}
+const everyone = computed(() => (props.shared ? sharedAlbums.value.filter((a) => !a.direct) : []))
+const list = computed(() =>
+  sections.value.filter((section) => section.key !== 'everyone').flatMap((section) => section.albums),
+)
 function subtitle(section: string, album: Album) {
   if (section === 'mine') return itemCount(album.count)
   if (section !== 'by-you') return `${album.owner_name} · ${itemCount(album.count)}`
