@@ -68,7 +68,7 @@ async function create() {
   busy.value = true
   try {
     const album = await createAlbum(title.value.trim(), albumPicker.files)
-    done(album, title.value.trim())
+    done(album, title.value.trim(), albumPicker.files.length)
   } catch (error) {
     toast.error(errorText(error) || __('Could not create the album. Try again.'))
   } finally {
@@ -80,8 +80,7 @@ async function add(album: string, albumTitle: string) {
   busy.value = true
   adding.value = album
   try {
-    await addToAlbum(album, albumPicker.files)
-    done(album, albumTitle)
+    done(album, albumTitle, await addToAlbum(album, albumPicker.files))
   } catch (error) {
     toast.error(errorText(error) || __('Could not add to the album. Try again.'))
   } finally {
@@ -90,10 +89,18 @@ async function add(album: string, albumTitle: string) {
   }
 }
 
-function done(album: string, albumTitle: string) {
-  toast.success(__('Added to {0}', [albumTitle]), {
-    action: { label: __('View'), onClick: () => router.push({ name: 'photos-album', params: { album } }) },
-  })
+function done(album: string, albumTitle: string, added: number) {
+  const skipped = albumPicker.files.length - added
+  const action = { label: __('View'), onClick: () => router.push({ name: 'photos-album', params: { album } }) }
+  if (!added) toast.info(__('Already in {0}', [albumTitle]), { duration: 8000, action })
+  else if (skipped)
+    toast.success(
+      skipped === 1
+        ? __('Added {0} to {1}. 1 was already there.', [added, albumTitle])
+        : __('Added {0} to {1}. {2} were already there.', [added, albumTitle, skipped]),
+      { duration: 8000, action },
+    )
+  else toast.success(__('Added to {0}', [albumTitle]), { duration: 8000, action })
   albumPicker.open = false
   clearSelection()
   loadAlbums()

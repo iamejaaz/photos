@@ -541,6 +541,7 @@ def leave_album(album: str):
 def add_to_album(album: str, files: list[str] | str):
     _require(album, "write")
     existing = set(frappe.get_all("Photo Album Item", filters={"album": album}, pluck="file"))
+    added = 0
     for file in _as_list(files):
         if file in existing or not can_access(file, "share"):
             continue
@@ -549,9 +550,11 @@ def add_to_album(album: str, files: list[str] | str):
             frappe.get_doc({"doctype": "Photo Album Item", "album": album, "file": file}).insert(
                 ignore_permissions=True
             )
+            added += 1
         except frappe.UniqueValidationError:
             pass
     frappe.db.set_value(ALBUM, album, "modified", frappe.utils.now_datetime())
+    return added
 
 
 @frappe.whitelist(methods=["POST"])
