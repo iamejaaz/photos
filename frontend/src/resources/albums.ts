@@ -44,6 +44,13 @@ export const renameAlbum = (album: string, title: string) => call(`${ALBUMS}.ren
 export const setCover = (album: string, file: string) => call(`${ALBUMS}.set_cover`, { album, file })
 export const deleteAlbum = (album: string, trashPhotos = false) =>
   call(`${ALBUMS}.delete_album`, { album, trash_photos: trashPhotos })
+export const deleteAlbumOnLeave = (album: string, trashPhotos = false) =>
+  fetch(`/api/method/${ALBUMS}.delete_album`, {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
+    body: JSON.stringify({ album, trash_photos: trashPhotos }),
+  })
 export const leaveAlbum = (album: string) => call(`${ALBUMS}.leave_album`, { album })
 export const addToAlbum = (album: string, files: string[]) =>
   call(`${ALBUMS}.add_to_album`, { album, files }) as Promise<number>

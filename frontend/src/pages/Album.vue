@@ -219,11 +219,8 @@
   >
     <div class="flex flex-col gap-3">
       <div class="text-base text-ink-gray-6">
-        {{
-          trashPhotos
-            ? __('People you shared it with lose access. Photos you added move to trash.')
-            : __('People you shared it with lose access. The photos stay in your library.')
-        }}
+        <template v-if="album?.shared">{{ __('People you shared it with lose access.') }}</template>
+        {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
       </div>
       <Checkbox v-model="trashPhotos" :label="__('Also move the photos to trash')" />
     </div>
@@ -272,7 +269,6 @@ import {
   addToAlbum,
   albumGate,
   collectUpload,
-  deleteAlbum,
   findMe,
   getAlbum,
   getAlbumFiles,
@@ -297,7 +293,7 @@ import ShareAlbumDialog from '../components/ShareAlbumDialog.vue'
 import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
-import { loadAlbums } from '../data/albums'
+import { deleteAlbumWithUndo, loadAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -568,10 +564,10 @@ async function saveTitle() {
   loadAlbums()
 }
 
-async function remove() {
-  await deleteAlbum(props.album, trashPhotos.value)
-  await loadAlbums()
-  toast.success(trashPhotos.value ? __('Album deleted and photos moved to trash') : __('Album deleted'))
+function remove() {
+  if (!album.value) return
+  deleteAlbumWithUndo(album.value, trashPhotos.value)
+  deleting.value = false
   router.push({ name: 'photos-albums' })
 }
 

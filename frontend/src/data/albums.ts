@@ -1,5 +1,13 @@
 import { computed, reactive, ref } from 'vue'
-import { type Album, getAlbums, getSharedAlbums } from '../resources/albums'
+import { toast } from 'frappe-ui'
+import {
+  type Album,
+  deleteAlbum,
+  deleteAlbumOnLeave,
+  getAlbums,
+  getSharedAlbums,
+} from '../resources/albums'
+import { errorText } from '../resources/drive'
 
 export const albums = ref<Album[]>([])
 export const sharedAlbums = ref<Album[]>([])
@@ -7,12 +15,45 @@ export const albumsStatus = ref<'loading' | 'ready' | 'failed'>('loading')
 export const albumsLoaded = computed(() => albumsStatus.value === 'ready')
 export async function loadAlbums() {
   try {
-    ;[albums.value, sharedAlbums.value] = await Promise.all([getAlbums(), getSharedAlbums()])
+    const [own, shared] = await Promise.all([getAlbums(), getSharedAlbums()])
+    albums.value = own.filter((album) => !deleting.has(album.name))
+    sharedAlbums.value = shared
     albumsStatus.value = 'ready'
   } catch (error) {
     if (albumsStatus.value !== 'ready') albumsStatus.value = 'failed'
     throw error
   }
+}
+const deleting = new Map<string, boolean>()
+window.addEventListener('pagehide', () => {
+  for (const [album, trashPhotos] of deleting) deleteAlbumOnLeave(album, trashPhotos)
+  deleting.clear()
+})
+export function deleteAlbumWithUndo(album: Album, trashPhotos: boolean) {
+  deleting.set(album.name, trashPhotos)
+  albums.value = albums.value.filter((row) => row.name !== album.name)
+  const finish = async () => {
+    if (!deleting.delete(album.name)) return
+    try {
+      await deleteAlbum(album.name, trashPhotos)
+    } catch (error) {
+      toast.error(errorText(error) || __('Could not delete {0}. Try again.', [album.title]))
+    }
+    loadAlbums().catch(() => {})
+  }
+  toast.success(trashPhotos ? __('Album deleted and photos moved to trash') : __('Album deleted'), {
+    duration: 8000,
+    onAutoClose: finish,
+    onDismiss: finish,
+    action: {
+      label: __('Undo'),
+      onClick: () => {
+        if (!deleting.delete(album.name)) return
+        loadAlbums().catch(() => {})
+        toast.success(__('{0} is back', [album.title]))
+      },
+    },
+  })
 }
 export const albumPicker = reactive<{ open: boolean; files: string[] }>({
   open: false,
