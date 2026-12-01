@@ -264,7 +264,7 @@
           </template>
           <button v-else-if="albumEdit" class="viewer-action" @click="albumEdit.remove([photo.name])">
             <LucideImageMinus class="size-5" />
-            {{ __('Remove') }}
+            <span class="max-w-20 text-center leading-tight">{{ __('Remove from album') }}</span>
           </button>
           <button v-else-if="photo.write" class="viewer-action" @click="removeCurrent">
             <LucideTrash2 class="size-5" />

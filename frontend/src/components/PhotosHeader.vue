@@ -122,7 +122,9 @@
       >
         <LoadingIndicator v-if="busy === action.label" class="size-6" />
         <component :is="action.icon" v-else class="size-6 text-ink-gray-7" />
-        <span class="w-full truncate text-center">{{ PHONE_LABELS[action.label] ?? action.label }}</span>
+        <span class="line-clamp-2 w-full text-center leading-tight">
+          {{ PHONE_LABELS[action.label] ?? action.label }}
+        </span>
       </button>
       <button
         v-if="sheetActions.length"
@@ -442,10 +444,8 @@ const phone = useMediaQuery('(max-width: 639px)')
 const sheetOpen = ref(false)
 const PHONE_BAR = 4
 const PHONE_LABELS: Record<string, string> = {
-  [__('Add to album')]: __('Album'),
   [__('Move to trash')]: __('Trash'),
   [__('Create movie')]: __('Movie'),
-  [__('Remove from album')]: __('Remove'),
   [__('Use as album cover')]: __('Cover'),
   [__('Save to your photos')]: __('Save'),
 }
