@@ -116,7 +116,11 @@ watch(
     if (current.q || Object.keys(current).length) query.value = String(current.q || '')
   },
 )
-watch(routeText, (term) => term && rememberSearch(term), { immediate: true })
+watch(
+  () => !handle.feed.loading && handle.feed.rows.length > 0 && routeText.value,
+  (term) => term && rememberSearch(term),
+  { immediate: true },
+)
 
 const title = computed(() => {
   const { camera, place, thing, search } = params.value
