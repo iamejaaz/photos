@@ -67,7 +67,7 @@
           <div class="text-sm text-ink-gray-6">
             {{
               updateProgress === null
-                ? __('Photos {0}', [availableUpdate.version_name])
+                ? __('Frappe Photos {0}', [availableUpdate.version_name])
                 : __('Downloading {0}%', [updateProgress])
             }}
           </div>
@@ -77,7 +77,7 @@
         </Button>
       </div>
       <div v-if="appVersion" class="px-5 pt-2 text-center text-sm text-ink-gray-5">
-        {{ __('Photos {0}', [appVersion]) }}
+        {{ __('Frappe Photos {0}', [appVersion]) }}
       </div>
     </div>
   </BottomSheet>

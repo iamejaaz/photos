@@ -3,7 +3,7 @@
     <form class="flex w-full max-w-sm flex-col items-center gap-5 text-center" @submit.prevent="connect">
       <img src="/pwa/icon-192.png" alt="" class="size-16" />
       <div>
-        <h1 class="text-xl font-semibold text-ink-gray-9">{{ __('Photos') }}</h1>
+        <h1 class="text-xl font-semibold text-ink-gray-9">{{ __('Frappe Photos') }}</h1>
         <p class="mt-1 text-base text-ink-gray-6">
           {{
             cancellable

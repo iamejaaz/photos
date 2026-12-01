@@ -12,7 +12,7 @@
       <div class="text-sm text-ink-gray-6">
         {{
           updateProgress === null
-            ? __('Photos {0}', [availableUpdate.version_name])
+            ? __('Frappe Photos {0}', [availableUpdate.version_name])
             : __('Downloading {0}%', [updateProgress])
         }}
       </div>
