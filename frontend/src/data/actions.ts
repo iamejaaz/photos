@@ -50,11 +50,10 @@ function removeWithUndo(
   const step = (feed?.feed.rows ?? []).flatMap((row, index) => (wanted.has(row.name) ? [{ row, index }] : []))
   dropFromFeed(names)
   notifyUploaded()
-  if (lastRemoval?.key === key && lastRemoval.feed === feed) {
+  if (lastRemoval?.key === key && lastRemoval.feed === feed && lastRemoval.viewing && lightbox.open) {
     lastRemoval.names.push(...names)
     lastRemoval.steps.push(step)
   } else lastRemoval = { key, feed, names: [...names], steps: [step], viewing: lightbox.open }
-  if (lightbox.open) lastRemoval.viewing = true
   const removal = lastRemoval
   const forget = () => lastRemoval === removal && (lastRemoval = null)
   toast.success(label(removal.names.length), {
