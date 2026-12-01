@@ -109,7 +109,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
 async function run() {
   running = true
   upload.preparing = false
-  refreshed = Date.now()
+  refreshed = 0
   try {
     const folder = await getUploadFolder()
     let task: Task | undefined

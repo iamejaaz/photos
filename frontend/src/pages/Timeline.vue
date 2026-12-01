@@ -13,15 +13,17 @@
       <PhotoGrid
         :handle="handle"
         month-headers
-        :empty-icon="LucideImages"
-        :empty-title="__('Welcome to Photos')"
+        :empty-icon="upload.active ? LucideUpload : LucideImages"
+        :empty-title="upload.active ? addingTitle : __('Welcome to Photos')"
         :empty-text="
-          __(
-            'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
-          )
+          upload.active
+            ? __('They show up here as each one finishes.')
+            : __(
+                'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
+              )
         "
       >
-        <template #empty-action>
+        <template v-if="!upload.active" #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
             <div class="flex flex-wrap justify-center gap-2">
               <Button v-if="native" variant="solid" size="md" @click="backUpPhone">
@@ -49,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount, useTemplateRef } from 'vue'
+import { computed, onActivated, onBeforeUnmount, useTemplateRef } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { Button, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
@@ -66,7 +68,7 @@ import NextStepsHint from '../components/NextStepsHint.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
-import { onUploaded, pickAndUpload } from '../data/uploads'
+import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
 
@@ -74,6 +76,9 @@ const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
 const nextSteps = useTemplateRef('nextSteps')
+const addingTitle = computed(() =>
+  upload.items.length === 1 ? __('Adding 1 item') : __('Adding {0} items', [upload.items.length]),
+)
 onBeforeUnmount(onUploaded(() => handle.refresh()))
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
