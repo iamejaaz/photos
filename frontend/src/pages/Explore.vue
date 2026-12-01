@@ -32,7 +32,7 @@
         <router-link
           v-if="people.length"
           :to="{ name: 'photos-people' }"
-          class="text-base text-ink-gray-6 hover:text-ink-gray-9"
+          class="tap-target text-base text-ink-gray-6 hover:text-ink-gray-9"
         >
           {{ __('View all') }}
         </router-link>

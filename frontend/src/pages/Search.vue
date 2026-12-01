@@ -1,7 +1,7 @@
 <template>
-  <PhotosHeader v-model:query="query" :title="title" :searchable="!filtered" hide-upload>
+  <PhotosHeader v-model:query="query" :title="headerTitle" :searchable="!filtered" hide-upload>
     <template #title>
-      <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ title }}</h1>
+      <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ headerTitle }}</h1>
       <span v-if="count" class="shrink-0 text-base text-ink-gray-5">{{ count }}</span>
     </template>
   </PhotosHeader>
@@ -52,7 +52,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { refDebounced, useIntervalFn } from '@vueuse/core'
+import { refDebounced, useIntervalFn, useMediaQuery } from '@vueuse/core'
 import { Button, TextInput, usePageMeta } from 'frappe-ui'
 import LucideSearch from '~icons/lucide/search'
 import LucideSearchX from '~icons/lucide/search-x'
@@ -72,6 +72,7 @@ import { itemCount } from '../utils'
 const route = useRoute()
 const router = useRouter()
 const MIN_LETTERS = 2
+const phone = useMediaQuery('(max-width: 639px)')
 const params = computed(() => ({
   thing: route.query.thing || undefined,
   search: route.query.q || undefined,
@@ -131,6 +132,7 @@ const title = computed(() => {
   if (search) return __('Results for “{0}”', [String(search)])
   return __('Search')
 })
+const headerTitle = computed(() => (phone.value && params.value.search ? __('Search') : title.value))
 
 function search() {
   if (query.value.trim()) router.replace({ name: 'photos-search', query: { q: query.value.trim() } })

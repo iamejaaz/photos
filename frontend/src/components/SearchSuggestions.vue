@@ -14,7 +14,7 @@
           v-for="term in shownRecent"
           :key="term"
           :to="{ name: 'photos-search', query: { q: term } }"
-          class="flex items-center gap-1.5 rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8"
+          class="flex items-center gap-1.5 rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8 max-sm:py-3"
         >
           <LucideHistory class="size-4 text-ink-gray-5" />
           {{ term }}
@@ -44,7 +44,7 @@
           v-for="place in shownPlaces"
           :key="place.place!"
           :to="{ name: 'photos-search', query: { place: place.place } }"
-          class="flex items-center gap-1.5 rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8"
+          class="flex items-center gap-1.5 rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8 max-sm:py-3"
         >
           <LucideMapPin class="size-4 text-ink-gray-5" />
           {{ place.place }}
@@ -59,7 +59,7 @@
           v-for="thing in shownThings"
           :key="thing.thing"
           :to="{ name: 'photos-search', query: { thing: thing.thing } }"
-          class="rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8"
+          class="rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8 max-sm:py-3"
         >
           {{ __(thing.thing) }}
         </router-link>

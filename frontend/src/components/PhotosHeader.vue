@@ -108,7 +108,7 @@
         </template>
         <button
           v-if="account && loggedIn"
-          class="ml-1 rounded-full sm:hidden"
+          class="tap-target ml-1 rounded-full sm:hidden"
           :aria-label="__('Account')"
           @click="accountSheet.open = true"
         >
