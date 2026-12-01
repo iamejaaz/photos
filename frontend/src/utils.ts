@@ -1,1 +1,41 @@
+import dayjs from 'dayjs'
+
+import type { Photo } from './resources/photos'
+
 export const itemCount = (count: number) => (count === 1 ? __('1 item') : __('{0} items', [count]))
+
+export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHeaders?: boolean) {
+  const result: { key: string; label: string; month: string | null; photos: Photo[] }[] = []
+  let previousMonth = ''
+  for (const photo of photos) {
+    const taken = dayjs((groupBy === 'added' && photo.added) || photo.taken)
+    const key = taken.format('YYYY-MM-DD')
+    let group = result[result.length - 1]
+    if (!group || group.key !== key) {
+      const month = taken.format('MMMM YYYY')
+      group = {
+        key,
+        label: dayLabel(taken),
+        month: monthHeaders && month !== previousMonth && !isRecent(taken) ? month : null,
+        photos: [],
+      }
+      previousMonth = month
+      result.push(group)
+    }
+    group.photos.push(photo)
+  }
+  return result
+}
+
+function isRecent(date: dayjs.Dayjs) {
+  return dayjs().diff(date, 'day') < 7
+}
+
+function dayLabel(date: dayjs.Dayjs) {
+  const today = dayjs().startOf('day')
+  const diff = today.diff(date.startOf('day'), 'day')
+  if (diff === 0) return __('Today')
+  if (diff === 1) return __('Yesterday')
+  if (diff < 7) return date.format('dddd')
+  return date.year() === today.year() ? date.format('ddd, D MMM') : date.format('ddd, D MMM YYYY')
+}
