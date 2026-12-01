@@ -13,6 +13,7 @@ export interface Album {
   general: 'public' | 'site' | null
   shared: boolean
   shared_on?: string
+  creation?: string
   modified?: string
   latest?: string | null
   earliest?: string | null

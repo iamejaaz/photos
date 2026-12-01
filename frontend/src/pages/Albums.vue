@@ -29,11 +29,13 @@
           />
           <div class="min-w-0">
             <div class="truncate text-base text-ink-gray-8">{{ link.title }}</div>
-            <div class="text-sm text-ink-gray-5">{{ itemCount(link.count) }}</div>
+            <div class="text-sm text-ink-gray-5">
+              {{ itemCount(link.count) }} · {{ __('Made {0}', [madeOn(link)]) }}
+            </div>
           </div>
         </router-link>
         <Button variant="ghost" @click="copyLink(link.name)">{{ __('Copy link') }}</Button>
-        <Button variant="ghost" theme="red" @click="stopLink(link.name)">{{ __('Stop sharing') }}</Button>
+        <Button variant="ghost" theme="red" @click="stopping = link">{{ __('Stop sharing') }}</Button>
       </div>
     </div>
   </section>
@@ -121,6 +123,24 @@
     </Button>
   </div>
   <Dialog
+    :open="Boolean(stopping)"
+    :title="__('Stop sharing this link?')"
+    icon="lucide-link-2-off"
+    theme="red"
+    size="sm"
+    :actions="[{ label: __('Stop sharing'), variant: 'solid', theme: 'red', onClick: stopLink }]"
+    @update:open="(value) => !value && (stopping = null)"
+  >
+    <div class="text-base text-ink-gray-6">
+      {{
+        __('{0}, made {1}. People who have this link can no longer open it.', [
+          stopping?.title,
+          stopping ? madeOn(stopping) : '',
+        ])
+      }}
+    </div>
+  </Dialog>
+  <Dialog
     v-model:open="creating"
     :title="__('New album')"
     size="sm"
@@ -132,6 +152,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import dayjs from 'dayjs'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Dialog, Dropdown, LoadingIndicator, TextInput, toast, usePageMeta } from 'frappe-ui'
 import LucideArrowUpDown from '~icons/lucide/arrow-up-down'
@@ -193,8 +214,14 @@ async function copyLink(album: string) {
   toast.success(__('Link copied'))
 }
 
-async function stopLink(album: string) {
+const stopping = ref<Album | null>(null)
+const madeOn = (link: Album) => dayjs(link.creation).format('D MMM YYYY')
+
+async function stopLink() {
+  const album = stopping.value?.name
+  if (!album) return
   await deleteAlbum(album)
+  stopping.value = null
   links.value = links.value.filter((link) => link.name !== album)
   toast.success(__('Link stopped'))
 }

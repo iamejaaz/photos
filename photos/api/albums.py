@@ -278,7 +278,7 @@ def _summaries(names):
     rows = frappe.get_all(
         ALBUM,
         filters={"name": ["in", names or [""]]},
-        fields=["name", "title", "cover", "node", "owner", "modified", "is_link", "auto_people"],
+        fields=["name", "title", "cover", "node", "owner", "creation", "modified", "is_link", "auto_people"],
         order_by="modified desc",
     )
     owners = {row.name: row.owner for row in rows}
