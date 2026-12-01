@@ -19,7 +19,7 @@ import org.json.JSONObject;
 
 final class BackupClient {
     static final class SignedOut extends IOException {
-        SignedOut() { super("Sign in to Photos again to keep backing up"); }
+        SignedOut() { super("Sign in to Frappe Photos again to keep backing up"); }
     }
 
     static final class Rejected extends IOException {

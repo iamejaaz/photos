@@ -131,7 +131,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-                guard status == .authorized || status == .limited else { return call.reject("Allow Photos to add to your library") }
+                guard status == .authorized || status == .limited else { return call.reject("Allow Frappe Photos to add to your library") }
                 PHPhotoLibrary.shared().performChanges({
                     let request = PHAssetCreationRequest.forAsset()
                     let options = PHAssetResourceCreationOptions()

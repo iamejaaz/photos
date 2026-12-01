@@ -14,7 +14,7 @@
         :handle="handle"
         month-headers
         :empty-icon="upload.active ? LucideUpload : LucideImages"
-        :empty-title="upload.active ? addingTitle : __('Welcome to Photos')"
+        :empty-title="upload.active ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
         :empty-text="
           upload.active
             ? __('They show up here as each one finishes.')
