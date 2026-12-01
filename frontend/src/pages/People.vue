@@ -144,6 +144,8 @@ async function tryAgain() {
   rescanning.value = true
   try {
     await rescanPeople()
+    const left = (data.value?.total ?? 0) - (data.value?.scanned ?? 0)
+    toast.success(left === 1 ? __('Checking 1 photo again') : __('Checking {0} photos again', [left]))
     unchanged.value = 0
     await load()
   } catch {
