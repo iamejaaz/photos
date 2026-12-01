@@ -8,6 +8,7 @@
   <div class="flex">
     <div class="min-w-0 flex-1">
       <InstallHint />
+      <NextStepsHint :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
@@ -61,6 +62,7 @@ import { defineAsyncComponent } from 'vue'
 import DateScrubber from '../components/DateScrubber.vue'
 import InstallHint from '../components/InstallHint.vue'
 import Memories from '../components/Memories.vue'
+import NextStepsHint from '../components/NextStepsHint.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
