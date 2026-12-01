@@ -6,24 +6,34 @@
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideCompass class="size-6 text-ink-gray-6" />
     </div>
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('Explore your photos') }}</div>
-    <div class="max-w-sm text-base text-ink-gray-5">
-      {{ __('People, places and things show up here once your photos are added and looked at.') }}
+    <div class="text-lg font-medium text-ink-gray-8">
+      {{ looking ? __('Looking at your {0} photos', [scan.total]) : __('Explore your photos') }}
     </div>
-    <Button variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
+    <div class="max-w-sm text-base text-ink-gray-5">
+      {{
+        looking
+          ? __('{0} of {1} photos checked. People, places and things show up here as they are found.', [
+              scan.scanned ?? 0,
+              scan.total,
+            ])
+          : __('People, places and things show up here once your photos are added and looked at.')
+      }}
+    </div>
+    <LoadingIndicator v-if="looking" class="mt-2 size-5 text-ink-gray-5" />
+    <Button v-else-if="!scan.total" variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
       <template #prefix><LucideUpload class="size-4" /></template>
       {{ __('Upload photos') }}
     </Button>
   </div>
   <div v-else class="flex flex-col gap-8 p-3 sm:p-5">
-    <section v-if="people.length || peopleScan?.enabled">
+    <section v-if="people.length || scan.enabled">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-lg font-semibold text-ink-gray-9">{{ __('People') }}</h2>
         <router-link :to="{ name: 'photos-people' }" class="text-base text-ink-gray-6 hover:text-ink-gray-9">
           {{ __('View all') }}
         </router-link>
       </div>
-      <p v-if="!people.length" class="text-base text-ink-gray-5">{{ noPeopleText(peopleScan!) }}</p>
+      <p v-if="!people.length" class="text-base text-ink-gray-5">{{ noPeopleText(scan) }}</p>
       <div
         v-else
         ref="peopleRow"
@@ -144,8 +154,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useElementSize } from '@vueuse/core'
+import { computed, ref, watch } from 'vue'
+import { useElementSize, useIntervalFn } from '@vueuse/core'
 import { Button, LoadingIndicator, usePageMeta } from 'frappe-ui'
 import LucideCompass from '~icons/lucide/compass'
 import LucideUpload from '~icons/lucide/upload'
@@ -153,7 +163,7 @@ import LucidePlay from '~icons/lucide/play'
 
 import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
-import { type Person, getPeople, noPeopleText } from '../resources/people'
+import { type FaceScan, type Person, getPeople, noPeopleText } from '../resources/people'
 import { type Place, getExplore, getPlaces } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
@@ -179,7 +189,6 @@ const empty = computed(
 )
 const namedPlaces = computed(() => places.value.filter((place) => place.place).slice(0, 16))
 const people = ref<Person[]>([])
-const peopleScan = ref<Awaited<ReturnType<typeof getPeople>>>()
 const PERSON_WIDTH = 96
 const PERSON_GAP = 16
 const MIN_PEOPLE = 12
@@ -192,6 +201,13 @@ const shownPeople = computed(() =>
   ),
 )
 const peopleLoaded = ref(false)
+const scan = ref<FaceScan & { enabled?: boolean }>({})
+const looking = computed(() => Boolean(scan.value.total && (scan.value.scanned ?? 0) < scan.value.total))
+const poll = useIntervalFn(load, 10000, { immediate: false })
+watch(
+  () => empty.value && looking.value,
+  (value) => (value ? poll.resume() : poll.pause()),
+)
 
 async function load() {
   retrying.value = failed.value
@@ -206,8 +222,8 @@ async function load() {
     .catch(() => {})
   getPeople()
     .then((result) => {
-      peopleScan.value = result
       people.value = result.people
+      scan.value = result
     })
     .catch(() => {})
     .finally(() => (peopleLoaded.value = true))
