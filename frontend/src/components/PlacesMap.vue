@@ -1,5 +1,5 @@
 <template>
-  <div ref="mapEl" class="isolate size-full overflow-hidden rounded-xl bg-surface-gray-2" />
+  <div ref="mapEl" class="isolate size-full overflow-hidden rounded-7 bg-surface-gray-2" />
 </template>
 
 <script setup lang="ts">
@@ -51,9 +51,9 @@ function drawMarkers() {
     const icon = L.divIcon({
       className: '',
       iconSize: [44, 44],
-      html: `<div class="relative size-11 overflow-hidden rounded-lg border-2 border-white shadow-lg">
+      html: `<div class="relative size-11 overflow-hidden rounded-6 border-2 border-white shadow-lg">
         <img src="${thumbnailUrl(lead.cover)}" class="size-full object-cover" alt="" />
-        <span class="absolute bottom-0 right-0 rounded-tl bg-black/60 px-1 text-[10px] text-white">${count}</span>
+        <span class="absolute bottom-0 right-0 rounded-tl-4 bg-black/60 px-1 text-[10px] text-white">${count}</span>
       </div>`,
     })
     const title = members

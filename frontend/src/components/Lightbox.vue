@@ -26,7 +26,11 @@
               </button>
             </Tooltip>
             <Tooltip v-if="inDrive" :text="photo.is_favourite ? __('Remove from favourites') : __('Favourite')">
-              <button class="flex lightbox-button" @click="toggleFavourite([photo])">
+              <button
+                class="flex lightbox-button"
+                :aria-label="photo.is_favourite ? __('Remove from favourites') : __('Favourite')"
+                @click="toggleFavourite([photo])"
+              >
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
@@ -64,6 +68,14 @@
                 <span class="text-sm">{{ __('Delete forever') }}</span>
               </button>
             </template>
+            <button
+              v-else-if="albumEdit"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="albumEdit.remove([photo.name])"
+            >
+              <LucideImageMinus class="size-5" />
+              <span class="text-sm">{{ __('Remove from album') }}</span>
+            </button>
             <button
               v-else-if="photo.write"
               class="flex lightbox-button lightbox-label max-sm:hidden"
@@ -202,6 +214,24 @@
           <LucideChevronRight class="size-6" />
         </button>
         <div
+          v-if="!isVideo(photo) && !lightbox.slideshow && chrome"
+          class="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center rounded-full bg-black/50 max-sm:hidden [@media(pointer:coarse)]:hidden"
+        >
+          <button class="flex lightbox-button" :aria-label="__('Zoom out')" @click="gestures.zoomOut()">
+            <LucideMinus class="size-4" />
+          </button>
+          <button
+            class="w-12 text-center text-sm tabular-nums text-white/90 hover:text-white"
+            :aria-label="__('Fit to screen')"
+            @click="gestures.zoomReset()"
+          >
+            {{ Math.round(gestures.state.scale * 100) }}%
+          </button>
+          <button class="flex lightbox-button" :aria-label="__('Zoom in')" @click="gestures.zoomIn()">
+            <LucidePlus class="size-4" />
+          </button>
+        </div>
+        <div
           v-show="!lightbox.slideshow && chrome && !lightbox.showInfo"
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
@@ -228,9 +258,13 @@
               {{ __('Delete forever') }}
             </button>
           </template>
+          <button v-else-if="albumEdit" class="viewer-action" @click="albumEdit.remove([photo.name])">
+            <LucideImageMinus class="size-5" />
+            {{ __('Remove') }}
+          </button>
           <button v-else-if="photo.write" class="viewer-action" @click="removeCurrent">
             <LucideTrash2 class="size-5" />
-            {{ __('Delete') }}
+            {{ __('Trash') }}
           </button>
         </div>
         <div v-if="lightbox.slideshow" class="absolute inset-x-0 bottom-6 flex justify-center">
@@ -251,11 +285,11 @@
       >
         <aside
           v-if="lightbox.showInfo"
-          class="flex w-full max-w-sm shrink-0 flex-col overflow-y-auto bg-surface-base text-ink-gray-8 max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[55%] max-sm:z-20 max-sm:max-w-none max-sm:rounded-t-2xl max-sm:shadow-2xl"
+          class="flex w-full max-w-sm shrink-0 flex-col overflow-y-auto bg-surface-base text-ink-gray-8 max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[55%] max-sm:z-20 max-sm:max-w-none max-sm:rounded-t-8 max-sm:shadow-2xl"
         >
           <div class="flex items-center gap-2 px-5 py-4">
             <button
-              class="rounded p-1 hover:bg-surface-gray-2"
+              class="rounded-4 p-1 hover:bg-surface-gray-2"
               :aria-label="__('Close')"
               @click="lightbox.showInfo = false"
             >
@@ -350,7 +384,7 @@
                   >
                     <FaceAvatar :face="entry.face" class="size-12" />
                     <span
-                      class="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-surface-gray-10 px-1 text-xs text-ink-base"
+                      class="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-4 bg-surface-gray-10 px-1 text-xs text-ink-base"
                     >
                       {{ formatTime(entry.timestamp) }}
                     </span>
@@ -412,7 +446,7 @@
                   v-for="album in photoAlbums"
                   :key="album.name"
                   :to="{ name: 'photos-album', params: { album: album.name } }"
-                  class="rounded px-2 py-1.5 hover:bg-surface-gray-2"
+                  class="rounded-4 px-2 py-1.5 hover:bg-surface-gray-2"
                 >
                   {{ album.title }}
                 </router-link>
@@ -442,12 +476,12 @@
       :folder="details?.folder"
       :album="writableAlbum"
       @close="editing = false"
-      @saved="notifyUploaded"
+      @saved="openCopy"
     />
     <Dialog
       v-model:open="confirmForever"
       :title="__('Delete forever?')"
-      :message="__('This item will be removed from Drive for good. This cannot be undone.')"
+      :message="__('This item will be removed from your library for good. This cannot be undone.')"
       icon="lucide-trash-2"
       theme="red"
       size="sm"
@@ -489,13 +523,19 @@ import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
 import LucideShare2 from '~icons/lucide/share-2'
 import LucideEllipsisVertical from '~icons/lucide/ellipsis-vertical'
+import LucideEye from '~icons/lucide/eye'
+import LucideEyeOff from '~icons/lucide/eye-off'
 import LucideFolder from '~icons/lucide/folder'
 import LucideImage from '~icons/lucide/image'
 import LucideImagePlus from '~icons/lucide/image-plus'
+import LucideImageMinus from '~icons/lucide/image-minus'
+import LucideImageUp from '~icons/lucide/image-up'
 import LucideHeart from '~icons/lucide/heart'
 import LucideInfo from '~icons/lucide/info'
 import LucideMapPin from '~icons/lucide/map-pin'
 import LucidePencil from '~icons/lucide/pencil'
+import LucidePlus from '~icons/lucide/plus'
+import LucideMinus from '~icons/lucide/minus'
 import LucideUserRound from '~icons/lucide/user-round'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
@@ -506,16 +546,17 @@ import LucideX from '~icons/lucide/x'
 
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
-import { type Photo, getDetails, isVideo } from '../resources/photos'
+import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
 import { editCaption } from '../resources/edit'
+import { HIDDEN_PHOTOS } from '../resources/hidden'
 import { activeFeed, createStaticFeed } from '../data/feed'
 import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
 import ActionSheet, { type SheetOption } from './ActionSheet.vue'
-import { archive, download, removeForever, restore, toggleFavourite, trash } from '../data/actions'
+import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
-import { openLightbox, lightbox } from '../data/viewer'
+import { albumActions, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
 import { useBottomBar } from '../data/bottomBar'
 import InfoRow from './InfoRow.vue'
@@ -559,6 +600,22 @@ const moreActions = computed(() => {
       icon: details.value?.archived ? LucideArchiveRestore : LucideArchive,
       onClick: toggleArchive,
     })
+    if (photo.value?.write) {
+      const hidden = feed.value?.feed.method === HIDDEN_PHOTOS
+      items.push({
+        label: hidden ? __('Unhide') : __('Hide'),
+        icon: hidden ? LucideEye : LucideEyeOff,
+        onClick: () => photo.value && hide([photo.value.name], !hidden),
+      })
+    }
+  }
+  if (albumEdit.value) {
+    items.push({
+      label: __('Use as album cover'),
+      icon: LucideImageUp,
+      onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
+    })
+    if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
   }
   return items
 })
@@ -644,6 +701,9 @@ const writableAlbum = computed(() =>
   sharedAlbums.value.some((album) => album.name === albumName.value && album.access?.write)
     ? albumName.value
     : null,
+)
+const albumEdit = computed(() =>
+  writableAlbum.value && albumActions.value?.album === writableAlbum.value ? albumActions.value : null,
 )
 
 async function like() {
@@ -949,6 +1009,8 @@ watch(
   (open) => {
     if (open) heroIn()
     else if (phone.value) lightbox.showInfo = false
+    if (!open && feed.value?.feed.method === 'favourites')
+      feed.value.remove(rows.value.filter((row) => !row.is_favourite).map((row) => row.name))
     if (open && !history.state?.photosViewer) {
       chrome.value = true
       history.pushState({ ...history.state, photosViewer: true }, '')
@@ -976,6 +1038,12 @@ function openOriginal() {
   if (!details.value?.original) return
   lightbox.showInfo = false
   openLightbox(createStaticFeed([details.value.original]), details.value.original.name)
+}
+
+async function openCopy(name: string) {
+  notifyUploaded()
+  const row = await getPhotoRow(name).catch(() => null)
+  if (row) openLightbox(createStaticFeed([row]), row.name)
 }
 
 async function removeCurrent() {

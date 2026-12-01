@@ -9,6 +9,7 @@
             {{ user }}
           </div>
           <div class="truncate text-sm text-ink-gray-5">{{ host }}</div>
+          <div v-if="storage" class="truncate text-sm text-ink-gray-5">{{ storage }}</div>
         </div>
       </div>
       <div v-if="others.length" class="border-t border-outline-gray-1 py-1">
@@ -41,7 +42,7 @@
         <ListRow
           class="px-5"
           :icon="LucideSettings"
-          :label="__('Photos settings')"
+          :label="__('Settings')"
           @click="openPhotoSettings"
         />
         <ListRow
@@ -60,14 +61,14 @@
       </div>
       <div
         v-if="availableUpdate"
-        class="mx-5 mt-2 flex items-center gap-3 rounded-xl bg-surface-gray-2 px-3 py-2.5"
+        class="mx-5 mt-2 flex items-center gap-3 rounded-7 bg-surface-gray-2 px-3 py-2.5"
       >
         <div class="min-w-0 flex-1">
           <div class="text-base font-medium text-ink-gray-9">{{ __('Update available') }}</div>
           <div class="text-sm text-ink-gray-6">
             {{
               updateProgress === null
-                ? __('Photos {0}', [availableUpdate.version_name])
+                ? __('Frappe Photos {0}', [availableUpdate.version_name])
                 : __('Downloading {0}%', [updateProgress])
             }}
           </div>
@@ -77,7 +78,7 @@
         </Button>
       </div>
       <div v-if="appVersion" class="px-5 pt-2 text-center text-sm text-ink-gray-5">
-        {{ __('Photos {0}', [appVersion]) }}
+        {{ __('Frappe Photos {0}', [appVersion]) }}
       </div>
     </div>
   </BottomSheet>
@@ -107,6 +108,7 @@ import { mediaUrl } from '../resources/media'
 import ListRow from './ListRow.vue'
 import { reportProblem } from '../data/problems'
 import { accountSheet, openSettings } from '../data/dialogs'
+import { getStorage, storageText } from '../resources/account'
 import { appVersion, availableUpdate, checkForUpdate, installUpdate, updateProgress } from '../data/appUpdate'
 import type { Account } from '../native/sites'
 
@@ -119,12 +121,17 @@ const host = ref(window.location.host)
 const others = ref<Account[]>([])
 const signingOut = ref(false)
 const confirmSignOut = ref(false)
+const storage = ref('')
 
 checkForUpdate()
 
 watch(
   () => accountSheet.open,
-  async () => {
+  async (open) => {
+    if (open)
+      getStorage()
+        .then((usage) => (storage.value = storageText(usage)))
+        .catch(() => {})
     if (!native) return
     const [{ siteOrigin }, { savedAccounts }] = await Promise.all([
       import('../native/site'),
@@ -173,6 +180,6 @@ async function signOut() {
     return signOutOfThisSite()
   }
   await useSessionStore().logout.submit()
-  window.location.href = '/login'
+  window.location.href = `/login?redirect-to=${encodeURIComponent('/photos')}`
 }
 </script>

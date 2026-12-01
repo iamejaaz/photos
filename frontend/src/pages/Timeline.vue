@@ -7,8 +7,8 @@
   </PhotosHeader>
   <div class="flex">
     <div class="min-w-0 flex-1">
-      <InstallHint />
-      <NextStepsHint :feed="handle.feed" />
+      <NextStepsHint ref="nextSteps" :feed="handle.feed" />
+      <InstallHint v-if="!nextSteps?.show" :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
@@ -24,7 +24,7 @@
         <template #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
             <div class="flex flex-wrap justify-center gap-2">
-              <Button v-if="native" variant="solid" size="md" @click="openSettings('backup')">
+              <Button v-if="native" variant="solid" size="md" @click="backUpPhone">
                 <template #prefix><LucideCloudUpload class="size-4" /></template>
                 {{ __('Back up this phone') }}
               </Button>
@@ -49,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount } from 'vue'
+import { onActivated, onBeforeUnmount, useTemplateRef } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { Button, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
@@ -73,9 +73,16 @@ import { subscribe } from '../realtime'
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
+const nextSteps = useTemplateRef('nextSteps')
 onBeforeUnmount(onUploaded(() => handle.refresh()))
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
+
+async function backUpPhone() {
+  const { startBackup } = await import('../native/backup')
+  await startBackup()
+  openSettings('backup')
+}
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))
 onActivated(() => {

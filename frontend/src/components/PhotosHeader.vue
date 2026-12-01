@@ -34,7 +34,7 @@
     <template v-else>
       <div class="flex min-w-0 items-center gap-2">
         <Button
-          v-if="!isTab"
+          v-if="!isTab && (loggedIn || route.name !== 'photos-album')"
           class="-ml-2 shrink-0"
           :class="{ 'sm:hidden': !showsOnDesktop }"
           variant="ghost"
@@ -116,7 +116,7 @@
       <button
         v-for="action in barActions"
         :key="action.label"
-        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
+        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-6 px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
         :disabled="busy !== null"
         @click="run(action)"
       >
@@ -126,7 +126,7 @@
       </button>
       <button
         v-if="sheetActions.length"
-        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
+        class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-6 px-1 py-2 text-xs text-ink-gray-8 active:bg-surface-gray-2 disabled:opacity-50"
         :disabled="busy !== null"
         @click="sheetOpen = true"
       >
@@ -143,7 +143,7 @@
   <Dialog
     v-model:open="confirmDelete"
     :title="__('Delete forever?')"
-    :message="__('These items will be removed from Drive for good. This cannot be undone.')"
+    :message="__('These items will be removed from your library for good. This cannot be undone.')"
     icon="lucide-trash-2"
     theme="red"
     size="sm"
@@ -441,7 +441,14 @@ const busy = ref<string | null>(null)
 const phone = useMediaQuery('(max-width: 639px)')
 const sheetOpen = ref(false)
 const PHONE_BAR = 4
-const PHONE_LABELS: Record<string, string> = { [__('Add to album')]: __('Add to'), [__('Move to trash')]: __('Delete') }
+const PHONE_LABELS: Record<string, string> = {
+  [__('Add to album')]: __('Album'),
+  [__('Move to trash')]: __('Trash'),
+  [__('Create movie')]: __('Movie'),
+  [__('Remove from album')]: __('Remove'),
+  [__('Use as album cover')]: __('Cover'),
+  [__('Save to your photos')]: __('Save'),
+}
 const PHONE_FIRST = [__('Share'), __('Add to album'), __('Download'), __('Move to trash')]
 const phoneOrder = computed(() =>
   [...actions.value].sort((a, b) => {

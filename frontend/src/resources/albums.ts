@@ -12,9 +12,13 @@ export interface Album {
   owner_name: string
   general: 'public' | 'site' | null
   shared: boolean
-  shared_on?: string
+  people?: number
+  shared_on?: string | null
+  direct?: boolean
+  creation?: string
   modified?: string
   latest?: string | null
+  earliest?: string | null
   auto_people?: string[]
   auto_people_names?: string[]
   find_me?: number
@@ -40,7 +44,8 @@ export const setCover = (album: string, file: string) => call(`${ALBUMS}.set_cov
 export const deleteAlbum = (album: string, trashPhotos = false) =>
   call(`${ALBUMS}.delete_album`, { album, trash_photos: trashPhotos })
 export const leaveAlbum = (album: string) => call(`${ALBUMS}.leave_album`, { album })
-export const addToAlbum = (album: string, files: string[]) => call(`${ALBUMS}.add_to_album`, { album, files })
+export const addToAlbum = (album: string, files: string[]) =>
+  call(`${ALBUMS}.add_to_album`, { album, files }) as Promise<number>
 export const removeFromAlbum = (album: string, files: string[]) =>
   call(`${ALBUMS}.remove_from_album`, { album, files })
 export interface Activity {

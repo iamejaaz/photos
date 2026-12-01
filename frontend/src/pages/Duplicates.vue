@@ -21,7 +21,7 @@
     <p class="text-base text-ink-gray-6">
       {{ __('These look the same. The best quality copy is kept; the rest are selected for trash.') }}
     </p>
-    <section v-for="(group, index) in groups" :key="group[0].name" class="rounded-xl border p-4">
+    <section v-for="(group, index) in groups" :key="group[0].name" class="rounded-7 border p-4">
       <div class="mb-3 flex items-center justify-between">
         <span class="text-sm text-ink-gray-5">{{ dayjs(group[0].taken).format('D MMM YYYY') }}</span>
         <div class="flex gap-2">
@@ -38,7 +38,7 @@
           class="flex w-44 flex-col gap-1.5 text-left"
           @click="toggle(row.name)"
         >
-          <div class="relative aspect-square overflow-hidden rounded-lg bg-surface-gray-2">
+          <div class="relative aspect-square overflow-hidden rounded-6 bg-surface-gray-2">
             <img :src="thumbnailUrl(row.name)" class="size-full object-cover" alt="" />
             <div
               v-if="selected.has(row.name)"

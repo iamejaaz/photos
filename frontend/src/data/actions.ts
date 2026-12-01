@@ -1,4 +1,5 @@
 import { toast } from 'frappe-ui'
+import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
 import { downloadUrl } from '../resources/media'
@@ -18,7 +19,7 @@ export async function toggleFavourite(photos: Photo[], value?: boolean) {
     target,
   )
   photos.forEach((photo) => (photo.is_favourite = target ? photo.name : null))
-  if (!target && activeFeed.value?.feed.method === 'favourites') {
+  if (!target && !lightbox.open && activeFeed.value?.feed.method === 'favourites') {
     activeFeed.value.remove(photos.map((photo) => photo.name))
   }
 }
@@ -50,11 +51,10 @@ function removeWithUndo(
   const step = (feed?.feed.rows ?? []).flatMap((row, index) => (wanted.has(row.name) ? [{ row, index }] : []))
   dropFromFeed(names)
   notifyUploaded()
-  if (lastRemoval?.key === key && lastRemoval.feed === feed) {
+  if (lastRemoval?.key === key && lastRemoval.feed === feed && lastRemoval.viewing && lightbox.open) {
     lastRemoval.names.push(...names)
     lastRemoval.steps.push(step)
   } else lastRemoval = { key, feed, names: [...names], steps: [step], viewing: lightbox.open }
-  if (lightbox.open) lastRemoval.viewing = true
   const removal = lastRemoval
   const forget = () => lastRemoval === removal && (lastRemoval = null)
   toast.success(label(removal.names.length), {
@@ -144,14 +144,21 @@ export async function archive(names: string[], value = true) {
     (all) => setArchived(all, !value),
   )
 }
+const HIDE_TIP = 'photos-hide-tip'
 export async function hide(names: string[], value = true) {
   if (!(await attempt(() => setHidden(names, value), __('Could not update. Try again.')))) return false
-  dropFromFeed(names)
-  notifyUploaded()
-  toast.success(
-    value
-      ? countLabel('Hidden', '{0} items hidden', names.length)
-      : countLabel('Moved back to photos', '{0} items moved back to photos', names.length),
+  const tip = value && !readString(HIDE_TIP)
+  if (tip) writeString(HIDE_TIP, '1')
+  removeWithUndo(
+    `hide:${value}`,
+    names,
+    (count) =>
+      tip
+        ? __('Hidden. To see it again, open Hidden and unlock it with your password or a code we email you.')
+        : value
+          ? countLabel('Hidden', '{0} items hidden', count)
+          : countLabel('Moved back to photos', '{0} items moved back to photos', count),
+    (all) => setHidden(all, !value),
   )
 }
 export const download = async (photos: Photo[]) => {

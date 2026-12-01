@@ -11,7 +11,7 @@
         <button
           v-for="person in matches"
           :key="person.name"
-          class="flex items-center gap-3 rounded px-2 py-1.5 text-left text-base text-ink-gray-8 hover:bg-surface-gray-2"
+          class="flex items-center gap-3 rounded-4 px-2 py-1.5 text-left text-base text-ink-gray-8 hover:bg-surface-gray-2"
           @click="save(person.name)"
         >
           <FaceAvatar :face="person.cover_face" class="size-8" />
@@ -19,7 +19,7 @@
         </button>
         <button
           v-if="query.trim()"
-          class="flex items-center gap-3 rounded px-2 py-1.5 text-left text-base text-ink-gray-8 hover:bg-surface-gray-2"
+          class="flex items-center gap-3 rounded-4 px-2 py-1.5 text-left text-base text-ink-gray-8 hover:bg-surface-gray-2"
           @click="save(null)"
         >
           <span class="flex size-8 items-center justify-center rounded-full bg-surface-gray-2">

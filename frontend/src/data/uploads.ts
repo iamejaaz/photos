@@ -21,9 +21,9 @@ export const upload = reactive({
   items: [] as UploadItem[],
   open: false,
 })
-const uploadListeners = new Set<() => void>()
-export const notifyUploaded = () => uploadListeners.forEach((fn) => fn())
-export const onUploaded = (fn: () => void) => {
+const uploadListeners = new Set<(fresh: boolean) => void>()
+export const notifyUploaded = (fresh = false) => uploadListeners.forEach((fn) => fn(fresh))
+export const onUploaded = (fn: (fresh: boolean) => void) => {
   uploadListeners.add(fn)
   return () => uploadListeners.delete(fn)
 }
@@ -126,7 +126,7 @@ async function run() {
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()
-        notifyUploaded()
+        notifyUploaded(true)
       }
     }
   } finally {
@@ -164,7 +164,7 @@ export function retryFailed() {
 function finish() {
   upload.active = false
   upload.preparing = false
-  notifyUploaded()
+  notifyUploaded(upload.items.some((item) => item.status === 'done'))
 }
 
 export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif'

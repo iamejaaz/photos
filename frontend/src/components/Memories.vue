@@ -4,7 +4,7 @@
       <button
         v-for="memory in memories"
         :key="memory.year"
-        class="group relative h-64 w-44 shrink-0 overflow-hidden rounded-3xl bg-surface-gray-2 text-left sm:h-52 sm:w-40 sm:rounded-xl"
+        class="group relative h-64 w-44 shrink-0 overflow-hidden rounded-3xl bg-surface-gray-2 text-left sm:h-52 sm:w-40 sm:rounded-7"
         @click="play(memory)"
       >
         <img

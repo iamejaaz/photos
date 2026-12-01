@@ -1,6 +1,6 @@
 <template>
   <Dialog v-model:open="open" :title="__('Find me')" size="lg">
-    <div class="relative aspect-[4/3] overflow-hidden rounded-lg bg-surface-gray-2">
+    <div class="relative aspect-[4/3] overflow-hidden rounded-6 bg-surface-gray-2">
       <video
         ref="video"
         class="size-full -scale-x-100 object-cover"

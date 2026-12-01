@@ -8,7 +8,7 @@
       />
       <div
         v-if="problemReport.capturing"
-        class="flex h-32 w-48 items-center justify-center gap-2 rounded-lg border border-outline-gray-2 text-sm text-ink-gray-5"
+        class="flex h-32 w-48 items-center justify-center gap-2 rounded-6 border border-outline-gray-2 text-sm text-ink-gray-5"
       >
         <LoadingIndicator class="size-4" />
         {{ __('Taking a screenshot') }}
@@ -16,7 +16,7 @@
       <div v-else-if="problemReport.screenshot" class="flex flex-col items-start gap-2">
         <img
           :src="problemReport.screenshot"
-          class="max-h-48 w-auto rounded-lg border border-outline-gray-2 object-contain"
+          class="max-h-48 w-auto rounded-6 border border-outline-gray-2 object-contain"
           :alt="__('Screenshot')"
         />
         <div class="flex gap-1">

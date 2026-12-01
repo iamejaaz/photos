@@ -51,11 +51,11 @@
         </div>
 
         <div class="px-4">
-          <div v-if="!duration" class="flex h-14 items-center justify-center rounded-md bg-white/10">
+          <div v-if="!duration" class="flex h-14 items-center justify-center rounded-5 bg-white/10">
             <LoadingIndicator class="size-5 text-white/70" />
           </div>
           <div v-else ref="track" class="relative h-14 touch-none select-none" @pointerdown="scrub">
-            <div class="absolute inset-0 flex overflow-hidden rounded-md bg-white/10">
+            <div class="absolute inset-0 flex overflow-hidden rounded-5 bg-white/10">
               <img
                 v-for="(frame, index) in frames"
                 :key="index"
@@ -71,7 +71,7 @@
               class="absolute inset-y-0"
               :class="[
                 part.removed ? 'bg-black/75' : '',
-                index === selected ? 'z-10 rounded-sm ring-2 ring-inset ring-[#facc15]' : '',
+                index === selected ? 'z-10 rounded-1 ring-2 ring-inset ring-[#facc15]' : '',
               ]"
               :style="{ left: `${percent(part.start)}%`, width: `${percent(part.end - part.start)}%` }"
             >
@@ -87,11 +87,11 @@
               :style="{ left: `${percent(cut)}%` }"
             />
             <div
-              class="absolute inset-y-0 left-0 rounded-l-md bg-black/75"
+              class="absolute inset-y-0 left-0 rounded-l-5 bg-black/75"
               :style="{ width: `${percent(range.start)}%` }"
             />
             <div
-              class="absolute inset-y-0 right-0 rounded-r-md bg-black/75"
+              class="absolute inset-y-0 right-0 rounded-r-5 bg-black/75"
               :style="{ width: `${100 - percent(range.end)}%` }"
             />
             <div
@@ -108,7 +108,7 @@
               v-for="edge in EDGES"
               :key="edge"
               class="absolute inset-y-0 flex w-5 cursor-ew-resize touch-none items-center justify-center bg-white text-black after:absolute after:-inset-x-3 after:inset-y-0"
-              :class="edge === 'start' ? 'rounded-l-md' : '-translate-x-full rounded-r-md'"
+              :class="edge === 'start' ? 'rounded-l-5' : '-translate-x-full rounded-r-5'"
               :style="{ left: `${percent(range[edge])}%` }"
               :aria-label="edge === 'start' ? __('Start') : __('End')"
               @pointerdown.stop.prevent="drag($event, edge)"
@@ -129,7 +129,7 @@
 
         <div class="mt-3 flex items-center justify-center gap-2">
           <button
-            class="flex min-w-[5rem] flex-col items-center gap-1 rounded-md px-3 py-2 text-xs text-white/90 hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent"
+            class="flex min-w-[5rem] flex-col items-center gap-1 rounded-5 px-3 py-2 text-xs text-white/90 hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent"
             :disabled="!canSplit"
             @click="split"
           >
@@ -137,7 +137,7 @@
             {{ __('Split') }}
           </button>
           <button
-            class="flex min-w-[5rem] flex-col items-center gap-1 rounded-md px-3 py-2 text-xs text-white/90 hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent"
+            class="flex min-w-[5rem] flex-col items-center gap-1 rounded-5 px-3 py-2 text-xs text-white/90 hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent"
             :disabled="selected === null || (!parts[selected]?.removed && !canRemove)"
             @click="toggleRemoved"
           >
@@ -145,7 +145,7 @@
             {{ parts[selected ?? -1]?.removed ? __('Keep part') : __('Delete part') }}
           </button>
           <button
-            class="flex min-w-[5rem] flex-col items-center gap-1 rounded-md px-3 py-2 text-xs text-white/90 hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent"
+            class="flex min-w-[5rem] flex-col items-center gap-1 rounded-5 px-3 py-2 text-xs text-white/90 hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent"
             :disabled="!history.length"
             @click="undo"
           >

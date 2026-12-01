@@ -1,12 +1,13 @@
 import hashlib
 import hmac
 import json
+from collections import Counter
 
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import formatdate, get_datetime, now_datetime
 from frappe.utils.password import delete_all_passwords_for, get_decrypted_password
 from pypika import Order
 
@@ -278,23 +279,26 @@ def _summaries(names):
     rows = frappe.get_all(
         ALBUM,
         filters={"name": ["in", names or [""]]},
-        fields=["name", "title", "cover", "node", "owner", "modified", "is_link", "auto_people"],
+        fields=["name", "title", "cover", "node", "owner", "creation", "modified", "is_link", "auto_people"],
         order_by="modified desc",
     )
     owners = {row.name: row.owner for row in rows}
     shares = _shares(None, names)
     public = {row.album for row in shares if _is_link(row.principal)}
     site = {row.album for row in shares if row.principal == GENERAL}
-    shared_with_people = {
+    people = Counter(
         row.album
         for row in shares
         if row.principal.startswith("$GROUP:")
         or (not row.principal.startswith("$") and row.principal != owners.get(row.album))
-    }
-    latest = dict(
-        frappe.db.sql(
+    )
+    span = {
+        album: (earliest, latest)
+        for album, earliest, latest in frappe.db.sql(
             """
-            select item.album, max(coalesce(meta.taken_on, node.content_modified, node.creation))
+            select item.album,
+                min(coalesce(meta.taken_on, node.content_modified, node.creation)),
+                max(coalesce(meta.taken_on, node.content_modified, node.creation))
             from `tabPhoto Album Item` item
             join `tabDrive Node` node on node.name = item.file
             left join `tabPhoto Metadata` meta on meta.file = item.file
@@ -306,16 +310,17 @@ def _summaries(names):
             """,
             {"names": names or [""]},
         )
-    )
+    }
     for row in rows:
         items = visible_files(row.name, Order.desc)
         row.count = len(items)
-        row.latest = latest.get(row.name)
+        row.earliest, row.latest = span.get(row.name, (None, None))
         if not row.cover or row.cover not in items:
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")
         row.general = "public" if row.name in public else "site" if row.name in site else None
-        row.shared = bool(row.general) or row.name in shared_with_people
+        row.people = people[row.name]
+        row.shared = bool(row.general or row.people)
         row.auto_people = json.loads(row.auto_people or "[]")
         row.auto_people_names = [
             frappe.db.get_value("Photo Person", person, "person_name") or _("Unnamed")
@@ -359,24 +364,66 @@ def create_share_link(files: list[str] | str):
     for file in files:
         if not can_access(file, "share"):
             frappe.throw("You can't share one of these photos.", frappe.PermissionError)
-    first = drive.title_of(files[0])
-    title = first if len(files) == 1 else f"{len(files)} photos"
-    album = frappe.get_doc({"doctype": ALBUM, "title": title, "is_link": 1}).insert(ignore_permissions=True)
+    files = list(dict.fromkeys(files))
+    if existing := _open_link(files):
+        return existing
+    album = frappe.get_doc({"doctype": ALBUM, "title": _link_title(files), "is_link": 1}).insert(
+        ignore_permissions=True
+    )
     add_to_album(album.name, files)
     drive.grant(album.node, PUBLIC, drive.READ)
     return album.name
 
 
+def _open_link(files):
+    links = frappe.get_all(
+        ALBUM,
+        filters={"owner": frappe.session.user, "is_link": 1},
+        fields=["name", "link_expires_on"],
+        order_by="creation desc",
+    )
+    for link in links:
+        if link.link_expires_on and now_datetime() > get_datetime(link.link_expires_on):
+            continue
+        items = frappe.get_all("Photo Album Item", filters={"album": link.name}, pluck="file")
+        if set(items) == set(files) and _has_public_link(link.name):
+            return link.name
+
+
+def _link_title(files):
+    first, last = frappe.db.sql(
+        """
+        select min(coalesce(meta.taken_on, node.content_modified, node.creation)),
+            max(coalesce(meta.taken_on, node.content_modified, node.creation))
+        from `tabDrive Node` node
+        left join `tabPhoto Metadata` meta on meta.file = node.name
+        where node.name in %(files)s
+        """,
+        {"files": files},
+    )[0]
+    start, end = (formatdate(value, "d MMM yyyy") for value in (first, last))
+    when = start if start == end else _("{0} to {1}").format(start, end)
+    if len(files) == 1:
+        return _("Photo from {0}").format(when)
+    return _("{0} photos from {1}").format(len(files), when)
+
+
 @frappe.whitelist()
 def shared_albums():
     user = frappe.session.user
-    shared_on = {}
+    joined = frappe.db.get_value("User", user, "creation")
+    shared_on, direct = {}, set()
     for row in _shares(own_principals(user)):
-        shared_on.setdefault(row.album, row.creation)
+        shared_on.setdefault(row.album, None)
+        if not shared_on[row.album] and row.creation > joined:
+            shared_on[row.album] = row.creation
+        if row.principal != GENERAL:
+            direct.add(row.album)
     rows = [row for row in _summaries(list(shared_on)) if row.owner != user and not row.is_link]
     for row in rows:
         row.access = album_access(row.name, user)
         row.shared_on = shared_on.get(row.name)
+        row.direct = row.name in direct
     return [row for row in rows if row.access["read"]]
 
 
@@ -541,6 +588,7 @@ def leave_album(album: str):
 def add_to_album(album: str, files: list[str] | str):
     _require(album, "write")
     existing = set(frappe.get_all("Photo Album Item", filters={"album": album}, pluck="file"))
+    added = 0
     for file in _as_list(files):
         if file in existing or not can_access(file, "share"):
             continue
@@ -549,9 +597,11 @@ def add_to_album(album: str, files: list[str] | str):
             frappe.get_doc({"doctype": "Photo Album Item", "album": album, "file": file}).insert(
                 ignore_permissions=True
             )
+            added += 1
         except frappe.UniqueValidationError:
             pass
     frappe.db.set_value(ALBUM, album, "modified", frappe.utils.now_datetime())
+    return added
 
 
 @frappe.whitelist(methods=["POST"])

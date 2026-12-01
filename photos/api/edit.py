@@ -236,7 +236,14 @@ def mark_edited(file: str, original: str):
     for attempt in range(3):
         try:
             _writable([file])
-            frappe.db.set_value(METADATA, file, "edited_from", original, update_modified=False)
+            kept = frappe.db.get_value(
+                METADATA,
+                original,
+                ["taken_on", "date_from_file", "camera", "latitude", "longitude", "place", "country"],
+                as_dict=True,
+            )
+            values = {key: value for key, value in (kept or {}).items() if value is not None}
+            frappe.db.set_value(METADATA, file, {**values, "edited_from": original}, update_modified=False)
             return
         except frappe.QueryDeadlockError:
             if attempt == 2:

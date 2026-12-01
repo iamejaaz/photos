@@ -8,7 +8,7 @@
     @set-cover="useAsCover"
   >
     <template #title>
-      <template v-if="loggedIn">
+      <template v-if="loggedIn && album">
         <router-link
           :to="{ name: album?.access?.owner ? 'photos-albums' : 'photos-sharing' }"
           class="hidden text-lg font-semibold text-ink-gray-5 hover:text-ink-gray-8 sm:inline"
@@ -28,7 +28,7 @@
     <template #actions>
       <Button
         v-if="album?.access?.write"
-        :variant="found ? 'subtle' : 'solid'"
+        :variant="found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
       >
@@ -46,14 +46,13 @@
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
-        v-if="album?.find_me && !found"
+        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found"
         variant="subtle"
         :loading="finding"
-        :aria-label="__('Find me')"
         @click="startFindMe"
       >
-        <template #[iconSlot]><LucideScanFace class="size-4" /></template>
-        <template v-if="!phone">{{ __('Find me') }}</template>
+        <template #prefix><LucideScanFace class="size-4" /></template>
+        {{ __('Find me') }}
       </Button>
       <input
         ref="selfieInput"
@@ -127,14 +126,17 @@
     </div>
     <div class="text-lg font-medium text-ink-gray-8">{{ __("You can't open this album") }}</div>
     <div class="max-w-sm text-base text-ink-gray-5">{{ error }}</div>
-    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-albums' }">
-      {{ __('Go to albums') }}
+    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-sharing' }">
+      {{ __('Go to Sharing') }}
     </Button>
   </div>
   <LoadFailed v-else-if="failed" :title="__('Couldn\'t load this album')" :retrying="retrying" @retry="retry" />
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
+      <div v-if="album.count && !found" class="px-4 pt-3 text-base text-ink-gray-5 sm:px-5">
+        {{ albumSpan }}
+      </div>
       <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
         <span class="flex-1 text-base font-medium text-ink-gray-8">
           {{ foundLabel }}
@@ -149,8 +151,15 @@
         :handle="handle"
         :empty-icon="LucideImagePlus"
         :empty-title="__('This album is empty')"
-        :empty-text="album?.access?.write ? __('Use Add photos to pick from your library.') : ''"
-      />
+        :empty-text="album?.access?.write ? __('Pick photos from your library to fill it.') : ''"
+      >
+        <template v-if="album?.access?.write" #empty-action>
+          <Button class="mt-2" variant="solid" size="md" @click="adding = true">
+            <template #prefix><LucideImagePlus class="size-4" /></template>
+            {{ __('Add photos') }}
+          </Button>
+        </template>
+      </PhotoGrid>
     </div>
     <ActivityPanel
       v-if="showActivity"
@@ -188,7 +197,7 @@
       <TextInput v-model="guestName" :placeholder="__('Your name')" @keydown.enter="pickContributions" />
     </div>
   </Dialog>
-  <AddPhotosDialog v-if="album" v-model="adding" :album="album" @added="handle.reload()" />
+  <AddPhotosDialog v-if="album" v-model="adding" :album="album" @added="(handle.reload(), refresh())" />
   <Dialog
     v-model:open="renaming"
     :title="__('Rename album')"
@@ -210,7 +219,7 @@
         {{
           trashPhotos
             ? __('People you shared it with lose access. Photos you added move to trash.')
-            : __('People you shared it with lose access. The photos stay in your library and in Drive.')
+            : __('People you shared it with lose access. The photos stay in your library.')
         }}
       </div>
       <Checkbox v-model="trashPhotos" :label="__('Also move the photos to trash')" />
@@ -221,6 +230,7 @@
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
 import { computed, onBeforeUnmount, ref } from 'vue'
+import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import {
@@ -285,8 +295,9 @@ import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { loadAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
-import { openLightbox } from '../data/viewer'
+import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
+import { itemCount } from '../utils'
 
 const props = defineProps<{ album: string }>()
 const router = useRouter()
@@ -315,6 +326,14 @@ const foundLabel = computed(() => {
     videos && (videos === 1 ? __('1 video') : __('{0} videos', [videos])),
   ].filter(Boolean)
   return __("You're in {0}", [parts.join(__(' and '))])
+})
+
+const albumSpan = computed(() => {
+  if (!album.value?.count) return ''
+  const from = album.value.earliest ? dayjs(album.value.earliest).format('MMM YYYY') : ''
+  const to = album.value.latest ? dayjs(album.value.latest).format('MMM YYYY') : ''
+  const range = from && to && from !== to ? __('{0} to {1}', [from, to]) : to || from
+  return range ? `${itemCount(album.value.count)} · ${range}` : itemCount(album.value.count)
 })
 
 const camera = ref(false)
@@ -538,7 +557,7 @@ async function saveTitle() {
 async function remove() {
   await deleteAlbum(props.album, trashPhotos.value)
   await loadAlbums()
-  if (trashPhotos.value) toast.success(__('Album deleted and photos moved to trash'))
+  toast.success(trashPhotos.value ? __('Album deleted and photos moved to trash') : __('Album deleted'))
   router.push({ name: 'photos-albums' })
 }
 
@@ -570,6 +589,9 @@ async function useAsCover(file: string) {
   toast.success(__('Album cover updated'))
   loadAlbums()
 }
+
+albumActions.value = { album: props.album, remove: removeItems, cover: useAsCover }
+onBeforeUnmount(() => albumActions.value?.album === props.album && (albumActions.value = null))
 
 usePageMeta(() => appPageMeta(album.value?.title, 'Photos'))
 </script>

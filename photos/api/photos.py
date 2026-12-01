@@ -45,6 +45,7 @@ MONTHS = [
     "november",
     "december",
 ]
+STOP_WORDS = set("a an and at by for from in my near of on or our some the to with".split())
 
 taken = fn.Coalesce(Metadata.taken_on, Node.content_modified, Node.creation)
 
@@ -172,7 +173,7 @@ def _apply_search(query, search):
             free.append(token)
     if free:
         condition = None
-        for token in free:
+        for token in [token for token in free if token not in STOP_WORDS] or free:
             like = f"%{token}%"
             words = (
                 Node.title.like(like)
@@ -418,6 +419,11 @@ def months():
         .orderby(Month(taken), order=Order.desc)
         .run(as_dict=True)
     )
+
+
+@frappe.whitelist()
+def has_media():
+    return bool(media_base(archived=None, hidden=None).select(Node.name).limit(1).run())
 
 
 @frappe.whitelist()

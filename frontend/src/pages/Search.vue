@@ -11,23 +11,35 @@
       <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
     </TextInput>
   </form>
-  <SearchSuggestions v-if="!routeQuery || live" :filter="query.trim()" />
+  <SearchSuggestions v-if="!hasQuery" :filter="query.trim()" />
   <PhotoGrid
     v-if="hasQuery"
     :handle="handle"
     :empty-icon="LucideSearchX"
-    :empty-title="__('No results')"
-    :empty-text="__('Try other words, a person, a place, a month like October or a year like 2025.')"
-  />
+    :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
+    :empty-text="
+      libraryEmpty
+        ? __('Photos and videos you add can be searched here.')
+        : __('Try other words, a person, a place, a month like October or a year like 2025.')
+    "
+  >
+    <template v-if="libraryEmpty" #empty-action>
+      <Button variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
+        <template #prefix><LucideUpload class="size-4" /></template>
+        {{ __('Upload photos') }}
+      </Button>
+    </template>
+  </PhotoGrid>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { refDebounced } from '@vueuse/core'
-import { TextInput, usePageMeta } from 'frappe-ui'
+import { Button, TextInput, usePageMeta } from 'frappe-ui'
 import LucideSearch from '~icons/lucide/search'
 import LucideSearchX from '~icons/lucide/search-x'
+import LucideUpload from '~icons/lucide/upload'
 
 import { appPageMeta } from '@/platform/page-meta'
 import PhotoGrid from '../components/PhotoGrid.vue'
@@ -35,44 +47,54 @@ import PhotosHeader from '../components/PhotosHeader.vue'
 import SearchSuggestions from '../components/SearchSuggestions.vue'
 import { createFeed } from '../data/feed'
 import { rememberSearch } from '../data/search'
+import { pickAndUpload } from '../data/uploads'
+import { getMonths } from '../resources/photos'
 
 const route = useRoute()
 const router = useRouter()
-const params = {
+const MIN_LETTERS = 2
+const params = computed(() => ({
   thing: route.query.thing || undefined,
   search: route.query.q || undefined,
   camera: route.query.camera || undefined,
   place: route.query.place || undefined,
-}
-const routeQuery = Object.values(params).some(Boolean)
+}))
+const hasQuery = computed(() => Object.values(params.value).some(Boolean))
+const routeText = computed(() => String(route.query.q || ''))
 const query = ref(String(route.query.q || history.state?.typed || ''))
 const typed = refDebounced(query, 300)
-const live = computed(() => {
-  const term = typed.value.trim()
-  return term && term !== String(route.query.q || '') ? term : ''
-})
-const hasQuery = computed(() => routeQuery || Boolean(live.value))
-const handle = createFeed('timeline', live.value ? { search: live.value } : params)
-watch(live, (term) => {
-  handle.feed.params = term ? { search: term } : params
+const handle = createFeed('timeline', params.value)
+const libraryEmpty = ref(false)
+getMonths()
+  .then((months) => (libraryEmpty.value = !months.length))
+  .catch(() => {})
+watch(params, (value) => {
+  handle.feed.params = value
   if (hasQuery.value) handle.reload()
 })
-watch(query, (value) => {
-  if (!value.trim() && route.query.q) router.replace({ name: 'photos-search' })
+watch(typed, (value) => {
+  const term = value.trim().length < MIN_LETTERS ? '' : value.trim()
+  if (term !== routeText.value) router.replace({ name: 'photos-search', query: term ? { q: term } : {} })
 })
-if (params.search) rememberSearch(String(params.search))
+watch(
+  () => route.query,
+  (current) => {
+    if (current.q || Object.keys(current).length) query.value = String(current.q || '')
+  },
+)
+watch(routeText, (term) => term && rememberSearch(term), { immediate: true })
 
 const title = computed(() => {
-  if (live.value) return __('Results for “{0}”', [live.value])
-  if (params.camera) return __('Taken with {0}', [String(params.camera)])
-  if (params.place) return String(params.place)
-  if (params.thing) return String(params.thing)
-  if (params.search) return __('Results for “{0}”', [String(params.search)])
+  const { camera, place, thing, search } = params.value
+  if (camera) return __('Taken with {0}', [String(camera)])
+  if (place) return String(place)
+  if (thing) return String(thing)
+  if (search) return __('Results for “{0}”', [String(search)])
   return __('Search')
 })
 
 function search() {
-  if (query.value.trim()) router.push({ name: 'photos-search', query: { q: query.value.trim() } })
+  if (query.value.trim()) router.replace({ name: 'photos-search', query: { q: query.value.trim() } })
 }
 
 usePageMeta(() => appPageMeta(title.value, 'Photos'))

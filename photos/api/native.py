@@ -78,7 +78,8 @@ def choose_account(query: str = ""):
         "photos/templates/includes/choose_account.html",
         {
             "app_name": escape_html(_app_name()),
-            "user": escape_html(f"{user} ({frappe.session.user})" if user != frappe.session.user else user),
+            "user": escape_html(user),
+            "email": escape_html(frappe.session.user) if user != frappe.session.user else "",
             "continue_url": escape_html(continue_url),
             "query": escape_html(query),
             "csrf_token": frappe.sessions.get_csrf_token(),

@@ -47,7 +47,9 @@ final class BackupStore {
     int done() { return prefs.getInt("done", 0); }
 
     void signIn(String site, String user, String clientId, String accessToken, String refreshToken, long expiresIn) {
-        prefs.edit().putString("site", site).putString("user", user).putString("client_id", clientId).apply();
+        SharedPreferences.Editor editor = prefs.edit().putString("site", site).putString("user", user).putString("client_id", clientId);
+        if ((site + " " + user).equals(prefs.getString("paused_for", ""))) editor.putBoolean("enabled", true).remove("paused_for");
+        editor.apply();
         saveTokens(accessToken, refreshToken, expiresIn);
     }
 
@@ -60,7 +62,9 @@ final class BackupStore {
     }
 
     void signOut() {
-        prefs.edit().remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
+        SharedPreferences.Editor editor = prefs.edit();
+        if (enabled()) editor.putString("paused_for", account());
+        editor.remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
             .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).apply();
     }
 

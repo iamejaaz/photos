@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="upload.open && upload.items.length"
-    class="fixed right-4 z-30 w-[calc(100%-2rem)] overflow-hidden rounded-xl border bg-surface-base shadow-xl sm:right-6 sm:w-80"
+    class="fixed right-4 z-30 w-[calc(100%-2rem)] overflow-hidden rounded-7 border bg-surface-base shadow-xl sm:right-6 sm:w-80"
     :style="{ bottom: 'calc(var(--photos-bottom-bar, 0px) + 1rem)' }"
     role="status"
     aria-live="polite"

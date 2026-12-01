@@ -2,6 +2,7 @@
   <SettingsHeader :title="__('Your data')" :description="__('Download or delete what you keep in Photos.')" />
   <SettingsBody>
     <div class="flex flex-col divide-y divide-outline-gray-1 pt-2">
+      <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
         :description="__('Get a zip of everything first if you want to keep a copy.')"
@@ -81,7 +82,13 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { Button, Dialog, SettingsBody, SettingsHeader, SettingsRow, TextInput, toast } from 'frappe-ui'
 
 import { subscribe } from '../../realtime'
-import { accountDeletionStatus, deleteAccount, deleteLibrary } from '../../resources/account'
+import {
+  accountDeletionStatus,
+  deleteAccount,
+  deleteLibrary,
+  getStorage,
+  storageText,
+} from '../../resources/account'
 import { errorText } from '../../resources/drive'
 import { exportLibrary } from '../../resources/export'
 import { startExport } from '../../data/imports'
@@ -91,7 +98,12 @@ const typed = ref('')
 const deletingLibrary = ref(false)
 const pending = ref<string | null>(null)
 
+const storage = ref('')
+
 accountDeletionStatus().then((status) => (pending.value = status))
+getStorage()
+  .then((usage) => (storage.value = storageText(usage)))
+  .catch(() => {})
 watch(confirm, () => (typed.value = ''))
 
 const onDeleted = ({ failed = 0 }: { failed?: number } = {}) => {

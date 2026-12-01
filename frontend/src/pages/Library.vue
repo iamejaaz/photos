@@ -1,12 +1,12 @@
 <template>
   <PhotosHeader account :title="__('Library')" hide-upload />
   <div class="flex flex-col gap-6 px-3 pb-6 pt-3 sm:px-5">
-    <nav class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <nav class="grid grid-cols-2 gap-2 sm:grid-cols-4 md:hidden">
       <router-link
-        v-for="item in shortcuts"
+        v-for="item in shortcuts.filter((entry) => libraryHasMedia || !entry.needsMedia)"
         :key="item.label"
         :to="{ name: item.route }"
-        class="flex items-center gap-3 rounded-xl bg-surface-gray-2 px-4 py-3.5 text-base font-medium text-ink-gray-8 transition-colors hover:bg-surface-gray-3 active:bg-surface-gray-3"
+        class="flex items-center gap-3 rounded-7 bg-surface-gray-2 px-4 py-3.5 text-base font-medium text-ink-gray-8 transition-colors hover:bg-surface-gray-3 active:bg-surface-gray-3"
       >
         <component :is="item.icon" class="size-5 shrink-0 text-ink-gray-7" />
         <span class="truncate">{{ item.label }}</span>
@@ -27,7 +27,7 @@
       <div class="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-6">
         <router-link :to="{ name: 'photos-albums', query: { new: 1 } }" class="flex flex-col gap-2">
           <div
-            class="flex aspect-square items-center justify-center rounded-xl border border-dashed border-outline-gray-3 text-ink-gray-6"
+            class="flex aspect-square items-center justify-center rounded-7 border border-dashed border-outline-gray-3 text-ink-gray-6"
           >
             <LucidePlus class="size-7" />
           </div>
@@ -39,7 +39,7 @@
           :to="{ name: 'photos-album', params: { album: album.name } }"
           class="flex min-w-0 flex-col gap-2"
         >
-          <div class="aspect-square overflow-hidden rounded-xl bg-surface-gray-2">
+          <div class="aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
               v-if="album.cover"
               :src="thumbnailUrl(album.cover, album.name)"
@@ -98,20 +98,22 @@ import PhotosHeader from '../components/PhotosHeader.vue'
 import { thumbnailUrl } from '../resources/media'
 import { albums, albumsLoaded, loadAlbums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
+import { checkLibraryMedia, libraryHasMedia } from '../data/prefs'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const ALBUM_PREVIEW = 5
 
 if (!albumsLoaded.value) loadAlbums()
+checkLibraryMedia()
 
 const shortcuts = [
   { label: __('Favourites'), icon: LucideStar, route: 'photos-favourites' },
-  { label: __('Archive'), icon: LucideArchive, route: 'photos-archive' },
+  { label: __('Archive'), icon: LucideArchive, route: 'photos-archive', needsMedia: true },
   { label: __('Trash'), icon: LucideTrash2, route: 'photos-trash' },
-  { label: __('Hidden'), icon: LucideEyeOff, route: 'photos-hidden' },
+  { label: __('Hidden'), icon: LucideEyeOff, route: 'photos-hidden', needsMedia: true },
   { label: __('Recently added'), icon: LucideHistory, route: 'photos-recent' },
-  { label: __('Folders'), icon: LucideFolder, route: 'photos-folders' },
-  { label: __('Duplicates'), icon: LucideCopy, route: 'photos-duplicates' },
+  { label: __('Folders'), icon: LucideFolder, route: 'photos-folders', needsMedia: true },
+  { label: __('Duplicates'), icon: LucideCopy, route: 'photos-duplicates', needsMedia: true },
 ]
 
 const actions: { label: string; icon: Component; route?: string; onClick?: () => void }[] = [

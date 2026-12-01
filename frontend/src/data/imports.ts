@@ -107,7 +107,7 @@ export async function loadImport(name?: string) {
   const finished = takeout.job?.status === 'Importing' && job?.status === 'Done'
   takeout.job = job
   if (finished) {
-    notifyUploaded()
+    notifyUploaded(true)
     loadAlbums()
   }
   return job

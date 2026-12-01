@@ -1,9 +1,9 @@
 <template>
-  <div class="flex min-h-full flex-col items-center justify-center bg-surface-base px-6 py-10">
+  <div class="fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface-base px-6 py-10 sm:justify-center">
     <form class="flex w-full max-w-sm flex-col items-center gap-5 text-center" @submit.prevent="connect">
       <img src="/pwa/icon-192.png" alt="" class="size-16" />
       <div>
-        <h1 class="text-xl font-semibold text-ink-gray-9">{{ __('Photos') }}</h1>
+        <h1 class="text-xl font-semibold text-ink-gray-9">{{ __('Frappe Photos') }}</h1>
         <p class="mt-1 text-base text-ink-gray-6">
           {{
             cancellable
@@ -24,7 +24,7 @@
         autofocus
       />
       <ErrorMessage v-if="error" :message="error" />
-      <p v-else-if="!cancellable" class="text-sm text-ink-gray-5">
+      <p v-if="!cancellable" class="text-sm text-ink-gray-5">
         {{
           __(
             'This is the address where you open Photos in a browser. No site yet? Ask whoever set up Photos for you.',
@@ -50,7 +50,7 @@
           v-for="other in others"
           :key="other.url"
           type="button"
-          class="flex w-full items-center gap-3 rounded-lg border border-outline-gray-2 px-3 py-2.5 text-left active:bg-surface-gray-2"
+          class="flex w-full items-center gap-3 rounded-6 border border-outline-gray-2 px-3 py-2.5 text-left active:bg-surface-gray-2"
           @click="switchAccount(other)"
         >
           <Avatar size="lg" :image="other.image ?? undefined" :label="other.fullName || other.user" />

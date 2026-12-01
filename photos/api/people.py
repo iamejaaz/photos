@@ -8,6 +8,7 @@ from werkzeug.wrappers import Response
 from photos.api.photos import Face, Metadata, Node, media_base, media_query, page
 from photos.smart import faces as engine
 from photos.utils import auto_albums
+from photos.utils.metadata import enqueue_enrich, enqueue_missing
 from photos.utils.permissions import can_access
 
 
@@ -51,6 +52,19 @@ def _face_scan():
         .run()[0]
     )
     return {"total": total, "scanned": int(scanned or 0)}
+
+
+@frappe.whitelist(methods=["POST"])
+def rescan():
+    rows = (
+        media_base(shared=False)
+        .where(fn.Coalesce(Metadata.faces_scanned, 0) == 0)
+        .select(Node.name, Metadata.name.as_("metadata"))
+        .limit(500)
+        .run(as_dict=True)
+    )
+    enqueue_missing([row.name for row in rows if not row.metadata])
+    enqueue_enrich([row.name for row in rows if row.metadata])
 
 
 @frappe.whitelist()
