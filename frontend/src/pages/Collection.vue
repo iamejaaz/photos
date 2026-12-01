@@ -14,7 +14,7 @@
   </PhotosHeader>
   <Dialog
     v-model:open="confirmEmpty"
-    :title="__('Empty trash?')"
+    :title="emptyTitle"
     :message="__('All photos and videos in trash will be deleted forever. This cannot be undone.')"
     icon="lucide-trash-2"
     theme="red"
@@ -86,6 +86,11 @@ function daysLeft(photo: Photo) {
 }
 const handle = createFeed(configs[props.kind].method)
 const confirmEmpty = ref(false)
+const emptyTitle = computed(() => {
+  const count = handle.feed.rows.length
+  if (handle.feed.hasNext) return __('Delete {0}+ items forever?', [count])
+  return count === 1 ? __('Delete 1 item forever?') : __('Delete {0} items forever?', [count])
+})
 const emptying = ref(false)
 
 async function emptyTrash() {
