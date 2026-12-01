@@ -187,6 +187,7 @@ import { readString, writeString } from '@/utils/localStorage'
 import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
 import { type Folder, getFolders, getLibraryFolder } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
+import { errorText } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { albums, albumsStatus, loadAlbums, sharedAlbums } from '../data/albums'
@@ -290,9 +291,19 @@ async function retry() {
   retrying.value = false
 }
 
+const saving = ref(false)
+
 async function create() {
-  if (!title.value.trim()) return
-  const name = await createAlbum(title.value.trim())
+  if (!title.value.trim() || saving.value) return
+  saving.value = true
+  let name: string
+  try {
+    name = await createAlbum(title.value.trim())
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not create the album. Try again.'))
+  } finally {
+    saving.value = false
+  }
   creating.value = false
   title.value = ''
   await loadAlbums()

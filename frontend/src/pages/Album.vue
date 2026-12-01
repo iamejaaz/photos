@@ -541,9 +541,18 @@ function slideshow() {
   openLightbox(handle, handle.feed.rows[0].name, true)
 }
 
+const saving = ref(false)
+
 async function saveTitle() {
-  if (!title.value.trim()) return
-  await renameAlbum(props.album, title.value)
+  if (!title.value.trim() || saving.value) return
+  saving.value = true
+  try {
+    await renameAlbum(props.album, title.value)
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not rename the album. Try again.'))
+  } finally {
+    saving.value = false
+  }
   renaming.value = false
   await refresh()
   loadAlbums()

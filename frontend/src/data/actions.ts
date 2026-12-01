@@ -14,10 +14,9 @@ import { notifyUploaded } from './uploads'
 
 export async function toggleFavourite(photos: Photo[], value?: boolean) {
   const target = value ?? !photos.every((photo) => photo.is_favourite)
-  await setFavourite(
-    photos.map((photo) => photo.name),
-    target,
-  )
+  const names = photos.map((photo) => photo.name)
+  if (!(await attempt(() => setFavourite(names, target), __('Could not update favourites. Try again.'))))
+    return false
   photos.forEach((photo) => (photo.is_favourite = target ? photo.name : null))
   if (!target && !lightbox.open && activeFeed.value?.feed.method === 'favourites') {
     activeFeed.value.remove(photos.map((photo) => photo.name))
