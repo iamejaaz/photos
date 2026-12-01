@@ -69,14 +69,14 @@
             {{ __('The photos you selected are backed up.') }}
           </div>
           <div class="flex flex-wrap gap-2">
+            <Button v-if="upToDate" variant="solid" @click="seePhotos">{{ __('See your photos') }}</Button>
             <Button
-              :loading="status.running"
+              v-if="!status.running"
               :disabled="!status.enabled || !canBackUp(status) || waiting === 'internet'"
               @click="runNow"
             >
               {{ waiting === 'wifi' ? __('Back up now over mobile data') : __('Back up now') }}
             </Button>
-            <Button v-if="upToDate" @click="seePhotos">{{ __('See your photos') }}</Button>
           </div>
         </div>
         <div
@@ -95,7 +95,7 @@
           </div>
           <div class="flex items-center gap-3">
             <Button v-if="!freeable" :loading="checking" @click="check">{{ __('Check this phone') }}</Button>
-            <Button v-else-if="freeable.count" variant="solid" :loading="freeing" @click="freeUp">{{
+            <Button v-else-if="freeable.count" :loading="freeing" @click="freeUp">{{
               __('Free up {0}', [formatBytes(freeable.bytes)])
             }}</Button>
             <span v-else class="text-base text-ink-gray-6">{{
@@ -106,7 +106,7 @@
             }}</span>
           </div>
         </div>
-        <div v-if="status.enabled" class="truncate text-sm text-ink-gray-5">
+        <div v-if="status.enabled" class="break-words text-sm text-ink-gray-5">
           {{ __('Backing up to {0} · {1}', [status.user, hostOf(status.site)]) }}
         </div>
       </template>
@@ -196,7 +196,8 @@ const summary = computed(() => {
   const value = status.value
   if (!value?.enabled) return __('Off')
   if (!canBackUp(value)) return __('Waiting for photo access')
-  if (value.running) return __('Backing up {0} of {1}', [value.done, value.total])
+  if (value.running)
+    return value.total ? __('Backing up {0} of {1}', [value.done, value.total]) : __('Starting…')
   const left = value.total - value.done
   if (waiting.value === 'internet') return __('Waiting for an internet connection')
   if (waiting.value === 'wifi')
