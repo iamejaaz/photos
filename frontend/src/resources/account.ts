@@ -19,7 +19,10 @@ export function storageText({ used, quota, photos, videos }: Storage) {
   const space = quota
     ? __('{0} of {1} used', [formatBytes(used), formatBytes(quota)])
     : __('{0} used', [formatBytes(used)])
-  const photoCount = photos === 1 ? __('1 photo') : __('{0} photos', [photos])
-  const videoCount = videos === 1 ? __('1 video') : __('{0} videos', [videos])
-  return __('{0}, {1} and {2}', [space, photoCount, videoCount])
+  const counts = [
+    photos && (photos === 1 ? __('1 photo') : __('{0} photos', [photos])),
+    videos && (videos === 1 ? __('1 video') : __('{0} videos', [videos])),
+  ].filter(Boolean)
+  if (counts.length === 2) return __('{0}, {1} and {2}', [space, ...counts])
+  return counts.length ? __('{0}, {1}', [space, counts[0]]) : space
 }

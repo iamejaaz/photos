@@ -49,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { type Component, computed, ref } from 'vue'
+import { type Component, computed, ref, watch } from 'vue'
 import { reportProblem } from '../data/problems'
 import { useRoute } from 'vue-router'
 import { Sidebar, SidebarCollapseToggle, SidebarHeader, SidebarItem, SidebarSection } from 'frappe-ui'
@@ -76,6 +76,8 @@ import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { switchTheme, themeMode } from '@/utils/setupTheme'
 import { albums } from '../data/albums'
+import { getStorage, storageText } from '../resources/account'
+import { upload } from '../data/uploads'
 import { libraryShare, openSettings } from '../data/dialogs'
 import { checkLibraryMedia, libraryHasMedia, hasNewShares } from '../data/prefs'
 
@@ -111,6 +113,17 @@ const libraryItems = computed(() => [
   item(__('Trash'), LucideTrash2, 'photos-trash'),
 ])
 
+const storage = ref('')
+watch(
+  () => upload.active,
+  (active) =>
+    !active &&
+    getStorage()
+      .then((usage) => (storage.value = storageText(usage)))
+      .catch(() => {}),
+  { immediate: true },
+)
+
 const themeOption = (label: string, value: string, icon: Component) => ({
   label,
   icon: themeMode.value === value.toLowerCase() ? LucideCheck : icon,
@@ -121,6 +134,9 @@ const menuItems = computed(() => [
   {
     group: getSessionUser() ?? '',
     options: [
+      ...(storage.value
+        ? [{ label: storage.value, icon: 'lucide-hard-drive', onClick: () => openSettings('data') }]
+        : []),
       {
         label: __('Share your library'),
         icon: 'lucide-users',
