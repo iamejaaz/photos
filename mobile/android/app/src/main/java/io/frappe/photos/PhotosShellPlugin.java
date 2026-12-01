@@ -250,6 +250,20 @@ public class PhotosShellPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void shareText(PluginCall call) {
+        String text = call.getString("text", "");
+        if (text.isEmpty()) {
+            call.reject("Nothing to share");
+            return;
+        }
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+        getActivity().runOnUiThread(() -> {
+            getActivity().startActivity(Intent.createChooser(send, null));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void setDarkWindow(PluginCall call) {
         boolean dark = Boolean.TRUE.equals(call.getBoolean("dark", false));
         getActivity().runOnUiThread(() -> {

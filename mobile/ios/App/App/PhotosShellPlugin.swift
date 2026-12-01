@@ -12,6 +12,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openExternal", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenLockAvailable", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "confirmScreenLock", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureScreen", returnType: CAPPluginReturnPromise),
@@ -50,6 +51,18 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         DispatchQueue.main.async {
             UIApplication.shared.open(url)
+            call.resolve()
+        }
+    }
+
+    @objc func shareText(_ call: CAPPluginCall) {
+        guard let text = call.getString("text"), !text.isEmpty else { return call.reject("Nothing to share") }
+        DispatchQueue.main.async {
+            guard let controller = self.bridge?.viewController else { return call.reject("Nothing to show the share sheet in") }
+            let item: Any = URL(string: text).map { $0 as Any } ?? text
+            let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = controller.view
+            controller.present(sheet, animated: true)
             call.resolve()
         }
     }

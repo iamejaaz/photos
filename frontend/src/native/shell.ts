@@ -8,6 +8,7 @@ export type PhotosShellPlugin = {
     redirect: string
   }): Promise<{ url?: string; cancelled?: boolean }>
   openExternal(options: { url: string }): Promise<void>
+  shareText(options: { text: string }): Promise<void>
   screenLockAvailable(): Promise<{ available: boolean }>
   confirmScreenLock(options: { title: string }): Promise<{ confirmed: boolean }>
   captureScreen(): Promise<{ dataUrl: string }>
