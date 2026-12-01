@@ -182,13 +182,13 @@ import {
 } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { Button, LoadingIndicator, shellScrollContainer } from 'frappe-ui'
-import dayjs from 'dayjs'
 import LucidePlay from '~icons/lucide/play'
 import LucideStar from '~icons/lucide/star'
 
 import { type Photo, isVideo } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import SelectCheck from './SelectCheck.vue'
+import { dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
@@ -245,28 +245,7 @@ const targetHeight = computed(() => (width.value < 1100 ? 180 : 220) * zoom.valu
 const square = computed(() => width.value > 0 && width.value < 640)
 const columns = computed(() => Math.min(8, Math.max(2, Math.round(4 / zoom.value))))
 
-const groups = computed(() => {
-  const result: Omit<Group, 'rows'>[] = []
-  let previousMonth = ''
-  for (const photo of props.handle.feed.rows) {
-    const taken = dayjs((props.groupBy === 'added' && photo.added) || photo.taken)
-    const key = taken.format('YYYY-MM-DD')
-    let group = result[result.length - 1]
-    if (!group || group.key !== key) {
-      const month = taken.format('MMMM YYYY')
-      group = {
-        key,
-        label: dayLabel(taken),
-        month: props.monthHeaders && month !== previousMonth && !isRecent(taken) ? month : null,
-        photos: [],
-      }
-      previousMonth = month
-      result.push(group)
-    }
-    group.photos.push(photo)
-  }
-  return result
-})
+const groups = computed(() => dayGroups(props.handle.feed.rows, props.groupBy, props.monthHeaders))
 
 const lines = computed<Line[]>(() => {
   const result: Line[] = []
@@ -337,19 +316,6 @@ function justify(photos: Photo[]): { rows: Tile[][]; open: boolean } {
 function ratio(photo: Photo) {
   if (!photo.width || !photo.height) return 1
   return Math.min(2.5, Math.max(0.6, photo.width / photo.height))
-}
-
-function isRecent(date: dayjs.Dayjs) {
-  return dayjs().diff(date, 'day') < 7
-}
-
-function dayLabel(date: dayjs.Dayjs) {
-  const today = dayjs().startOf('day')
-  const diff = today.diff(date.startOf('day'), 'day')
-  if (diff === 0) return __('Today')
-  if (diff === 1) return __('Yesterday')
-  if (diff < 7) return date.format('dddd')
-  return date.year() === today.year() ? date.format('ddd, D MMM') : date.format('ddd, D MMM YYYY')
 }
 
 function formatDuration(seconds: number) {

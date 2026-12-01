@@ -1,22 +1,34 @@
 <template>
   <Dialog v-model:open="open" :title="__('Add photos to {0}', [album.title])" size="4xl">
     <div class="-mx-2 h-[60vh] overflow-y-auto" @scroll="onScroll">
-      <div class="grid grid-cols-4 gap-1 sm:grid-cols-6">
-        <button
-          v-for="photo in handle.feed.rows"
-          :key="photo.name"
-          class="relative aspect-square overflow-hidden bg-surface-gray-2"
-          @click="toggle(photo.name)"
+      <div v-for="(group, index) in groups" :key="group.key">
+        <h2
+          v-if="group.month"
+          class="px-2 pb-1 text-xl font-semibold text-ink-gray-9"
+          :class="{ 'pt-6': index }"
         >
-          <img :src="thumbnailUrl(photo.name)" loading="lazy" class="size-full object-cover" alt="" />
-          <div
-            v-if="picked.has(photo.name)"
-            class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
-          />
-          <span class="pointer-events-none absolute left-2 top-2 flex p-0.5">
-            <Checkbox size="md" :model-value="picked.has(photo.name)" />
-          </span>
-        </button>
+          {{ group.month }}
+        </h2>
+        <div class="flex h-9 items-center px-2 pt-1 text-sm font-medium text-ink-gray-7">
+          {{ group.label }}
+        </div>
+        <div class="grid grid-cols-4 gap-1 sm:grid-cols-6">
+          <button
+            v-for="photo in group.photos"
+            :key="photo.name"
+            class="relative aspect-square overflow-hidden bg-surface-gray-2"
+            @click="toggle(photo.name)"
+          >
+            <img :src="thumbnailUrl(photo.name)" loading="lazy" class="size-full object-cover" alt="" />
+            <div
+              v-if="picked.has(photo.name)"
+              class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
+            />
+            <span class="pointer-events-none absolute left-2 top-2 flex p-0.5">
+              <Checkbox size="md" :model-value="picked.has(photo.name)" />
+            </span>
+          </button>
+        </div>
       </div>
       <div v-if="handle.feed.loading" class="flex justify-center py-6">
         <LoadingIndicator class="size-5" />
@@ -40,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { Button, Checkbox, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideUpload from '~icons/lucide/upload'
 
@@ -48,12 +60,14 @@ import { type Album, addToAlbum } from '../resources/albums'
 import { thumbnailUrl } from '../resources/media'
 import { createFeed } from '../data/feed'
 import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
+import { dayGroups } from '../utils'
 
 const props = defineProps<{ album: Album }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ added: [] }>()
 
 const handle = createFeed('timeline')
+const groups = computed(() => dayGroups(handle.feed.rows, 'taken', true))
 const picked = reactive(new Set<string>())
 const saving = ref(false)
 
