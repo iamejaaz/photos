@@ -19,7 +19,7 @@
       <div class="relative flex min-h-full flex-col bg-surface-base">
         <router-view v-slot="{ Component, route: current }">
           <KeepAlive :include="KEEP_ALIVE">
-            <component :is="Component" :key="current.fullPath" />
+            <component :is="Component" :key="current.name === 'photos-search' ? current.path : current.fullPath" />
           </KeepAlive>
         </router-view>
       </div>
@@ -29,7 +29,7 @@
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">
           <KeepAlive :include="KEEP_ALIVE">
-            <component :is="Component" :key="current.fullPath" />
+            <component :is="Component" :key="current.name === 'photos-search' ? current.path : current.fullPath" />
           </KeepAlive>
         </router-view>
       </div>

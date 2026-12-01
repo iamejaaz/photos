@@ -15,7 +15,7 @@ export function rememberSearch(term: string) {
   if (!value) return
   recentSearches.value = [
     value,
-    ...recentSearches.value.filter((item) => item.toLowerCase() !== value.toLowerCase()),
+    ...recentSearches.value.filter((item) => !value.toLowerCase().startsWith(item.toLowerCase())),
   ].slice(0, 8)
   writeString(RECENT_KEY, JSON.stringify(recentSearches.value))
 }
