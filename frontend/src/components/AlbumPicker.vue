@@ -37,6 +37,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { Button, Dialog, LoadingIndicator, TextInput, toast } from 'frappe-ui'
 
 import { addToAlbum, createAlbum } from '../resources/albums'
@@ -46,6 +47,7 @@ import { albumPicker, albums, loadAlbums, sharedAlbums } from '../data/albums'
 import { clearSelection } from '../data/selection'
 import { itemCount } from '../utils'
 
+const router = useRouter()
 const title = ref('')
 const targets = computed(() => [
   ...albums.value,
@@ -65,8 +67,8 @@ watch(
 async function create() {
   busy.value = true
   try {
-    await createAlbum(title.value.trim(), albumPicker.files)
-    done(title.value.trim())
+    const album = await createAlbum(title.value.trim(), albumPicker.files)
+    done(album, title.value.trim())
   } catch (error) {
     toast.error(errorText(error) || __('Could not create the album. Try again.'))
   } finally {
@@ -79,7 +81,7 @@ async function add(album: string, albumTitle: string) {
   adding.value = album
   try {
     await addToAlbum(album, albumPicker.files)
-    done(albumTitle)
+    done(album, albumTitle)
   } catch (error) {
     toast.error(errorText(error) || __('Could not add to the album. Try again.'))
   } finally {
@@ -88,8 +90,10 @@ async function add(album: string, albumTitle: string) {
   }
 }
 
-function done(albumTitle: string) {
-  toast.success(__('Added to {0}', [albumTitle]))
+function done(album: string, albumTitle: string) {
+  toast.success(__('Added to {0}', [albumTitle]), {
+    action: { label: __('View'), onClick: () => router.push({ name: 'photos-album', params: { album } }) },
+  })
   albumPicker.open = false
   clearSelection()
   loadAlbums()

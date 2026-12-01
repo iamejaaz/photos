@@ -3,7 +3,7 @@
     <template v-if="kind === 'trash'" #title>
       <h1 class="text-lg font-semibold text-ink-gray-9">{{ config.title }}</h1>
       <span class="hidden text-sm text-ink-gray-5 sm:inline">{{
-        __('Shared with Drive trash. Items are deleted forever after 30 days.')
+        __('Items are deleted forever after 30 days.')
       }}</span>
     </template>
     <template v-if="kind === 'trash' && handle.feed.rows.length" #actions>
@@ -55,7 +55,7 @@ const configs = {
     title: __('Favourites'),
     icon: LucideStar,
     emptyTitle: __('No favourites yet'),
-    emptyText: __('Star a photo or video to find it here quickly. Favourites are shared with Drive.'),
+    emptyText: __('Star a photo or video to find it here quickly.'),
   },
   archive: {
     method: 'archived',
@@ -64,7 +64,7 @@ const configs = {
     icon: LucideArchive,
     emptyTitle: __('Nothing archived'),
     emptyText: __(
-      'Archive photos to hide them from your timeline. They stay in Drive, in albums and in search.',
+      'Archive photos to hide them from your timeline. They stay in albums and in search.',
     ),
   },
   trash: {
