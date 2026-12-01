@@ -39,8 +39,8 @@
                   v-if="picked.has(photo.name)"
                   class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
                 />
-                <span class="pointer-events-none absolute left-2 top-2 flex p-0.5">
-                  <Checkbox size="md" :model-value="picked.has(photo.name) || inAlbum.has(photo.name)" />
+                <span v-if="!inAlbum.has(photo.name)" class="pointer-events-none absolute left-2 top-2 flex p-0.5">
+                  <Checkbox size="md" :model-value="picked.has(photo.name)" />
                 </span>
                 <span
                   v-if="inAlbum.has(photo.name)"
