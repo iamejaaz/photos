@@ -67,6 +67,8 @@ const show = computed(
     props.feed.rows.length < NEW_LIBRARY,
 )
 
+defineExpose({ show })
+
 function dismiss() {
   dismissed.value = true
   writeString(KEY, '1')

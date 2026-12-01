@@ -7,8 +7,8 @@
   </PhotosHeader>
   <div class="flex">
     <div class="min-w-0 flex-1">
-      <NextStepsHint :feed="handle.feed" />
-      <InstallHint :feed="handle.feed" />
+      <NextStepsHint ref="nextSteps" :feed="handle.feed" />
+      <InstallHint v-if="!nextSteps?.show" :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
@@ -49,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount } from 'vue'
+import { onActivated, onBeforeUnmount, useTemplateRef } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { Button, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
@@ -73,6 +73,7 @@ import { subscribe } from '../realtime'
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
+const nextSteps = useTemplateRef('nextSteps')
 onBeforeUnmount(onUploaded(() => handle.refresh()))
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
