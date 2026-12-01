@@ -22,6 +22,8 @@ website_route_rules = [
     {"from_route": "/photos/<path:app_path>", "to_route": "photos"},
 ]
 
+update_website_context = "photos.utils.branding.brand_login_page"
+
 doc_events = {
     "Drive Node": {
         "after_insert": "photos.utils.metadata.enqueue_extract",
