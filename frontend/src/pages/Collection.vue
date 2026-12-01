@@ -2,7 +2,7 @@
   <PhotosHeader :title="config.title" :mode="config.mode" :hide-upload="kind !== 'favourites'">
     <template v-if="kind === 'trash'" #title>
       <h1 class="text-lg font-semibold text-ink-gray-9">{{ config.title }}</h1>
-      <span class="hidden text-sm text-ink-gray-5 sm:inline">{{
+      <span v-if="handle.feed.rows.length" class="hidden text-sm text-ink-gray-5 sm:inline">{{
         __('Items are deleted forever after 30 days.')
       }}</span>
     </template>
