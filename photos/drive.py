@@ -49,6 +49,12 @@ def personal_root(user: str | None = None, create: bool = True) -> str | None:
     return root
 
 
+def storage_usage(user: str | None = None) -> dict:
+    root = personal_root(user, create=False)
+    usage = drive.get_storage_usage(root) if root else {}
+    return {"used": usage.get("used_bytes", 0), "quota": usage.get("effective_quota", 0)}
+
+
 def library_folder(user: str | None = None) -> str:
     user = user or frappe.session.user
     with as_user(user):

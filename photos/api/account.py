@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from pypika import functions as fn
 
 from photos import drive
 from photos.utils.formats import derived_path
@@ -42,6 +43,16 @@ def account_deletion_status():
     return frappe.db.get_value(
         DELETION_REQUEST, {"email": frappe.session.user, "status": ["in", OPEN_REQUEST]}, "status"
     )
+
+
+@frappe.whitelist()
+def storage():
+    from photos.api.photos import Node, media_base
+
+    query = media_base(shared=False, archived=None, hidden=None).select(fn.Count("*"))
+    total = query.run()[0][0]
+    videos = query.where(Node.mime.like("video/%")).run()[0][0]
+    return {**drive.storage_usage(), "photos": total - videos, "videos": videos}
 
 
 def after_account_deletion(doc, method=None):

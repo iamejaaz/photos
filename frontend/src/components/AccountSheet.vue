@@ -9,6 +9,7 @@
             {{ user }}
           </div>
           <div class="truncate text-sm text-ink-gray-5">{{ host }}</div>
+          <div v-if="storage" class="truncate text-sm text-ink-gray-5">{{ storage }}</div>
         </div>
       </div>
       <div v-if="others.length" class="border-t border-outline-gray-1 py-1">
@@ -107,6 +108,7 @@ import { mediaUrl } from '../resources/media'
 import ListRow from './ListRow.vue'
 import { reportProblem } from '../data/problems'
 import { accountSheet, openSettings } from '../data/dialogs'
+import { getStorage, storageText } from '../resources/account'
 import { appVersion, availableUpdate, checkForUpdate, installUpdate, updateProgress } from '../data/appUpdate'
 import type { Account } from '../native/sites'
 
@@ -119,12 +121,17 @@ const host = ref(window.location.host)
 const others = ref<Account[]>([])
 const signingOut = ref(false)
 const confirmSignOut = ref(false)
+const storage = ref('')
 
 checkForUpdate()
 
 watch(
   () => accountSheet.open,
-  async () => {
+  async (open) => {
+    if (open)
+      getStorage()
+        .then((usage) => (storage.value = storageText(usage)))
+        .catch(() => {})
     if (!native) return
     const [{ siteOrigin }, { savedAccounts }] = await Promise.all([
       import('../native/site'),
