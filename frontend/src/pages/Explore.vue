@@ -58,14 +58,11 @@
         </router-link>
       </div>
     </section>
-    <section>
+    <section v-if="places.length">
       <h2 class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('Places') }}</h2>
-      <div v-if="places.length" class="h-80 sm:h-[420px]">
+      <div class="h-80 sm:h-[420px]">
         <PlacesMap :places="places" />
       </div>
-      <p v-else-if="data" class="text-base text-ink-gray-5">
-        {{ __('Photos with a location show up on a map here.') }}
-      </p>
       <div v-if="namedPlaces.length" class="mt-3 flex flex-wrap gap-2">
         <router-link
           v-for="place in namedPlaces"
