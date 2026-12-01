@@ -489,7 +489,10 @@
       icon="lucide-trash-2"
       theme="red"
       size="sm"
-      :actions="[{ label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteForever }]"
+      :actions="[
+        { label: __('Cancel'), onClick: () => (confirmForever = false) },
+        { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteForever },
+      ]"
     />
     <ActionSheet v-model:open="moreOpen" :options="moreActions" />
   </Teleport>

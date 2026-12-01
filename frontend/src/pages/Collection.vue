@@ -19,7 +19,10 @@
     icon="lucide-trash-2"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Empty trash'), variant: 'solid', theme: 'red', onClick: emptyTrash }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (confirmEmpty = false) },
+      { label: __('Empty trash'), variant: 'solid', theme: 'red', onClick: emptyTrash },
+    ]"
   />
   <PhotoGrid
     :handle="handle"

@@ -149,7 +149,10 @@
     icon="lucide-trash-2"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (confirmDelete = false) },
+      { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected },
+    ]"
   />
 </template>
 
