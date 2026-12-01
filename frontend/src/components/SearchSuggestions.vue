@@ -1,13 +1,13 @@
 <template>
-  <div class="flex flex-col gap-7 px-3 py-5 sm:px-5">
-    <section v-if="recent.length">
+  <div v-if="!filter || matches" class="flex flex-col gap-7 px-3 py-5 sm:px-5">
+    <section v-if="shownRecent.length">
       <div class="mb-2 flex items-center justify-between">
         <h2 class="text-base font-semibold text-ink-gray-8">{{ __('Recent searches') }}</h2>
         <Button variant="ghost" size="sm" @click="clearRecent">{{ __('Clear') }}</Button>
       </div>
       <div class="flex flex-wrap gap-2">
         <router-link
-          v-for="term in recent"
+          v-for="term in shownRecent"
           :key="term"
           :to="{ name: 'photos-search', query: { q: term } }"
           class="flex items-center gap-1.5 rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8"
@@ -18,11 +18,11 @@
       </div>
     </section>
 
-    <section v-if="people.length">
+    <section v-if="shownPeople.length">
       <h2 class="mb-3 text-base font-semibold text-ink-gray-8">{{ __('People') }}</h2>
       <div class="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1">
         <router-link
-          v-for="person in people"
+          v-for="person in shownPeople"
           :key="person.name"
           :to="{ name: 'photos-person', params: { person: person.name } }"
           class="flex w-16 shrink-0 flex-col items-center gap-1.5"
@@ -33,11 +33,11 @@
       </div>
     </section>
 
-    <section v-if="places.length">
+    <section v-if="shownPlaces.length">
       <h2 class="mb-3 text-base font-semibold text-ink-gray-8">{{ __('Places') }}</h2>
       <div class="flex flex-wrap gap-2">
         <router-link
-          v-for="place in places"
+          v-for="place in shownPlaces"
           :key="place.place!"
           :to="{ name: 'photos-search', query: { place: place.place } }"
           class="flex items-center gap-1.5 rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8"
@@ -48,11 +48,11 @@
       </div>
     </section>
 
-    <section v-if="explore?.things.length">
+    <section v-if="shownThings.length">
       <h2 class="mb-3 text-base font-semibold text-ink-gray-8">{{ __('Things') }}</h2>
       <div class="flex flex-wrap gap-2">
         <router-link
-          v-for="thing in explore.things.slice(0, 12)"
+          v-for="thing in shownThings"
           :key="thing.thing"
           :to="{ name: 'photos-search', query: { thing: thing.thing } }"
           class="rounded-full bg-surface-gray-2 px-3 py-1.5 text-base text-ink-gray-8"
@@ -62,17 +62,17 @@
       </div>
     </section>
 
-    <div v-if="status === 'loading'" class="flex justify-center py-8">
+    <div v-if="!filter && status === 'loading'" class="flex justify-center py-8">
       <LoadingIndicator class="size-5 text-ink-gray-5" />
     </div>
     <LoadFailed
-      v-else-if="status === 'failed'"
+      v-else-if="!filter && status === 'failed'"
       :title="__('Couldn\'t load suggestions')"
       :retrying="retrying"
       @retry="load"
     />
     <div
-      v-else-if="!recent.length && !people.length && !places.length && !explore?.things.length"
+      v-else-if="!filter && !recent.length && !people.length && !places.length && !explore?.things.length"
       class="flex flex-col items-center gap-2 py-20 text-center"
     >
       <div class="text-lg font-medium text-ink-gray-8">{{ __('Search your photos') }}</div>
@@ -98,9 +98,22 @@ import LoadFailed from './LoadFailed.vue'
 const recent = recentSearches
 const people = ref<Person[]>([])
 const explore = ref<Awaited<ReturnType<typeof getExplore>> | null>(null)
-const places = computed(() => (explore.value?.places ?? []).filter((place) => place.place).slice(0, 10))
+const places = computed(() => (explore.value?.places ?? []).filter((place) => place.place))
 const status = ref<'loading' | 'failed' | 'ready'>('loading')
 const retrying = ref(false)
+
+const props = defineProps<{ filter?: string }>()
+const matching = <T,>(items: T[], text: (item: T) => string) => {
+  const term = props.filter?.toLowerCase()
+  return term ? items.filter((item) => text(item).toLowerCase().includes(term)) : items
+}
+const shownRecent = computed(() => matching(recent.value, (term) => term))
+const shownPeople = computed(() => matching(people.value, (person) => person.person_name || ''))
+const shownPlaces = computed(() => matching(places.value, (place) => place.place || '').slice(0, 10))
+const shownThings = computed(() => matching(explore.value?.things ?? [], (thing) => __(thing.thing)).slice(0, 12))
+const matches = computed(
+  () => shownRecent.value.length + shownPeople.value.length + shownPlaces.value.length + shownThings.value.length,
+)
 
 const clearRecent = () => clearRecentSearches()
 
