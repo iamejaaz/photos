@@ -145,7 +145,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Button, Dialog, LoadingIndicator, providePortalTarget, toast } from 'frappe-ui'
+import { Button, Dialog, LoadingIndicator, providePortalTarget, toast, useKeyboardShortcut } from 'frappe-ui'
 import LucideCloudOff from '~icons/lucide/cloud-off'
 import LucideFlipHorizontal2 from '~icons/lucide/flip-horizontal-2'
 import LucideRotateCw from '~icons/lucide/rotate-cw'
@@ -235,6 +235,14 @@ function discard() {
 }
 
 useBackClose(() => Boolean(props.photo) && !confirmDiscard.value, requestClose)
+useKeyboardShortcut({
+  combo: 'Escape',
+  description: __('Close the editor'),
+  group: __('Viewer'),
+  enabled: () => Boolean(props.photo),
+  allowInInput: true,
+  handler: requestClose,
+})
 useBackClose(
   () => confirmDiscard.value,
   () => (confirmDiscard.value = false),

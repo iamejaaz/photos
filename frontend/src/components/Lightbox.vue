@@ -569,6 +569,7 @@ import StyleLayer from './StyleLayer.vue'
 import MoveFaceDialog from './MoveFaceDialog.vue'
 import FaceAvatar from './FaceAvatar.vue'
 import { formatBytes } from '../format'
+import { menuOpen } from '../utils'
 import { useBackClose } from '../composables/useBackClose'
 import { SWIPE_GAP, useViewerGestures } from '../composables/useViewerGestures'
 import PhotoEditor from './PhotoEditor.vue'
@@ -1074,7 +1075,7 @@ function stopSlideshow(event: KeyboardEvent) {
   event.stopImmediatePropagation()
 }
 
-const viewing = () => lightbox.open && !lightbox.slideshow && !editing.value
+const viewing = () => lightbox.open && !lightbox.slideshow && !editing.value && !menuOpen()
 useKeyboardShortcut([
   {
     combo: 'ArrowLeft',

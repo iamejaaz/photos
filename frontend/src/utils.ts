@@ -2,6 +2,8 @@ import dayjs from 'dayjs'
 
 import type { Photo } from './resources/photos'
 
+export const menuOpen = () => Boolean(document.querySelector('[role="menu"]'))
+
 export const itemCount = (count: number) => (count === 1 ? __('1 item') : __('{0} items', [count]))
 
 export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHeaders?: boolean) {

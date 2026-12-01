@@ -149,6 +149,7 @@ import PhotosSidebar from '../components/PhotosSidebar.vue'
 import { useBackClose } from '../composables/useBackClose'
 import { changeZoom } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
+import { menuOpen } from '../utils'
 import {
   exportFailed,
   exportProgress,
@@ -348,7 +349,7 @@ useKeyboardShortcut([
     combo: 'Escape',
     description: __('Clear selection'),
     group: __('Grid'),
-    enabled: () => browsing() && selection.size > 0,
+    enabled: () => browsing() && selection.size > 0 && !menuOpen(),
     handler: clearSelection,
   },
 ])
