@@ -248,6 +248,10 @@
             <LucideInfo class="size-5" />
             {{ __('Info') }}
           </button>
+          <button v-if="!inDrive && photo.download !== 0" class="viewer-action" @click="download([photo])">
+            <LucideDownload class="size-5" />
+            {{ __('Download') }}
+          </button>
           <template v-if="trashed && photo.write">
             <button class="viewer-action" @click="restore([photo.name])">
               <LucideRotateCcw class="size-5" />

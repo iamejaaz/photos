@@ -46,7 +46,7 @@
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
-        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found"
+        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found && !single"
         variant="subtle"
         :loading="finding"
         @click="startFindMe"
@@ -68,7 +68,7 @@
         <template v-if="!phone">{{ __('Share') }}</template>
       </Button>
       <Button
-        v-if="album"
+        v-if="album && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Activity')"
@@ -78,7 +78,7 @@
         <template #icon><LucideMessageCircle class="size-4" /></template>
       </Button>
       <Button
-        v-if="handle.feed.rows.length"
+        v-if="handle.feed.rows.length && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Slideshow')"
@@ -229,7 +229,7 @@
 
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
@@ -336,6 +336,16 @@ const albumSpan = computed(() => {
   const range = from && to && from !== to ? __('{0} to {1}', [from, to]) : to || from
   return range ? `${itemCount(album.value.count)} · ${range}` : itemCount(album.value.count)
 })
+
+const single = computed(() => Boolean(album.value?.is_link && album.value.count === 1))
+const stopSingle = watch(
+  () => single.value && handle.feed.rows.length === 1 && handle.feed.rows[0].name,
+  (name) => {
+    if (!name) return
+    openLightbox(handle, name)
+    stopSingle()
+  },
+)
 
 const camera = ref(false)
 const touchScreen = useMediaQuery('(pointer: coarse)')
@@ -444,7 +454,7 @@ const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
   const items: SheetOption[] = []
-  if (phone.value) {
+  if (phone.value && !single.value) {
     items.push({
       label: __('Activity'),
       icon: LucideMessageCircle,
