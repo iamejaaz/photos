@@ -18,7 +18,7 @@
           >
             {{ __('Reset') }}
           </button>
-          <Button variant="solid" :loading="saving" :disabled="status !== 'ready'" @click="save">{{
+          <Button variant="solid" :loading="saving" :disabled="status !== 'ready' || !dirty" @click="save">{{
             __('Save copy')
           }}</Button>
         </div>
