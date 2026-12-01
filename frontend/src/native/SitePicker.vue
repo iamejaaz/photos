@@ -23,7 +23,14 @@
         autocorrect="off"
         autofocus
       />
-      <ErrorMessage :message="error" />
+      <ErrorMessage v-if="error" :message="error" />
+      <p v-else-if="!cancellable" class="text-sm text-ink-gray-5">
+        {{
+          __(
+            'This is the address where you open Photos in a browser. No site yet? Ask whoever set up Photos for you.',
+          )
+        }}
+      </p>
       <Button
         variant="solid"
         size="lg"
