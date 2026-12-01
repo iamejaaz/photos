@@ -46,7 +46,7 @@
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
-        v-if="album?.find_me && !found"
+        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found"
         variant="subtle"
         :loading="finding"
         :aria-label="__('Find me')"
