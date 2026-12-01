@@ -207,7 +207,16 @@ import { type Album } from '../resources/albums'
 import { type Photo, getPhotoRow, isVideo, saveToLibrary } from '../resources/photos'
 import { createAnimation } from '../resources/edit'
 import { activeFeed, createStaticFeed } from '../data/feed'
-import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
+import {
+  archive,
+  download,
+  downloadLabel,
+  hide,
+  removeForever,
+  restore,
+  toggleFavourite,
+  trash,
+} from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
@@ -296,7 +305,7 @@ const actions = computed<Action[]>(() => {
     keepSelection: true,
     run: (names) => pickAlbumFor(names),
   }
-  const save: Action = { label: __('Download'), icon: LucideDownload, run: () => download(selected()) }
+  const save: Action = { label: downloadLabel(), icon: LucideDownload, run: () => download(selected()) }
   const share: Action = {
     label: __('Share'),
     icon: LucideShare2,
@@ -473,7 +482,7 @@ const PHONE_LABELS: Record<string, string> = {
   [__('Use as album cover')]: __('Cover'),
   [__('Save to your photos')]: __('Save'),
 }
-const PHONE_FIRST = [__('Share'), __('Add to album'), __('Download'), __('Move to trash')]
+const PHONE_FIRST = [__('Share'), __('Add to album'), downloadLabel(), __('Move to trash')]
 const phoneOrder = computed(() =>
   [...actions.value].sort((a, b) => {
     const rank = (action: Action) => (PHONE_FIRST.indexOf(action.label) + 1 || 99) + (action.more ? 100 : 0)

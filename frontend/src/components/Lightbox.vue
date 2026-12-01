@@ -566,7 +566,16 @@ import { HIDDEN_PHOTOS } from '../resources/hidden'
 import { activeFeed, createStaticFeed } from '../data/feed'
 import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
 import ActionSheet, { type SheetOption } from './ActionSheet.vue'
-import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
+import {
+  archive,
+  download,
+  downloadLabel,
+  hide,
+  removeForever,
+  restore,
+  toggleFavourite,
+  trash,
+} from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
 import { addressedPhoto, albumActions, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
@@ -598,7 +607,7 @@ const moreActions = computed(() => {
   const items: SheetOption[] = [{ label: __('Slideshow'), icon: LucidePlay, onClick: () => (lightbox.slideshow = true) }]
   if (photo.value?.download !== 0)
     items.push({
-      label: __('Download'),
+      label: downloadLabel(),
       icon: LucideDownload,
       onClick: () => photo.value && download([photo.value]),
     })

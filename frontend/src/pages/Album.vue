@@ -146,7 +146,7 @@
         </span>
         <Button v-if="foundByFace" variant="ghost" @click="takeSelfie">{{ __('Not you? Take a selfie') }}</Button>
         <Button v-if="album?.access?.download" variant="solid" @click="downloadFound">
-          {{ __('Download these') }}
+          {{ native ? __('Save these to phone') : __('Download these') }}
         </Button>
         <Button variant="subtle" @click="showAll">{{ __('Show all') }}</Button>
       </div>
@@ -292,6 +292,7 @@ import { startExport } from '../data/imports'
 import { itemCount } from '../utils'
 
 const props = defineProps<{ album: string }>()
+const native = Boolean(import.meta.env.VITE_NATIVE)
 const router = useRouter()
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 
@@ -455,7 +456,11 @@ const menu = computed(() => {
       items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
   if (album.value?.count && access.download)
-    items.push({ label: __('Download album'), icon: LucideDownload, onClick: downloadAll })
+    items.push({
+      label: native ? __('Save album to phone') : __('Download album'),
+      icon: LucideDownload,
+      onClick: downloadAll,
+    })
   if (access.write)
     items.push({
       label: __('Rename'),

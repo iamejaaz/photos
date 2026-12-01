@@ -162,6 +162,7 @@ export async function hide(names: string[], value = true) {
     value ? backLabel : hiddenLabel,
   )
 }
+export const downloadLabel = () => (import.meta.env.VITE_NATIVE ? __('Save to phone') : __('Download'))
 export const download = async (photos: Photo[]) => {
   if (!import.meta.env.VITE_NATIVE) {
     if (photos.length === 1) {
