@@ -4,7 +4,6 @@ import { translationPlugin } from '@/boot/translation'
 
 import { tokenStore } from './auth'
 import { photosBackup } from './backup'
-import { installFetch } from './http'
 import { watchExternalLinks } from './links'
 import { setMediaSession, trimMediaCache } from './media'
 import { clearOfflineData, offline, savedBoot, saveBoot } from './offline'
@@ -64,7 +63,6 @@ export async function startNative(): Promise<boolean> {
     return showPicker(site, state === 'rejected' ? __('Please sign in again.') : undefined)
   }
   setActiveSite(site.url, accessToken)
-  installFetch()
   setTokenRefreshedHandler((token) => {
     getSocket()?.setToken(token)
     setMediaSession(token)
