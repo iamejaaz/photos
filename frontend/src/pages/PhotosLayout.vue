@@ -199,8 +199,8 @@ if (loggedIn.value) {
         return
       }
       googleImport.running = false
-      notifyUploaded()
       const imported = data.imported ?? 0
+      notifyUploaded(imported > 0)
       toast.success(
         imported === 1
           ? __('Imported 1 item from Google Photos')
