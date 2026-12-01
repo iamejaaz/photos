@@ -85,11 +85,14 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import dayjs from 'dayjs'
 import LucideChevronsUpDown from '~icons/lucide/chevrons-up-down'
 
 import { type MonthCount, getMonths } from '../resources/photos'
 import { gridNav } from '../data/feed'
+import { onUploaded } from '../data/uploads'
+import { subscribe } from '../realtime'
 
 interface Mark extends MonthCount {
   top: number
@@ -102,7 +105,11 @@ const months = ref<MonthCount[]>([])
 const track = ref<HTMLElement>()
 const hover = ref<Mark | null>(null)
 const current = computed(() => gridNav.month)
-getMonths().then((data) => (months.value = data))
+const loadMonths = () => getMonths().then((data) => (months.value = data))
+loadMonths()
+const loadSoon = useDebounceFn(loadMonths, 1000, { maxWait: 5000 })
+onBeforeUnmount(onUploaded(loadSoon))
+onBeforeUnmount(subscribe('photos-metadata-ready', loadSoon))
 
 const marks = computed<Mark[]>(() => {
   const weights = months.value.map((row) => Math.sqrt(row.count))
