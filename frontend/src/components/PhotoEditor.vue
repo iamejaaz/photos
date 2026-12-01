@@ -134,7 +134,10 @@
         :title="__('Discard edits?')"
         :message="__('Your changes to this photo will be lost.')"
         size="sm"
-        :actions="[{ label: __('Discard'), variant: 'solid', theme: 'red', onClick: discard }]"
+        :actions="[
+          { label: __('Keep editing'), onClick: () => (confirmDiscard = false) },
+          { label: __('Discard'), variant: 'solid', theme: 'red', onClick: discard },
+        ]"
       />
     </div>
   </Teleport>
