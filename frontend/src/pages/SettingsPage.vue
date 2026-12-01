@@ -1,7 +1,13 @@
 <template>
   <PageHeader>
-    <div class="flex min-w-0 items-center gap-1">
-      <Button variant="ghost" :aria-label="__('Back')" @click="goBack">
+    <div class="flex min-w-0 items-center gap-2">
+      <Button
+        class="-ml-2 shrink-0"
+        variant="ghost"
+        :size="phone ? 'lg' : 'sm'"
+        :aria-label="__('Back')"
+        @click="goBack"
+      >
         <template #icon><LucideArrowLeft class="size-5" /></template>
       </Button>
       <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ current?.label ?? __('Settings') }}</h1>
@@ -38,6 +44,7 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
+import { useMediaQuery } from '@vueuse/core'
 import { Button, LoadingIndicator, PageHeader, usePageMeta } from 'frappe-ui'
 import LucideArrowLeft from '~icons/lucide/arrow-left'
 import LucideSunMoon from '~icons/lucide/sun-moon'
@@ -52,6 +59,7 @@ import { themeOptions, themeLabel } from '../data/theme'
 
 const props = defineProps<{ section?: string }>()
 const router = useRouter()
+const phone = useMediaQuery('(max-width: 639px)')
 const failed = ref(false)
 const retrying = ref(false)
 const choosingTheme = ref(false)
