@@ -16,14 +16,16 @@
     </Button>
   </div>
   <div v-else class="flex flex-col gap-8 p-3 sm:p-5">
-    <section v-if="people.length">
+    <section v-if="people.length || peopleScan?.enabled">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-lg font-semibold text-ink-gray-9">{{ __('People') }}</h2>
         <router-link :to="{ name: 'photos-people' }" class="text-base text-ink-gray-6 hover:text-ink-gray-9">
           {{ __('View all') }}
         </router-link>
       </div>
+      <p v-if="!people.length" class="text-base text-ink-gray-5">{{ noPeopleText(peopleScan!) }}</p>
       <div
+        v-else
         ref="peopleRow"
         class="flex gap-4 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
@@ -151,7 +153,7 @@ import LucidePlay from '~icons/lucide/play'
 
 import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
-import { type Person, getPeople } from '../resources/people'
+import { type Person, getPeople, noPeopleText } from '../resources/people'
 import { type Place, getExplore, getPlaces } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
@@ -177,6 +179,7 @@ const empty = computed(
 )
 const namedPlaces = computed(() => places.value.filter((place) => place.place).slice(0, 16))
 const people = ref<Person[]>([])
+const peopleScan = ref<Awaited<ReturnType<typeof getPeople>>>()
 const PERSON_WIDTH = 96
 const PERSON_GAP = 16
 const MIN_PEOPLE = 12
@@ -202,7 +205,10 @@ async function load() {
     .then((result) => (allPlaces.value = result))
     .catch(() => {})
   getPeople()
-    .then((result) => (people.value = result.people))
+    .then((result) => {
+      peopleScan.value = result
+      people.value = result.people
+    })
     .catch(() => {})
     .finally(() => (peopleLoaded.value = true))
   await explore
