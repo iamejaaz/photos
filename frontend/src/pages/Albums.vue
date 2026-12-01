@@ -16,10 +16,10 @@
   <section v-if="shared && links.length" class="px-3 pt-4 sm:px-5">
     <h2 class="mb-2 text-base font-semibold text-ink-gray-8">{{ __('Links you shared') }}</h2>
     <div class="flex flex-col divide-y divide-outline-gray-1">
-      <div v-for="link in links" :key="link.name" class="flex items-center gap-3 py-2">
+      <div v-for="link in links" :key="link.name" class="flex flex-wrap items-center gap-x-3 py-2">
         <router-link
           :to="{ name: 'photos-album', params: { album: link.name } }"
-          class="flex min-w-0 flex-1 items-center gap-3"
+          class="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0"
         >
           <img
             v-if="link.cover"
@@ -34,8 +34,10 @@
             </div>
           </div>
         </router-link>
-        <Button variant="ghost" @click="copyLink(link.name)">{{ __('Copy link') }}</Button>
-        <Button variant="ghost" theme="red" @click="stopping = link">{{ __('Stop sharing') }}</Button>
+        <div class="flex max-sm:pl-11 sm:gap-3">
+          <Button variant="ghost" @click="copyLink(link.name)">{{ __('Copy link') }}</Button>
+          <Button variant="ghost" theme="red" @click="stopping = link">{{ __('Stop sharing') }}</Button>
+        </div>
       </div>
     </div>
   </section>
