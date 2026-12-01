@@ -9,15 +9,7 @@
         <div class="text-base text-ink-gray-6">
           {{ count === 1 ? __('Anyone with this link can see this photo.') : __('Anyone with this link can see these photos.') }}
         </div>
-        <div class="flex items-center gap-2">
-          <TextInput
-            :model-value="link"
-            readonly
-            class="flex-1"
-            @focus="($event.target as HTMLInputElement).select()"
-          />
-          <Button variant="solid" @click="copy">{{ copied ? __('Copied') : __('Copy') }}</Button>
-        </div>
+        <ShareLink v-model:copied="copied" :link="link" />
         <div class="text-sm text-ink-gray-5">
           {{ __('Find it later under Sharing, where you can also stop sharing it.') }}
         </div>
@@ -42,7 +34,7 @@
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
 import { computed, ref, watch } from 'vue'
-import { Button, Dialog, TextInput, toast } from 'frappe-ui'
+import { Button, Dialog, toast } from 'frappe-ui'
 import LucideLink from '~icons/lucide/link'
 import LucideSend from '~icons/lucide/send'
 
@@ -51,6 +43,7 @@ import { downloadUrl } from '../resources/media'
 import { activeFeed } from '../data/feed'
 import { clearSelection } from '../data/selection'
 import { sharePhotos } from '../data/dialogs'
+import ShareLink from './ShareLink.vue'
 
 const MAX_SEND = 20
 const count = computed(() => sharePhotos.files.length)
@@ -79,11 +72,6 @@ async function createLink() {
   } finally {
     creating.value = false
   }
-}
-
-async function copy() {
-  await navigator.clipboard.writeText(link.value)
-  copied.value = true
 }
 
 async function sendToApps() {
