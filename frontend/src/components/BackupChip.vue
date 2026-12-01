@@ -6,7 +6,10 @@
     @click="openSettings('backup')"
   >
     <span class="text-lg font-semibold text-ink-gray-9">{{ __('Photos') }}</span>
-    <LucideCloudCheck class="size-4 text-ink-gray-5" />
+    <span class="flex items-center gap-1 text-sm text-ink-gray-5">
+      <LucideCloudCheck class="size-4" />
+      {{ __('Backed up') }}
+    </span>
   </button>
   <button
     v-else-if="status"

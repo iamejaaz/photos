@@ -6,9 +6,11 @@ export type BackupStatus = {
   network: 'wifi' | 'mobile' | 'none'
   includeVideos: boolean
   permission: 'granted' | 'partial' | 'denied' | 'prompt'
+  asksNotifications?: boolean
   running: boolean
   total: number
   done: number
+  backedUp: number
   lastRun: number | null
   lastError: string | null
   signedIn: boolean

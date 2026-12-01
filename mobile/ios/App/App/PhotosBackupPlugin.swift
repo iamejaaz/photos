@@ -44,6 +44,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             "running": engine.running,
             "total": store.total,
             "done": store.done,
+            "backedUp": store.backedUp,
             "lastRun": store.lastRun > 0 ? store.lastRun : NSNull(),
             "lastError": store.lastError.isEmpty ? NSNull() : store.lastError,
             "signedIn": store.signedIn,

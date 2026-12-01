@@ -6,8 +6,13 @@
         {{ __('Backup is connecting to your account. Open this again in a moment.') }}
       </div>
       <template v-else>
-        <div v-if="status.permission === 'prompt'">
-          <Button variant="solid" @click="allow">{{ __('Allow photo access') }}</Button>
+        <div v-if="status.permission === 'prompt'" class="flex flex-col gap-2">
+          <div>
+            <Button variant="solid" @click="allow">{{ __('Allow photo access') }}</Button>
+          </div>
+          <div v-if="status.asksNotifications" class="text-p-base text-ink-gray-6">
+            {{ __('Android then asks to show notifications, so you can see backup progress.') }}
+          </div>
         </div>
         <div v-else-if="status.permission !== 'granted'" class="flex flex-col gap-2">
           <div class="text-base text-ink-gray-7">
@@ -57,7 +62,7 @@
           </div>
         </div>
         <div
-          v-if="status.permission !== 'prompt' && status.permission !== 'denied'"
+          v-if="status.backedUp && status.permission !== 'prompt' && status.permission !== 'denied'"
           class="flex flex-col gap-2"
         >
           <div class="text-base font-medium text-ink-gray-8">{{ __('Free up space') }}</div>
@@ -135,9 +140,11 @@ const summary = computed(() => {
   if (waiting.value === 'wifi')
     return left > 0 ? __('{0} items waiting for Wi-Fi', [left]) : __('Waiting for Wi-Fi')
   if (left > 0) return __('{0} items waiting', [left])
-  return value.lastRun
-    ? __('Up to date, checked at {0}', [dayjs(value.lastRun).format('h:mm A')])
-    : __('Starting…')
+  if (!value.lastRun) return __('Starting…')
+  const checked = dayjs(value.lastRun).format('h:mm A')
+  if (value.backedUp === 1) return __('1 item backed up, checked at {0}', [checked])
+  if (value.backedUp) return __('{0} items backed up, checked at {1}', [value.backedUp, checked])
+  return __('Up to date, checked at {0}', [checked])
 })
 
 async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos'>>) {
@@ -150,6 +157,8 @@ async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 
 async function allow() {
   const { plugin } = await photosBackup()
   status.value = await plugin.requestPermission()
+  if (status.value.permission === 'granted' || status.value.permission === 'partial')
+    status.value = await plugin.setOptions({ enabled: true })
 }
 
 async function openSettings() {

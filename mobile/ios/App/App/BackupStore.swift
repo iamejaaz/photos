@@ -72,6 +72,12 @@ final class BackupStore {
         return loadDone()[key] != nil
     }
 
+    var backedUp: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadDone().count
+    }
+
     func hashOf(_ key: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
