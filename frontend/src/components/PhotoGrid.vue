@@ -108,10 +108,15 @@
                 >
                   {{ badge(tile.photo) }}
                 </span>
-                <LucideStar
-                  v-if="tile.photo.is_favourite"
-                  class="absolute bottom-2 left-2 size-4 fill-white text-white drop-shadow"
-                />
+                <div class="absolute bottom-2 left-2 flex items-center gap-1.5 text-white drop-shadow">
+                  <LucideStar v-if="tile.photo.is_favourite" class="size-4 fill-white" />
+                  <LucideSlidersHorizontal
+                    v-if="tile.photo.edited_from"
+                    class="size-4"
+                    role="img"
+                    :aria-label="__('Edited')"
+                  />
+                </div>
               </div>
               <div
                 class="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/40 to-transparent transition-opacity"
@@ -183,6 +188,7 @@ import {
 import { useResizeObserver } from '@vueuse/core'
 import { Button, LoadingIndicator, shellScrollContainer } from 'frappe-ui'
 import LucidePlay from '~icons/lucide/play'
+import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'
 
 import { type Photo, isVideo } from '../resources/photos'

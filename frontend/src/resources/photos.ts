@@ -27,6 +27,7 @@ export interface Photo {
   added_by_name?: string | null
   live_video?: string | null
   motion_photo?: number
+  edited_from?: string | null
 }
 export interface Page {
   rows: Photo[]

@@ -66,6 +66,7 @@ def media_query(order=None, **kwargs):
             Metadata.place,
             Metadata.live_video,
             Metadata.motion_photo,
+            Metadata.edited_from,
         )
         .orderby(order or taken, order=Order.desc)
     )
