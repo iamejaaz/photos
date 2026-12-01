@@ -51,8 +51,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, useTemplateRef } from 'vue'
-import { useDebounceFn } from '@vueuse/core'
+import { computed, onActivated, onBeforeUnmount, useTemplateRef, watch } from 'vue'
+import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
@@ -71,6 +71,7 @@ import { createFeed } from '../data/feed'
 import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
+import { isUnread } from '../utils'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
@@ -82,6 +83,20 @@ const addingTitle = computed(() =>
 onBeforeUnmount(onUploaded(() => handle.refresh()))
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
+const RECHECK_MS = 3000
+const MAX_RECHECKS = 20
+const unread = computed(() => handle.feed.rows.filter(isUnread).length)
+let rechecks = 0
+const recheck = useIntervalFn(
+  () => (++rechecks > MAX_RECHECKS ? recheck.pause() : handle.refresh()),
+  RECHECK_MS,
+  { immediate: false },
+)
+watch(unread, (count, before) => {
+  if (!count) return recheck.pause()
+  if (count > before) rechecks = 0
+  recheck.resume()
+})
 
 async function backUpPhone() {
   const { startBackup } = await import('../native/backup')
