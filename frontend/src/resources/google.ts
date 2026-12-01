@@ -3,6 +3,7 @@ import { call } from 'frappe-ui'
 const GOOGLE = 'photos.api.google'
 export interface GoogleStatus {
   connected: boolean
+  account?: string | null
   available: boolean
   can_set_up: boolean
 }

@@ -12,6 +12,7 @@ from photos.utils.managers import is_manager, only_managers
 
 PICKER = "https://photospicker.googleapis.com/v1"
 TOKEN_FIELD = "photos_google_refresh_token"
+ACCOUNT = "photos_google_account"
 SOURCE = "google:{}"
 RELAY = "https://photos.m.frappe.cloud"
 CONNECT = "photos:google-connect:{}"
@@ -75,8 +76,10 @@ def _relay_call(relay, method, **data):
 @frappe.whitelist()
 def status():
     available = offered()
+    connected = bool(_refresh_token())
     return {
-        "connected": bool(_refresh_token()),
+        "connected": connected,
+        "account": frappe.defaults.get_user_default(ACCOUNT) if connected else None,
         "available": available,
         "can_set_up": is_manager() and (not available or _relay() is None),
     }
@@ -124,6 +127,10 @@ def connected(nonce: str, handoff: str | None = None, error: str | None = None):
             tokens = {}
         if tokens.get("refresh_token"):
             set_encrypted_password("User", attempt["user"], tokens["refresh_token"], TOKEN_FIELD)
+            if tokens.get("email"):
+                frappe.defaults.set_user_default(ACCOUNT, tokens["email"], attempt["user"])
+            else:
+                frappe.defaults.clear_user_default(ACCOUNT, attempt["user"])
             frappe.db.commit()
             outcome = "connected"
         else:
@@ -143,6 +150,7 @@ def _back_to_app(attempt, outcome):
 @frappe.whitelist(methods=["POST"])
 def disconnect():
     remove_encrypted_password("User", frappe.session.user, TOKEN_FIELD)
+    frappe.defaults.clear_user_default(ACCOUNT)
 
 
 @frappe.whitelist(methods=["POST"])
