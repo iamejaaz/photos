@@ -112,9 +112,7 @@
       {{
         shared
           ? __('Albums people share with you show up here.')
-          : __(
-              'Group photos into albums and share them. A photo can be in many albums and stays where it is in Drive.',
-            )
+          : __('Group photos into albums and share them. A photo can be in many albums at once.')
       }}
     </div>
     <Button v-if="!shared" class="mt-2" variant="solid" size="md" @click="creating = true">
