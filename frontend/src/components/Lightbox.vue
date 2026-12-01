@@ -511,7 +511,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useMediaQuery } from '@vueuse/core'
+import { until, useMediaQuery } from '@vueuse/core'
 import {
   Button,
   Dialog,
@@ -568,7 +568,7 @@ import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
 import ActionSheet, { type SheetOption } from './ActionSheet.vue'
 import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
-import { albumActions, openLightbox, lightbox } from '../data/viewer'
+import { addressedPhoto, albumActions, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
 import { useBottomBar } from '../data/bottomBar'
 import InfoRow from './InfoRow.vue'
@@ -1027,7 +1027,7 @@ if (import.meta.env.VITE_NATIVE)
     import('../native/bars').then(({ viewerBars }) => viewerBars(open, visible)),
   )
 
-const onPopState = () => lightbox.open && close()
+const onPopState = () => lightbox.open && !history.state?.photosViewer && close()
 watch(
   () => lightbox.open,
   (open) => {
@@ -1038,8 +1038,40 @@ watch(
       feed.value.remove(rows.value.filter((row) => !row.is_favourite).map((row) => row.name))
     if (open && !history.state?.photosViewer) {
       chrome.value = true
-      history.pushState({ ...history.state, photosViewer: true }, '')
-    } else if (!open && history.state?.photosViewer) history.back()
+      const position = (history.state?.position ?? 0) + 1
+      history.pushState({ ...history.state, position, photosViewer: true }, '')
+    } else if (!open && history.state?.photosViewer && !addressedPhoto.value) history.back()
+  },
+  { immediate: true },
+)
+
+function photoAddress(name: string) {
+  const url = new URL(window.location.href)
+  url.searchParams.set('photo', name)
+  return url
+}
+watch(
+  () => lightbox.open && photo.value?.name,
+  (name) => name && history.state?.photosViewer && history.replaceState(history.state, '', photoAddress(name)),
+)
+watch(
+  addressedPhoto,
+  async (name) => {
+    if (!name) return
+    await nextTick()
+    await until(activeFeed).toBeTruthy({ timeout: 3000 })
+    const handle = activeFeed.value
+    if (handle) await until(() => handle.feed.loaded).toBe(true, { timeout: 8000 })
+    let target = handle?.feed.rows.some((row) => row.name === name) ? handle : null
+    if (!target) {
+      const row = await getPhotoRow(name).catch(() => null)
+      if (row) target = createStaticFeed([row])
+    }
+    if (addressedPhoto.value !== name) return
+    addressedPhoto.value = null
+    if (lightbox.open) return
+    if (target) openLightbox(target, name)
+    else if (history.state?.photosViewer) history.back()
   },
   { immediate: true },
 )
