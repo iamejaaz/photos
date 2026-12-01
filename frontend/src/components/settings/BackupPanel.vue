@@ -150,6 +150,8 @@ async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 
 async function allow() {
   const { plugin } = await photosBackup()
   status.value = await plugin.requestPermission()
+  if (status.value.permission === 'granted' || status.value.permission === 'partial')
+    status.value = await plugin.setOptions({ enabled: true })
 }
 
 async function openSettings() {
