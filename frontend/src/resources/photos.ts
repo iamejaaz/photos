@@ -8,6 +8,7 @@ export interface Photo {
   mime_type: string
   file_size: number
   taken: string
+  metadata?: string | null
   width: number | null
   height: number | null
   duration: number | null

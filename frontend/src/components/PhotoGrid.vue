@@ -37,6 +37,7 @@
             >
               <SelectCheck :selected="isGroupSelected(group)" />
             </button>
+            <LoadingIndicator v-if="group.key === UNREAD" class="mr-1.5 size-3.5 text-ink-gray-5" />
             <span class="text-sm font-medium text-ink-gray-7">{{ group.label }}</span>
           </div>
           <div
@@ -194,7 +195,7 @@ import LucideStar from '~icons/lucide/star'
 import { type Photo, isVideo } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import SelectCheck from './SelectCheck.vue'
-import { dayGroups } from '../utils'
+import { UNREAD, dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
