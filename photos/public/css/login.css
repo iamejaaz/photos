@@ -9,3 +9,8 @@
 		padding-block: 0.875rem;
 	}
 }
+
+.form-signup:has(.login-success-banner:not(.hidden)) .form-group,
+.form-signup:has(.login-success-banner:not(.hidden)) .btn-signup {
+	display: none;
+}
