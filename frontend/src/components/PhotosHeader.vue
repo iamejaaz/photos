@@ -274,8 +274,11 @@ const DETAILS = new Set(['photos-search', 'photos-person', 'photos-album', 'phot
 const isDetail = computed(() => DETAILS.has(String(route.name)))
 
 function goBack() {
-  if (window.history.state?.back) router.back()
-  else router.push({ name: 'photos-library' })
+  if (window.history.state?.back) return router.back()
+  const { thing, place, camera } = route.query
+  const desktop = window.matchMedia('(min-width: 768px)').matches
+  if (route.name === 'photos-search' && (thing || place || camera)) router.push({ name: 'photos-explore' })
+  else router.push({ name: desktop ? 'photos-home' : 'photos-library' })
 }
 const query = defineModel<string>('query', { default: '' })
 watch(query, (value) => {
