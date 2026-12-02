@@ -1,6 +1,6 @@
 <template>
   <PhotosHeader
-    v-if="loggedIn || !error"
+    v-if="loggedIn || (!error && !gate)"
     mode="album"
     :album="album ?? undefined"
     hide-upload
@@ -101,37 +101,19 @@
     </template>
   </PhotosHeader>
 
-  <form
-    v-if="gate === 'locked'"
-    class="mx-auto flex max-w-xs flex-col items-center gap-3 px-6 py-24 text-center"
-    @submit.prevent="unlock"
-  >
-    <LucideLock class="size-6 text-ink-gray-6" />
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('This album is protected') }}</div>
-    <div class="text-base text-ink-gray-5">{{ __('Enter the password you were given.') }}</div>
-    <Password v-model="password" class="w-full" autofocus />
-    <ErrorMessage :message="passwordError" />
-    <Button variant="solid" class="w-full" type="submit" :loading="unlocking">{{ __('Open album') }}</Button>
-  </form>
-  <div v-else-if="gate === 'expired'" class="flex flex-col items-center gap-2 px-6 py-24 text-center">
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('This link has expired') }}</div>
-    <div class="text-base text-ink-gray-5">{{ __('Ask the person who shared it for a new one.') }}</div>
-  </div>
-  <div v-else-if="gate === 'missing'" class="flex flex-col items-center gap-2 px-6 py-24 text-center">
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('This link is no longer available') }}</div>
-    <div class="text-base text-ink-gray-5">{{ __('The album was deleted or its link was stopped.') }}</div>
-    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-albums' }">
-      {{ __('Go to albums') }}
-    </Button>
-  </div>
-  <div v-else-if="error" class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
+  <div v-if="wall" class="mx-auto flex max-w-sm flex-col items-center gap-3 px-6 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
-      <LucideLock class="size-6 text-ink-gray-6" />
+      <component :is="wall.icon" class="size-6 text-ink-gray-6" />
     </div>
-    <div class="text-lg font-medium text-ink-gray-8">{{ __("You can't open this album") }}</div>
-    <div class="max-w-sm text-base text-ink-gray-5">{{ error }}</div>
-    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-sharing' }">
-      {{ __('Go to Sharing') }}
+    <div class="text-lg font-medium text-ink-gray-8">{{ wall.title }}</div>
+    <div class="text-base text-ink-gray-5">{{ wall.text }}</div>
+    <form v-if="gate === 'locked'" class="flex w-full max-w-xs flex-col gap-3" @submit.prevent="unlock">
+      <Password v-model="password" class="w-full" :aria-label="__('Password')" autofocus />
+      <ErrorMessage :message="passwordError" />
+      <Button variant="solid" class="w-full" type="submit" :loading="unlocking">{{ __('Open album') }}</Button>
+    </form>
+    <Button v-else-if="loggedIn && wall.route" variant="subtle" size="md" class="mt-2" :route="{ name: wall.route }">
+      {{ wall.action }}
     </Button>
   </div>
   <LoadFailed v-else-if="failed" :title="__('Couldn\'t load this album')" :retrying="retrying" @retry="retry" />
@@ -261,7 +243,7 @@
 
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { type Component, computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
@@ -277,6 +259,7 @@ import {
   toast,
   usePageMeta,
 } from 'frappe-ui'
+import LucideLink2Off from '~icons/lucide/link-2-off'
 import LucideLock from '~icons/lucide/lock'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
@@ -299,6 +282,7 @@ import { readString, writeString } from '@/utils/localStorage'
 import {
   ALBUM_PHOTOS,
   type Album,
+  type AlbumGate,
   addToAlbum,
   albumGate,
   collectUpload,
@@ -463,10 +447,9 @@ async function refresh() {
       return
     }
     failed.value = false
-    const state = (await albumGate(props.album).catch(() => null)) as
-      | { locked: boolean; expired: boolean; missing?: boolean }
-      | null
+    const state = await albumGate(props.album).catch(() => null)
     if (state?.locked || state?.expired || state?.missing) {
+      gateInfo.value = state
       gate.value = state.missing ? 'missing' : state.locked ? 'locked' : 'expired'
       return
     }
@@ -543,6 +526,40 @@ async function downloadAll() {
 }
 
 const gate = ref<'locked' | 'expired' | 'missing' | null>(null)
+const gateInfo = ref<AlbumGate | null>(null)
+const wall = computed<{ icon: Component; title: string; text: string; route?: string; action?: string } | null>(() => {
+  if (gate.value === 'locked')
+    return {
+      icon: LucideLock,
+      title: gateInfo.value?.title || __('This album is protected'),
+      text: gateInfo.value?.owner_name
+        ? __('Shared by {0}. Enter the password you were given.', [gateInfo.value.owner_name])
+        : __('Enter the password you were given.'),
+    }
+  if (gate.value === 'expired')
+    return {
+      icon: LucideLink2Off,
+      title: __('This link has expired'),
+      text: __('Ask the person who shared it for a new one.'),
+    }
+  if (gate.value === 'missing')
+    return {
+      icon: LucideLink2Off,
+      title: __('This link is no longer available'),
+      text: __('The album was deleted or its link was stopped.'),
+      route: 'photos-albums',
+      action: __('Go to albums'),
+    }
+  if (error.value)
+    return {
+      icon: LucideLock,
+      title: __("You can't open this album"),
+      text: error.value,
+      route: 'photos-sharing',
+      action: __('Go to Sharing'),
+    }
+  return null
+})
 const password = ref('')
 const passwordError = ref('')
 const unlocking = ref(false)
