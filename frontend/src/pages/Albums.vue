@@ -172,7 +172,7 @@
     </div>
   </Dialog>
   <Dialog v-model:open="creating" :title="__('New album')" size="sm">
-    <NewAlbumForm v-model="title" :busy="saving" autofocus @create="create" />
+    <NewAlbumForm v-model="title" :busy="saving" autofocus @create="create" @existing="openExisting" />
   </Dialog>
 </template>
 
@@ -309,6 +309,13 @@ async function create() {
   await loadAlbums()
   const album = { name: 'photos-album', params: { album: name } }
   await (route.query.new ? router.replace(album) : router.push(album))
+  creating.value = false
+  title.value = ''
+}
+
+async function openExisting(album: Album) {
+  const target = { name: 'photos-album', params: { album: album.name } }
+  await (route.query.new ? router.replace(target) : router.push(target))
   creating.value = false
   title.value = ''
 }

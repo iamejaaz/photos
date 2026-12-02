@@ -7,7 +7,9 @@
         :busy="busy"
         :placeholder="albumPicker.create ? undefined : __('New album title')"
         :autofocus="!targets.length"
+        :existing-label="__('Add to it')"
         @create="create"
+        @existing="(album) => add(album.name, album.title)"
       />
       <button
         v-for="album in targets"
