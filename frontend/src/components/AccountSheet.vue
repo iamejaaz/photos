@@ -26,7 +26,7 @@
               <div class="truncate text-sm text-ink-gray-5">{{ hostOf(other.url) }}</div>
             </div>
           </button>
-          <Button variant="ghost" :aria-label="__('Remove from this phone')" @click="remove(other)">
+          <Button variant="ghost" :aria-label="__('Remove from this phone')" @click="removing = other">
             <template #icon><LucideX class="size-4" /></template>
           </Button>
         </div>
@@ -95,6 +95,26 @@
       { label: __('Sign out'), variant: 'solid', theme: 'red', onClick: signOut },
     ]"
   />
+  <Dialog
+    v-if="native"
+    :open="!!removing"
+    :title="__('Remove this site?')"
+    :message="
+      removing
+        ? __('This signs you out of {0} on this phone. To use it again, add the site and sign in.', [
+            hostOf(removing.url),
+          ])
+        : ''
+    "
+    icon="lucide-log-out"
+    theme="red"
+    size="sm"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (removing = null) },
+      { label: __('Remove'), variant: 'solid', theme: 'red', onClick: remove },
+    ]"
+    @update:open="removing = null"
+  />
 </template>
 
 <script setup lang="ts">
@@ -125,6 +145,7 @@ const host = ref(window.location.host)
 const others = ref<Account[]>([])
 const signingOut = ref(false)
 const confirmSignOut = ref(false)
+const removing = ref<Account | null>(null)
 const storage = ref('')
 
 checkForUpdate()
@@ -152,7 +173,10 @@ async function switchTo(account: Account) {
   await switchAccount(account)
 }
 
-async function remove(account: Account) {
+async function remove() {
+  const account = removing.value
+  removing.value = null
+  if (!account) return
   const [{ forgetAccount }, { signOut }] = await Promise.all([
     import('../native/sites'),
     import('../native/auth'),
