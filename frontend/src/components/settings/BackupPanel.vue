@@ -121,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import {
   Button,
@@ -244,6 +244,10 @@ const errorText = (error: string) =>
 const checking = ref(false)
 const freeing = ref(false)
 const freeable = ref<{ count: number; bytes: number } | null>(null)
+watch(
+  () => status.value?.backedUp,
+  () => (freeable.value = null),
+)
 
 async function check() {
   checking.value = true
