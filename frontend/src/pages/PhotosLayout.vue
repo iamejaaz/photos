@@ -48,7 +48,7 @@
               :key="item.label"
               :to="item.to"
               :aria-label="item.label"
-              class="flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
+              class="relative flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
               :class="
                 activeTab === item.to.name
                   ? 'bg-surface-gray-3 font-semibold text-ink-gray-9'
@@ -56,6 +56,11 @@
               "
             >
               <component :is="item.icon" class="size-5" />
+              <span
+                v-if="item.to.name === 'photos-sharing' && hasNewShares"
+                class="absolute right-4 top-1.5 size-2 rounded-full bg-surface-gray-7"
+                :aria-label="__('New')"
+              />
               <span>{{ item.label }}</span>
             </router-link>
           </div>
@@ -147,7 +152,7 @@ import MemoryStory from '../components/MemoryStory.vue'
 import PullToRefresh from '../components/PullToRefresh.vue'
 import PhotosSidebar from '../components/PhotosSidebar.vue'
 import { useBackClose } from '../composables/useBackClose'
-import { changeZoom } from '../data/prefs'
+import { changeZoom, hasNewShares } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
 import { menuOpen } from '../utils'
 import {
