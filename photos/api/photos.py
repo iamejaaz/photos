@@ -167,6 +167,7 @@ def _relative_dates():
 
 def _apply_search(query, search):
     search = (search or "").lower()
+    asked = search.split()
     for phrase, (first, last) in _relative_dates().items():
         pattern = rf"\b{phrase}\b"
         if re.search(pattern, search):
@@ -193,12 +194,16 @@ def _apply_search(query, search):
         elif token in ("video", "videos"):
             query = query.where(Node.mime.like("video/%"))
         elif token in ("photo", "photos", "image", "images"):
-            query = query.where(Node.mime.like("image/%"))
+            if len(asked) == 1:
+                query = query.where(Node.mime.like("image/%"))
         else:
             free.append(token)
+    terms = [token for token in free if token not in STOP_WORDS]
+    if not terms and len(free) < len(asked):
+        free = []
     if free:
         condition = None
-        for token in [token for token in free if token not in STOP_WORDS] or free:
+        for token in terms or free:
             like = f"%{token}%"
             words = (
                 Node.title.like(like)
