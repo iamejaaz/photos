@@ -71,7 +71,7 @@ import LucideSunMoon from '~icons/lucide/sun-moon'
 import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { albums } from '../data/albums'
-import { getStorage, storageText } from '../resources/account'
+import { getStorage, spaceText } from '../resources/account'
 import { upload } from '../data/uploads'
 import { libraryShare, openSettings } from '../data/dialogs'
 import { themeOptions } from '../data/theme'
@@ -110,7 +110,7 @@ watch(
   (active) =>
     !active &&
     getStorage()
-      .then((usage) => (storage.value = storageText(usage)))
+      .then((usage) => (storage.value = spaceText(usage)))
       .catch(() => {}),
   { immediate: true },
 )

@@ -15,10 +15,11 @@ export interface Storage {
   videos: number
 }
 export const getStorage = () => call(`${ACCOUNT}.storage`) as Promise<Storage>
-export function storageText({ used, quota, photos, videos }: Storage) {
-  const space = quota
-    ? __('{0} of {1} used', [formatBytes(used), formatBytes(quota)])
-    : __('{0} used', [formatBytes(used)])
+export const spaceText = ({ used, quota }: Storage) =>
+  quota ? __('{0} of {1} used', [formatBytes(used), formatBytes(quota)]) : __('{0} used', [formatBytes(used)])
+export function storageText(usage: Storage) {
+  const { photos, videos } = usage
+  const space = spaceText(usage)
   const counts = [
     photos && (photos === 1 ? __('1 photo') : __('{0} photos', [photos])),
     videos && (videos === 1 ? __('1 video') : __('{0} videos', [videos])),
