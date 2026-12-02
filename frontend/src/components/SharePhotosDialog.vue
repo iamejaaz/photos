@@ -14,11 +14,6 @@
           {{ __('Find it later under Sharing, where you can also stop sharing it.') }}
         </div>
       </template>
-      <div v-else-if="!canSendFiles" class="flex items-center gap-2 text-base text-ink-gray-6">
-        <LoadingIndicator v-if="creating" class="size-4" />
-        {{ creating ? __('Making the link') : __('Could not create the link') }}
-        <Button v-if="!creating" class="ml-auto" @click="createLink">{{ __('Try again') }}</Button>
-      </div>
       <template v-else>
         <div class="text-base text-ink-gray-6">
           {{ count === 1 ? __('Anyone with the link can see this photo.') : __('Anyone with the link can see these photos.') }}
@@ -39,7 +34,7 @@
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
 import { computed, ref, watch } from 'vue'
-import { Button, Dialog, LoadingIndicator, toast } from 'frappe-ui'
+import { Button, Dialog, toast } from 'frappe-ui'
 import LucideLink from '~icons/lucide/link'
 import LucideSend from '~icons/lucide/send'
 
@@ -67,7 +62,6 @@ watch(
     if (!open) return
     link.value = ''
     copied.value = false
-    if (!canSendFiles) createLink()
   },
 )
 
