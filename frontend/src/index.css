@@ -122,6 +122,9 @@ html[data-page-move='fade']::view-transition-new(root) {
     height: 2.75rem;
     font-size: 1rem;
   }
+  form.flex:has(input[data-slot='control']) > button.inline-flex.shrink-0.transition-colors:is(.h-7, .h-8) {
+    height: 2.75rem;
+  }
   :is(button, a).inline-flex.shrink-0.transition-colors:where(:not(.absolute, .fixed, .sticky)),
   .tap-target:where(:not(.absolute, .fixed, .sticky)) {
     position: relative;
