@@ -32,6 +32,7 @@
   <PhotoGrid
     v-if="hasQuery"
     :handle="handle"
+    dense
     :empty-icon="LucideSearchX"
     :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
     :empty-text="

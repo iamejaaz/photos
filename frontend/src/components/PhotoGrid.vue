@@ -24,7 +24,7 @@
           class="min-w-0"
           :class="{ 'flex-1': line.groups.length === 1 }"
         >
-          <div class="group/day flex h-9 items-center pt-1" :class="{ 'px-3': square }">
+          <div v-if="group.label" class="group/day flex h-9 items-center pt-1" :class="{ 'px-3': square }">
             <button
               class="flex shrink-0 overflow-hidden transition-all duration-200"
               :class="
@@ -217,6 +217,7 @@ const props = defineProps<{
   emptyIcon: Component
   groupBy?: 'taken' | 'added'
   monthHeaders?: boolean
+  dense?: boolean
   badge?: (photo: Photo) => string | undefined
 }>()
 
@@ -259,7 +260,18 @@ const targetHeight = computed(() => (width.value < 1100 ? 180 : 220) * zoom.valu
 const square = computed(() => width.value > 0 && width.value < 640)
 const columns = computed(() => Math.min(8, Math.max(2, Math.round(4 / zoom.value))))
 
-const groups = computed(() => dayGroups(props.handle.feed.rows, props.groupBy, props.monthHeaders))
+const DENSE_ROWS = 12
+const groups = computed(() => {
+  const rows = props.handle.feed.rows
+  if (!props.dense || !square.value) return dayGroups(rows, props.groupBy, props.monthHeaders)
+  const size = columns.value * DENSE_ROWS
+  return Array.from({ length: Math.ceil(rows.length / size) }, (_, index) => ({
+    key: `dense-${index}`,
+    label: '',
+    month: null,
+    photos: rows.slice(index * size, (index + 1) * size),
+  }))
+})
 
 const lines = computed<Line[]>(() => {
   const result: Line[] = []
@@ -298,7 +310,7 @@ function justify(photos: Photo[]): { rows: Tile[][]; open: boolean } {
   if (!available) return { rows: [], open: false }
   const rows: Tile[][] = []
   if (square.value) {
-    const heroes = columns.value >= 3 ? Math.floor(photos.length / 6) : 0
+    const heroes = columns.value >= 3 && !props.dense ? Math.floor(photos.length / 6) : 0
     let used = 0
     const tiles = photos.map((photo) => {
       const hero = used < heroes && Boolean(photo.is_favourite || (isVideo(photo) && used === 0))
@@ -606,7 +618,7 @@ function estimate(line: Line) {
   let height = line.month ? MONTH_HEADER : 0
   let tallest = 0
   for (const group of line.groups) {
-    let rows = DAY_HEADER
+    let rows = group.label ? DAY_HEADER : 0
     if (square.value) {
       const cells = group.rows[0]?.reduce((sum, tile) => sum + (tile.span ?? 1) ** 2, 0) ?? 0
       rows += Math.ceil(cells / columns.value) * (squareSize.value + 2)
