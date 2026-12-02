@@ -13,10 +13,10 @@
       </Button>
     </template>
   </PhotosHeader>
-  <section v-if="shared && links.length" class="px-3 pt-4 sm:px-5">
+  <section v-if="shared && allLinks.length" class="px-3 pt-4 sm:px-5">
     <h2 class="mb-2 text-base font-semibold text-ink-gray-8">{{ __('Links you shared') }}</h2>
     <div class="flex flex-col divide-y divide-outline-gray-1">
-      <div v-for="link in links" :key="link.name" class="flex flex-wrap items-center gap-x-3 py-2">
+      <div v-for="link in allLinks" :key="link.name" class="flex flex-wrap items-center gap-x-3 py-2">
         <router-link
           :to="{ name: 'photos-album', params: { album: link.name } }"
           class="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0"
@@ -30,7 +30,7 @@
           <div class="min-w-0">
             <div class="truncate text-base text-ink-gray-8">{{ link.title }}</div>
             <div class="text-sm text-ink-gray-5">
-              {{ itemCount(link.count) }} · {{ __('Made {0}', [madeOn(link)]) }}
+              {{ itemCount(link.count) }} · {{ link.is_link ? __('Made {0}', [madeOn(link)]) : __('Album') }}
             </div>
           </div>
         </router-link>
@@ -164,10 +164,14 @@
   >
     <div class="text-base text-ink-gray-6">
       {{
-        __('{0}, made {1}. People who have this link can no longer open it.', [
-          stopping?.title,
-          stopping ? madeOn(stopping) : '',
-        ])
+        stopping?.is_link
+          ? __('{0}, made {1}. People who have this link can no longer open it.', [
+              stopping.title,
+              madeOn(stopping),
+            ])
+          : __('{0}. People who have this link can no longer open it. The album stays in your library.', [
+              stopping?.title,
+            ])
       }}
     </div>
   </Dialog>
@@ -188,6 +192,7 @@ import LucideImages from '~icons/lucide/images'
 import LucidePlus from '~icons/lucide/plus'
 import LucideUsers from '~icons/lucide/users'
 
+import { PUBLIC, nodeGrants } from '@/apps/drive/client/grants'
 import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
@@ -239,7 +244,11 @@ const sections = computed(() => {
   if (!props.shared) return [{ key: 'mine', title: '', albums: sorted(albums.value) }]
   return [
     { key: 'with-you', title: __('Shared with you'), albums: sorted(sharedAlbums.value.filter((a) => a.direct)) },
-    { key: 'by-you', title: __('Shared by you'), albums: sorted(albums.value.filter((a) => a.shared)) },
+    {
+      key: 'by-you',
+      title: __('Shared by you'),
+      albums: sorted(albums.value.filter((a) => a.shared && (a.general !== 'public' || a.people))),
+    },
     {
       key: 'everyone',
       title: __('Shared with everyone on this site'),
@@ -262,6 +271,7 @@ function subtitle(section: string, album: Album) {
   return sharedWith(album)
 }
 const links = ref<Album[]>([])
+const allLinks = computed(() => [...links.value, ...albums.value.filter((album) => album.general === 'public')])
 if (props.shared) getShareLinks().then((rows) => (links.value = rows))
 
 async function copyLink(album: string) {
@@ -273,11 +283,16 @@ const stopping = ref<Album | null>(null)
 const madeOn = (link: Album) => dayjs(link.creation).format('D MMM YYYY')
 
 async function stopLink() {
-  const album = stopping.value?.name
-  if (!album) return
-  await deleteAlbum(album)
+  const link = stopping.value
+  if (!link) return
+  if (link.is_link) {
+    await deleteAlbum(link.name)
+    links.value = links.value.filter((each) => each.name !== link.name)
+  } else {
+    await nodeGrants(String(link.node)).remove(PUBLIC)
+    await loadAlbums()
+  }
   stopping.value = null
-  links.value = links.value.filter((link) => link.name !== album)
   toast.success(__('Link stopped'))
 }
 const retrying = ref(false)
