@@ -16,6 +16,7 @@ const router = useRouter()
 const mapEl = ref<HTMLElement>()
 let map: L.Map | null = null
 const TILE_SIZE = 256
+const ZOOM_SNAP = 0.25
 const SCAN_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>'
 let layer: L.LayerGroup | null = null
@@ -84,7 +85,7 @@ function showAll(animate = true) {
 function fitWorld() {
   if (!map || !mapEl.value) return
   const side = Math.max(mapEl.value.clientWidth, mapEl.value.clientHeight)
-  map.setMinZoom(Math.max(1, Math.ceil(Math.log2(side / TILE_SIZE))))
+  map.setMinZoom(Math.max(1, Math.ceil(Math.log2(side / TILE_SIZE) / ZOOM_SNAP) * ZOOM_SNAP))
 }
 
 const ShowAllControl = L.Control.extend({
@@ -116,6 +117,7 @@ onMounted(() => {
     zoomControl: true,
     attributionControl: true,
     minZoom: 1,
+    zoomSnap: ZOOM_SNAP,
     maxBounds: [
       [-85, -180],
       [85, 180],
@@ -132,12 +134,21 @@ onMounted(() => {
   fitWorld()
   render()
   resizeObserver = new ResizeObserver(() => {
+    if (!mapEl.value?.clientWidth) return
     map?.invalidateSize({ animate: false })
     fitWorld()
   })
   resizeObserver.observe(mapEl.value)
 })
-watch(() => props.places, render)
+const spots = (places: Place[]) =>
+  places
+    .map((place) => `${place.latitude},${place.longitude}`)
+    .sort()
+    .join()
+watch(
+  () => props.places,
+  (now, before) => (spots(now) === spots(before) ? drawMarkers() : render()),
+)
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   map?.stop()
@@ -148,8 +159,12 @@ onBeforeUnmount(() => {
 </script>
 
 <style>
-[data-theme='dark'] .leaflet-tile-pane {
+[data-theme='dark'] .leaflet-container img.leaflet-tile {
   filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+  mix-blend-mode: normal;
+}
+[data-theme='dark'] .leaflet-container {
+  background-color: #1d404a;
 }
 [data-theme='dark'] .leaflet-bar a,
 [data-theme='dark'] .leaflet-control-attribution {

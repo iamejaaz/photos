@@ -2,7 +2,7 @@
   <PageHeader v-if="active" class="relative">
     <div v-if="selection.size" class="flex w-full items-center justify-between gap-2">
       <div class="flex items-center gap-2">
-        <Button variant="ghost" :size="phone ? 'lg' : 'sm'" :aria-label="__('Clear selection')" @click="clearSelection">
+        <Button variant="ghost" :size="phone ? 'lg' : 'md'" :aria-label="__('Clear selection')" @click="clearSelection">
           <template #icon><LucideX :class="phone ? 'size-5' : 'size-4'" /></template>
         </Button>
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
@@ -12,6 +12,7 @@
           <Button
             v-if="labelled"
             variant="ghost"
+            size="md"
             :loading="busy === action.label"
             :disabled="busy !== null"
             @click="run(action)"
@@ -22,6 +23,7 @@
           <Button
             v-else
             variant="ghost"
+            size="md"
             :aria-label="action.label"
             :loading="busy === action.label"
             :disabled="busy !== null"
@@ -33,6 +35,7 @@
         <Dropdown v-if="moreActions.length" :options="moreActions">
           <Button
             variant="ghost"
+            size="md"
             :aria-label="__('More')"
             :loading="busy !== null && moreActions.some((each) => each.label === busy)"
             :disabled="busy !== null"
@@ -59,7 +62,7 @@
           <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ title }}</h1>
         </slot>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="ml-3 flex items-center gap-2">
         <form
           v-if="searchable"
           ref="searchForm"
@@ -75,6 +78,7 @@
             autocorrect="off"
             :placeholder="__('Search people, places, things, dates')"
             @keydown.esc="query = ''"
+            @click="openSearch"
           >
             <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
             <template v-if="query" #suffix><ClearSearch @click="query = ''" /></template>
@@ -218,6 +222,7 @@ import {
   trash,
 } from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
+import { rememberSearch } from '../data/search'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
 import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
@@ -273,16 +278,22 @@ const DETAILS = new Set(['photos-search', 'photos-person', 'photos-album', 'phot
 const isDetail = computed(() => DETAILS.has(String(route.name)))
 
 function goBack() {
-  if (window.history.state?.back) router.back()
-  else router.push({ name: 'photos-library' })
+  if (window.history.state?.back) return router.back()
+  const { thing, place, camera } = route.query
+  const desktop = window.matchMedia('(min-width: 768px)').matches
+  if (route.name === 'photos-search' && (thing || place || camera)) router.push({ name: 'photos-explore' })
+  else router.push({ name: desktop ? 'photos-home' : 'photos-library' })
 }
 const query = defineModel<string>('query', { default: '' })
-watch(query, (value) => {
-  if (!value.trim() || route.name === 'photos-search') return
-  router.push({ name: 'photos-search', state: { typed: value } }).then(() => (query.value = ''))
-})
+function openSearch() {
+  if (route.name === 'photos-search') return
+  router
+    .push({ name: 'photos-search', state: { typed: query.value, focused: true } })
+    .then(() => (query.value = ''))
+}
+watch(query, (value) => value.trim() && openSearch())
 const searchForm = ref<HTMLFormElement>()
-onMounted(() => history.state?.typed && searchForm.value?.querySelector('input')?.focus())
+onMounted(() => history.state?.focused && searchForm.value?.querySelector('input')?.focus())
 const confirmDelete = ref(false)
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 
@@ -315,7 +326,7 @@ const actions = computed<Action[]>(() => {
   const favourite: Action = {
     label: __('Favourite'),
     icon: LucideStar,
-    run: () => toggleFavourite(selected()),
+    run: () => toggleFavourite(selected(), undefined, true),
   }
   const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
   const movie: Action = {
@@ -455,7 +466,7 @@ const actions = computed<Action[]>(() => {
       more: true,
       run: () => hide(writable()),
     },
-    { label: __('Archive'), icon: LucideArchive, run: (names) => archive(names) },
+    { label: __('Archive'), icon: LucideArchive, more: true, run: (names) => archive(names) },
     toTrash,
   ]
 })
@@ -512,7 +523,10 @@ async function deleteSelected() {
 }
 
 function search() {
-  if (query.value.trim()) router.push({ name: 'photos-search', query: { q: query.value.trim() } })
+  const term = query.value.trim()
+  if (!term) return
+  rememberSearch(term)
+  router.push({ name: 'photos-search', query: { q: term } })
 }
 
 const pickFiles = () => pickAndUpload(props.album?.name)

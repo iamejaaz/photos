@@ -1,0 +1,11 @@
+@media (max-width: 639px) {
+	section .login-content.page-card .page-card-body input.form-control,
+	.login-content .es-button {
+		height: 2.75rem;
+		font-size: 1rem;
+	}
+	.login-content .sign-up-message a {
+		display: inline-block;
+		padding-block: 0.875rem;
+	}
+}

@@ -5,13 +5,13 @@
       <span v-if="count" class="shrink-0 text-base text-ink-gray-5">{{ count }}</span>
     </template>
   </PhotosHeader>
-  <form v-if="!filtered" class="px-3 pt-3 sm:hidden" @submit.prevent="search">
+  <form v-if="!filtered" ref="form" class="px-3 pt-3 sm:hidden" @submit.prevent="search">
     <TextInput
       v-model="query"
       autocapitalize="off"
       autocorrect="off"
       :placeholder="__('Search people, places, things, dates')"
-      autofocus
+      enterkeyhint="search"
       @keydown.esc="query = ''"
     >
       <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
@@ -32,6 +32,7 @@
   <PhotoGrid
     v-if="hasQuery"
     :handle="handle"
+    dense
     :empty-icon="LucideSearchX"
     :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
     :empty-text="
@@ -50,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { refDebounced, useIntervalFn, useMediaQuery } from '@vueuse/core'
 import { Button, TextInput, usePageMeta } from 'frappe-ui'
@@ -66,6 +67,7 @@ import SearchSuggestions from '../components/SearchSuggestions.vue'
 import { createFeed } from '../data/feed'
 import { rememberSearch } from '../data/search'
 import { pickAndUpload } from '../data/uploads'
+import { lightbox } from '../data/viewer'
 import { getMonths, getScanPending } from '../resources/photos'
 import { itemCount } from '../utils'
 
@@ -90,9 +92,10 @@ getMonths()
   .then((months) => (libraryEmpty.value = !months.length))
   .catch(() => {})
 const count = computed(() => {
-  const { rows, hasNext } = handle.feed
+  const { rows, hasNext, total } = handle.feed
   if (!hasQuery.value || !rows.length) return ''
-  return hasNext ? __('{0}+ items', [rows.length]) : itemCount(rows.length)
+  if (!hasNext) return itemCount(rows.length)
+  return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
 const pending = ref(0)
 async function checkPending() {
@@ -119,9 +122,8 @@ watch(
   },
 )
 watch(
-  () => !handle.feed.loading && handle.feed.rows.length > 0 && routeText.value,
-  (term) => term && rememberSearch(term),
-  { immediate: true },
+  () => lightbox.open,
+  (open) => open && rememberSearch(routeText.value),
 )
 
 const title = computed(() => {
@@ -134,8 +136,15 @@ const title = computed(() => {
 })
 const headerTitle = computed(() => (phone.value && params.value.search ? __('Search') : title.value))
 
+const form = ref<HTMLFormElement>()
+onMounted(() => !query.value && form.value?.querySelector('input')?.focus())
+
 function search() {
-  if (query.value.trim()) router.replace({ name: 'photos-search', query: { q: query.value.trim() } })
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  const term = query.value.trim()
+  if (!term) return
+  rememberSearch(term)
+  router.replace({ name: 'photos-search', query: { q: term } })
 }
 
 usePageMeta(() => appPageMeta(title.value, 'Photos'))

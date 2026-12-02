@@ -35,7 +35,7 @@
               </button>
             </Tooltip>
             <button
-              v-if="inDrive"
+              v-if="inDrive && photo.write"
               class="flex lightbox-button lightbox-label max-sm:hidden"
               @click="openShare([photo.name])"
             >
@@ -43,12 +43,20 @@
               <span class="text-sm">{{ __('Share') }}</span>
             </button>
             <button
-              v-if="inDrive"
+              v-if="inDrive && photo.write"
               class="flex lightbox-button lightbox-label max-sm:hidden"
               @click="editing = true"
             >
               <LucideSlidersHorizontal class="size-5" />
               <span class="text-sm">{{ isVideo(photo) ? __('Trim') : __('Edit') }}</span>
+            </button>
+            <button
+              v-if="!inDrive && photo.download !== 0"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="download([photo])"
+            >
+              <LucideDownload class="size-5" />
+              <span class="text-sm">{{ downloadLabel() }}</span>
             </button>
             <button
               class="flex lightbox-button lightbox-label max-sm:hidden"
@@ -57,6 +65,14 @@
             >
               <LucideInfo class="size-5" />
               <span class="text-sm">{{ __('Info') }}</span>
+            </button>
+            <button
+              v-if="inHidden && photo.write"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="hide([photo.name], false)"
+            >
+              <LucideEye class="size-5" />
+              <span class="text-sm">{{ __('Unhide') }}</span>
             </button>
             <template v-if="trashed && photo.write">
               <button class="flex lightbox-button lightbox-label max-sm:hidden" @click="restore([photo.name])">
@@ -130,16 +146,17 @@
               }"
             >
               <StyleLayer
-                class="flex size-full items-center justify-center"
+                class="flex size-full items-center justify-center [container-type:size]"
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
                   v-if="isVideo(photo)"
                   :key="photo.name"
                   :src="streamUrl(photo.name, photo.album)"
-                  :poster="thumbnailUrl(photo.name, photo.album)"
+                  :poster="thumbnailUrl(photo.name, photo.album, true)"
                   ref="videoEl"
                   class="max-h-full max-w-full"
+                  :style="fitStyle(photo)"
                   controls
                   playsinline
                   @pause="chrome = true"
@@ -236,11 +253,11 @@
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
         >
-          <button v-if="inDrive" class="viewer-action" @click="openShare([photo.name])">
+          <button v-if="inDrive && photo.write" class="viewer-action" @click="openShare([photo.name])">
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive" class="viewer-action" @click="editing = true">
+          <button v-if="inDrive && photo.write" class="viewer-action" @click="editing = true">
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>
@@ -250,7 +267,11 @@
           </button>
           <button v-if="!inDrive && photo.download !== 0" class="viewer-action" @click="download([photo])">
             <LucideDownload class="size-5" />
-            {{ __('Download') }}
+            {{ downloadLabel() }}
+          </button>
+          <button v-if="inHidden && photo.write" class="viewer-action" @click="hide([photo.name], false)">
+            <LucideEye class="size-5" />
+            {{ __('Unhide') }}
           </button>
           <template v-if="trashed && photo.write">
             <button class="viewer-action" @click="restore([photo.name])">
@@ -586,8 +607,8 @@ import StyleLayer from './StyleLayer.vue'
 import MoveFaceDialog from './MoveFaceDialog.vue'
 import FaceAvatar from './FaceAvatar.vue'
 import { formatBytes } from '../format'
-import { menuOpen } from '../utils'
-import { useBackClose } from '../composables/useBackClose'
+import { fitStyle, menuOpen } from '../utils'
+import { backEntry, useBackClose } from '../composables/useBackClose'
 import { SWIPE_GAP, useViewerGestures } from '../composables/useViewerGestures'
 import PhotoEditor from './PhotoEditor.vue'
 import VideoTrimmer from './VideoTrimmer.vue'
@@ -603,6 +624,7 @@ const editing = ref(false)
 const photoPeople = ref<PhotoPerson[]>([])
 
 const moreOpen = ref(false)
+const inHidden = computed(() => feed.value?.feed.method === HIDDEN_PHOTOS)
 const moreActions = computed(() => {
   const items: SheetOption[] = [{ label: __('Slideshow'), icon: LucidePlay, onClick: () => (lightbox.slideshow = true) }]
   if (photo.value?.download !== 0)
@@ -622,14 +644,12 @@ const moreActions = computed(() => {
       icon: details.value?.archived ? LucideArchiveRestore : LucideArchive,
       onClick: toggleArchive,
     })
-    if (photo.value?.write) {
-      const hidden = feed.value?.feed.method === HIDDEN_PHOTOS
+    if (photo.value?.write && !inHidden.value)
       items.push({
-        label: hidden ? __('Unhide') : __('Hide'),
-        icon: hidden ? LucideEye : LucideEyeOff,
-        onClick: () => photo.value && hide([photo.value.name], !hidden),
+        label: __('Hide'),
+        icon: LucideEyeOff,
+        onClick: () => photo.value && hide([photo.value.name]),
       })
-    }
   }
   if (albumEdit.value) {
     items.push({
@@ -906,7 +926,7 @@ const stage = ref<HTMLElement>()
 const hero = reactive({ transform: '', clip: '', opacity: 1, backdrop: 1, transition: '' })
 let heroDone: Promise<void> = Promise.resolve()
 const settled = () => heroDone
-let closing = false
+const closing = ref(false)
 
 function outsidePhoto(x: number, y: number) {
   const current = photo.value
@@ -969,15 +989,15 @@ async function heroIn() {
 }
 
 function finishClose() {
-  closing = false
+  closing.value = false
   lightbox.open = false
   lightbox.slideshow = false
 }
 
 function close() {
-  if (closing || !lightbox.open) return
+  if (closing.value || !lightbox.open) return
   if (reducedMotion() || gestures.state.scale > 1) return finishClose()
-  closing = true
+  closing.value = true
   const frame = tileFrame()
   Object.assign(hero, { transition: heroTransition, backdrop: 0, ...(frame ?? { opacity: 0 }) })
   setTimeout(finishClose, HERO_MS)
@@ -986,8 +1006,9 @@ function close() {
 const chrome = ref(true)
 const actionBar = ref<HTMLElement>()
 useBottomBar(actionBar, () => !lightbox.slideshow && chrome.value && !lightbox.showInfo)
+useBackClose(() => lightbox.open && !closing.value, close)
 useBackClose(
-  () => lightbox.open && lightbox.showInfo,
+  () => lightbox.open && lightbox.showInfo && phone.value,
   () => (lightbox.showInfo = false),
 )
 const neighbour = (step: number) => rows.value[lightbox.index + step]
@@ -1036,7 +1057,6 @@ if (import.meta.env.VITE_NATIVE)
     import('../native/bars').then(({ viewerBars }) => viewerBars(open, visible)),
   )
 
-const onPopState = () => lightbox.open && !history.state?.photosViewer && close()
 watch(
   () => lightbox.open,
   (open) => {
@@ -1045,23 +1065,20 @@ watch(
     else if (phone.value) lightbox.showInfo = false
     if (!open && feed.value?.feed.method === 'favourites')
       feed.value.remove(rows.value.filter((row) => !row.is_favourite).map((row) => row.name))
-    if (open && !history.state?.photosViewer) {
-      chrome.value = true
-      const position = (history.state?.position ?? 0) + 1
-      history.pushState({ ...history.state, position, photosViewer: true }, '')
-    } else if (!open && history.state?.photosViewer && !addressedPhoto.value) history.back()
+    if (open) chrome.value = true
   },
   { immediate: true },
 )
 
-function photoAddress(name: string) {
+function photoAddress(name?: string | false) {
   const url = new URL(window.location.href)
-  url.searchParams.set('photo', name)
+  if (name) url.searchParams.set('photo', name)
+  else url.searchParams.delete('photo')
   return url
 }
 watch(
-  () => lightbox.open && photo.value?.name,
-  (name) => name && history.state?.photosViewer && history.replaceState(history.state, '', photoAddress(name)),
+  () => [lightbox.open && photo.value?.name, backEntry.value] as const,
+  ([name]) => history.state?.photosLayer && history.replaceState(history.state, '', photoAddress(name)),
 )
 watch(
   addressedPhoto,
@@ -1079,8 +1096,9 @@ watch(
     if (addressedPhoto.value !== name) return
     addressedPhoto.value = null
     if (lightbox.open) return
-    if (target) openLightbox(target, name)
-    else if (history.state?.photosViewer) history.back()
+    if (target) return openLightbox(target, name)
+    toast.warning(__('This photo is no longer here'))
+    if (history.state?.photosLayer) history.back()
   },
   { immediate: true },
 )
@@ -1172,7 +1190,7 @@ useKeyboardShortcut([
     enabled: viewing,
     handler: () => (lightbox.slideshow = true),
   },
-  { combo: 'Escape', description: __('Close'), group: __('Viewer'), enabled: viewing, handler: close },
+  { combo: 'Escape', description: __('Close'), group: __('Viewer'), enabled: viewing, handler: dismiss },
   {
     combo: 'Equal',
     description: __('Zoom in'),
@@ -1198,11 +1216,9 @@ useKeyboardShortcut([
 
 onMounted(() => {
   window.addEventListener('keydown', stopSlideshow, { capture: true })
-  window.addEventListener('popstate', onPopState)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', stopSlideshow, { capture: true })
-  window.removeEventListener('popstate', onPopState)
   clearTimeout(slideTimer)
 })
 </script>

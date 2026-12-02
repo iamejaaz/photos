@@ -1,6 +1,6 @@
 <template>
   <PhotosHeader
-    v-if="loggedIn || !error"
+    v-if="loggedIn || (!error && !gate)"
     mode="album"
     :album="album ?? undefined"
     hide-upload
@@ -17,7 +17,7 @@
         </router-link>
         <LucideChevronRight class="hidden size-4 shrink-0 text-ink-gray-4 sm:block" />
       </template>
-      <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ album?.title }}</h1>
+      <h1 ref="titleEl" class="truncate text-lg font-semibold text-ink-gray-9">{{ album?.title }}</h1>
       <span v-if="album && !album.access?.owner" class="hidden truncate text-sm text-ink-gray-5 sm:inline">
         {{ __('by {0}', [album.owner_name]) }}
       </span>
@@ -63,6 +63,10 @@
         @change="onSelfie"
       />
       <SelfieCamera v-model:open="camera" :hint="loggedIn" @taken="search" />
+      <Button v-if="visitorDownload" variant="subtle" @click="downloadAll">
+        <template #prefix><LucideDownload class="size-4" /></template>
+        {{ __('Download album') }}
+      </Button>
       <Button v-if="album?.access?.share" variant="subtle" :aria-label="__('Share')" @click="sharing = true">
         <template #[iconSlot]><LucideShare2 class="size-4" /></template>
         <template v-if="!phone">{{ __('Share') }}</template>
@@ -97,48 +101,46 @@
     </template>
   </PhotosHeader>
 
-  <form
-    v-if="gate === 'locked'"
-    class="mx-auto flex max-w-xs flex-col items-center gap-3 px-6 py-24 text-center"
-    @submit.prevent="unlock"
-  >
-    <LucideLock class="size-6 text-ink-gray-6" />
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('This album is protected') }}</div>
-    <div class="text-base text-ink-gray-5">{{ __('Enter the password you were given.') }}</div>
-    <Password v-model="password" class="w-full" autofocus />
-    <ErrorMessage :message="passwordError" />
-    <Button variant="solid" class="w-full" type="submit" :loading="unlocking">{{ __('Open album') }}</Button>
-  </form>
-  <div v-else-if="gate === 'expired'" class="flex flex-col items-center gap-2 px-6 py-24 text-center">
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('This link has expired') }}</div>
-    <div class="text-base text-ink-gray-5">{{ __('Ask the person who shared it for a new one.') }}</div>
-  </div>
-  <div v-else-if="gate === 'missing'" class="flex flex-col items-center gap-2 px-6 py-24 text-center">
-    <div class="text-lg font-medium text-ink-gray-8">{{ __('This link is no longer available') }}</div>
-    <div class="text-base text-ink-gray-5">{{ __('The album was deleted or its link was stopped.') }}</div>
-    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-albums' }">
-      {{ __('Go to albums') }}
-    </Button>
-  </div>
-  <div v-else-if="error" class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
+  <div v-if="wall" class="mx-auto flex max-w-sm flex-col items-center gap-3 px-6 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
-      <LucideLock class="size-6 text-ink-gray-6" />
+      <component :is="wall.icon" class="size-6 text-ink-gray-6" />
     </div>
-    <div class="text-lg font-medium text-ink-gray-8">{{ __("You can't open this album") }}</div>
-    <div class="max-w-sm text-base text-ink-gray-5">{{ error }}</div>
-    <Button v-if="loggedIn" variant="subtle" size="md" class="mt-2" :route="{ name: 'photos-sharing' }">
-      {{ __('Go to Sharing') }}
+    <div class="text-lg font-medium text-ink-gray-8">{{ wall.title }}</div>
+    <div class="text-base text-ink-gray-5">{{ wall.text }}</div>
+    <form v-if="gate === 'locked'" class="flex w-full max-w-xs flex-col gap-3" @submit.prevent="unlock">
+      <Password v-model="password" class="w-full" :aria-label="__('Password')" autofocus />
+      <ErrorMessage :message="passwordError" />
+      <Button variant="solid" class="w-full" type="submit" :loading="unlocking">{{ __('Open album') }}</Button>
+    </form>
+    <Button v-else-if="loggedIn && wall.route" variant="subtle" size="md" class="mt-2" :route="{ name: wall.route }">
+      {{ wall.action }}
     </Button>
   </div>
   <LoadFailed v-else-if="failed" :title="__('Couldn\'t load this album')" :retrying="retrying" @retry="retry" />
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
-      <div v-if="album.count && !found" class="px-4 pt-3 text-base text-ink-gray-5 sm:px-5">
-        {{ albumSpan }}
+      <div v-if="titleClipped" class="px-4 pt-3 text-lg font-semibold text-ink-gray-9 sm:px-5">
+        {{ album.title }}
+      </div>
+      <div
+        v-if="(album.count || sharedLabel) && !found"
+        class="flex flex-wrap items-center gap-x-1.5 px-4 pt-3 text-base text-ink-gray-5 sm:px-5"
+      >
+        <span v-if="album.count">{{ albumSpan }}</span>
         <span v-if="!album.access?.owner && album.owner_name" class="sm:hidden">
           · {{ __('by {0}', [album.owner_name]) }}
         </span>
+        <span v-if="album.count && sharedLabel">·</span>
+        <button
+          v-if="sharedLabel"
+          class="flex items-center gap-1 hover:text-ink-gray-8"
+          :aria-label="__('Shared: {0}. Open sharing', [sharedLabel])"
+          @click="sharing = true"
+        >
+          <component :is="album.general === 'public' ? LucideGlobe : LucideUsers" class="size-3.5" />
+          {{ sharedLabel }}
+        </button>
       </div>
       <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
         <span class="flex-1 text-base font-medium text-ink-gray-8">
@@ -209,24 +211,45 @@
     icon="lucide-trash-2"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Delete'), variant: 'solid', theme: 'red', onClick: remove }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (deleting = false) },
+      { label: __('Delete'), variant: 'solid', theme: 'red', onClick: remove },
+    ]"
   >
     <div class="flex flex-col gap-3">
       <div class="text-base text-ink-gray-6">
         <template v-if="album?.shared">{{ __('People you shared it with lose access.') }}</template>
-        {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
+        <template v-if="!album?.count">{{ __('This album has no photos.') }}</template>
+        <template v-else>
+          {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
+        </template>
       </div>
-      <Checkbox v-model="trashPhotos" :label="__('Also move the photos to trash')" />
+      <Checkbox v-if="album?.count" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
+    </div>
+  </Dialog>
+  <Dialog
+    v-model:open="leaving"
+    :title="__('Leave this album?')"
+    size="sm"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (leaving = false) },
+      { label: __('Leave'), variant: 'solid', theme: 'red', onClick: leave },
+    ]"
+  >
+    <div class="text-base text-ink-gray-6">
+      {{
+        __('{0} leaves your Sharing page. Only {1} can add you back.', [album?.title, album?.owner_name])
+      }}
     </div>
   </Dialog>
 </template>
 
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { type Component, computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
-import { useMediaQuery } from '@vueuse/core'
+import { useElementSize, useMediaQuery } from '@vueuse/core'
 import {
   Button,
   Checkbox,
@@ -239,10 +262,12 @@ import {
   toast,
   usePageMeta,
 } from 'frappe-ui'
+import LucideLink2Off from '~icons/lucide/link-2-off'
 import LucideLock from '~icons/lucide/lock'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
 import LucideEllipsis from '~icons/lucide/ellipsis'
+import LucideGlobe from '~icons/lucide/globe'
 import LucideImagePlus from '~icons/lucide/image-plus'
 import LucideLogOut from '~icons/lucide/log-out'
 import LucideMessageCircle from '~icons/lucide/message-circle'
@@ -251,6 +276,7 @@ import LucidePlay from '~icons/lucide/play'
 import LucideShare2 from '~icons/lucide/share-2'
 import LucideScanFace from '~icons/lucide/scan-face'
 import LucideTrash2 from '~icons/lucide/trash-2'
+import LucideUsers from '~icons/lucide/users'
 import LucideUsersRound from '~icons/lucide/users-round'
 
 import { useSessionStore } from '@/boot/session'
@@ -259,6 +285,7 @@ import { readString, writeString } from '@/utils/localStorage'
 import {
   ALBUM_PHOTOS,
   type Album,
+  type AlbumGate,
   addToAlbum,
   albumGate,
   collectUpload,
@@ -285,11 +312,11 @@ import ShareAlbumDialog from '../components/ShareAlbumDialog.vue'
 import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
-import { deleteAlbumWithUndo, loadAlbums } from '../data/albums'
+import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
-import { itemCount } from '../utils'
+import { itemCount, sharedWith } from '../utils'
 
 const props = defineProps<{ album: string }>()
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -303,6 +330,7 @@ const sharing = ref(false)
 const adding = ref(false)
 const renaming = ref(false)
 const deleting = ref(false)
+const leaving = ref(false)
 const trashPhotos = ref(false)
 const title = ref('')
 const showActivity = ref(false)
@@ -321,6 +349,11 @@ const foundLabel = computed(() => {
   return __("You're in {0}", [parts.join(__(' and '))])
 })
 
+const titleEl = ref<HTMLElement>()
+const { width: titleWidth } = useElementSize(titleEl)
+const titleClipped = computed(
+  () => Boolean(album.value?.title && titleWidth.value) && titleEl.value!.scrollWidth > titleEl.value!.clientWidth,
+)
 const albumSpan = computed(() => {
   if (!album.value?.count) return ''
   const from = album.value.earliest ? dayjs(album.value.earliest).format('MMM YYYY') : ''
@@ -328,6 +361,10 @@ const albumSpan = computed(() => {
   const range = from && to && from !== to ? __('{0} to {1}', [from, to]) : to || from
   return range ? `${itemCount(album.value.count)} · ${range}` : itemCount(album.value.count)
 })
+
+const sharedLabel = computed(() =>
+  album.value?.access?.share && album.value.shared ? sharedWith(album.value) : '',
+)
 
 const single = computed(() => Boolean(album.value?.is_link && album.value.count === 1))
 const stopSingle = watch(
@@ -418,10 +455,9 @@ async function refresh() {
       return
     }
     failed.value = false
-    const state = (await albumGate(props.album).catch(() => null)) as
-      | { locked: boolean; expired: boolean; missing?: boolean }
-      | null
+    const state = await albumGate(props.album).catch(() => null)
     if (state?.locked || state?.expired || state?.missing) {
+      gateInfo.value = state
       gate.value = state.missing ? 'missing' : state.locked ? 'locked' : 'expired'
       return
     }
@@ -442,6 +478,14 @@ const phone = useMediaQuery('(max-width: 639px)')
 const iconSlot = computed(() => (phone.value ? 'icon' : 'prefix'))
 
 const menuOpen = ref(false)
+const visitorDownload = computed(
+  () =>
+    !loggedIn.value &&
+    !phone.value &&
+    !native &&
+    !single.value &&
+    Boolean(album.value?.count && album.value.access?.download),
+)
 const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
@@ -455,7 +499,7 @@ const menu = computed(() => {
     if (handle.feed.rows.length)
       items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
-  if (album.value?.count && access.download)
+  if (album.value?.count && access.download && !visitorDownload.value)
     items.push({
       label: native ? __('Save album to phone') : __('Download album'),
       icon: LucideDownload,
@@ -478,7 +522,8 @@ const menu = computed(() => {
     })
   if (access.owner)
     items.push({ label: __('Delete album'), icon: LucideTrash2, onClick: () => (deleting.value = true) })
-  else if (loggedIn.value) items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: leave })
+  else if (sharedAlbums.value.some((row) => row.name === props.album && row.direct))
+    items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: () => (leaving.value = true) })
   return items
 })
 
@@ -489,6 +534,40 @@ async function downloadAll() {
 }
 
 const gate = ref<'locked' | 'expired' | 'missing' | null>(null)
+const gateInfo = ref<AlbumGate | null>(null)
+const wall = computed<{ icon: Component; title: string; text: string; route?: string; action?: string } | null>(() => {
+  if (gate.value === 'locked')
+    return {
+      icon: LucideLock,
+      title: gateInfo.value?.title || __('This album is protected'),
+      text: gateInfo.value?.owner_name
+        ? __('Shared by {0}. Enter the password you were given.', [gateInfo.value.owner_name])
+        : __('Enter the password you were given.'),
+    }
+  if (gate.value === 'expired')
+    return {
+      icon: LucideLink2Off,
+      title: __('This link has expired'),
+      text: __('Ask the person who shared it for a new one.'),
+    }
+  if (gate.value === 'missing')
+    return {
+      icon: LucideLink2Off,
+      title: __('This link is no longer available'),
+      text: __('The album was deleted or its link was stopped.'),
+      route: 'photos-albums',
+      action: __('Go to albums'),
+    }
+  if (error.value)
+    return {
+      icon: LucideLock,
+      title: __("You can't open this album"),
+      text: error.value,
+      route: 'photos-sharing',
+      action: __('Go to Sharing'),
+    }
+  return null
+})
 const password = ref('')
 const passwordError = ref('')
 const unlocking = ref(false)
@@ -565,13 +644,18 @@ async function saveTitle() {
 
 function remove() {
   if (!album.value) return
-  deleteAlbumWithUndo(album.value, trashPhotos.value)
+  deleteAlbumWithUndo(album.value, trashPhotos.value && album.value.count > 0)
   deleting.value = false
   router.push({ name: 'photos-albums' })
 }
 
 async function leave() {
-  await leaveAlbum(props.album)
+  try {
+    await leaveAlbum(props.album)
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not leave the album. Try again.'))
+  }
+  leaving.value = false
   await loadAlbums()
   toast.success(__('You left {0}', [album.value?.title ?? '']))
   router.push({ name: 'photos-sharing' })

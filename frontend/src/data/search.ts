@@ -1,7 +1,10 @@
 import { ref } from 'vue'
-import { readString, writeString } from '@/utils/localStorage'
+import { getSessionUser } from '@/boot/session'
+import { readString, remove, writeString } from '@/utils/localStorage'
 
-const RECENT_KEY = 'photos-recent-searches'
+const SHARED_KEY = 'photos-recent-searches'
+const RECENT_KEY = `${SHARED_KEY}:${getSessionUser() ?? ''}`
+remove(SHARED_KEY)
 const readRecent = () => {
   try {
     return JSON.parse(readString(RECENT_KEY, '[]')) as string[]
@@ -21,5 +24,5 @@ export function rememberSearch(term: string) {
 }
 export function clearRecentSearches() {
   recentSearches.value = []
-  writeString(RECENT_KEY, '[]')
+  remove(RECENT_KEY)
 }

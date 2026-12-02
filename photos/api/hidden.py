@@ -47,7 +47,10 @@ def hidden_state():
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=10, seconds=10 * 60, user_based=True)
 def unlock(password: str):
-    check_password(frappe.session.user, password)
+    try:
+        check_password(frappe.session.user, password)
+    except frappe.AuthenticationError:
+        frappe.throw("That password is not right.")
     frappe.cache.set_value(_key(), 1, expires_in_sec=UNLOCK_SECONDS)
 
 

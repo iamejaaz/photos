@@ -1,6 +1,13 @@
 <template>
-  <Dialog v-model:open="open" :title="__('Share {0}', [album.title])" size="lg">
+  <Dialog
+    v-model:open="open"
+    :title="library ? __('Share your library') : __('Share {0}', [album.title])"
+    size="lg"
+  >
     <div class="flex flex-col gap-4">
+      <div v-if="library" class="text-base text-ink-gray-6">
+        {{ __('People you add can see every photo in your library, and the ones you add later.') }}
+      </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
           v-model:query="query"
@@ -10,9 +17,8 @@
           :loading="searching && !found.length"
           :filterable="false"
           :placeholder="__('Add people by name or email')"
-          :empty-text="__('No one found')"
+          :empty-text="emptyText"
           :aria-label="__('Add people by name or email')"
-          @update:open="(value: boolean) => value && !found.length && search('')"
         >
           <template #item-person="{ item }">
             <div class="flex min-w-0 items-center gap-2.5">
@@ -29,8 +35,27 @@
               </span>
             </div>
           </template>
+          <template #item-link="{ item }">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <span
+                class="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6"
+              >
+                <LucideGlobe class="size-4" />
+              </span>
+              <span class="min-w-0">
+                <span class="block truncate text-ink-gray-8">{{ item.label }}</span>
+                <span class="block text-p-sm text-ink-gray-5">{{ item.description }}</span>
+              </span>
+            </div>
+          </template>
         </Combobox>
-        <Select v-model="newRole" class="shrink-0 sm:w-40" :options="ROLES" :aria-label="__('What they can do')" />
+        <Select
+          v-if="roles.length > 1"
+          v-model="newRole"
+          class="shrink-0 sm:w-40"
+          :options="roles"
+          :aria-label="__('What they can do')"
+        />
       </div>
 
       <div v-if="!list" class="flex justify-center py-6"><LoadingIndicator class="size-5" /></div>
@@ -73,7 +98,7 @@
             <template #icon><LucideX class="size-4" /></template>
           </Button>
         </li>
-        <li class="flex items-center gap-3 py-2">
+        <li v-if="!library" class="flex items-center gap-3 py-2">
           <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
             <LucideBuilding2 class="size-4" />
           </span>
@@ -88,7 +113,7 @@
             @update:model-value="(on: boolean) => setGeneral(GENERAL, on)"
           />
         </li>
-        <li class="flex flex-col gap-3 py-2">
+        <li v-if="!library" class="flex flex-col gap-3 py-2">
           <div class="flex items-center gap-3">
             <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
               <LucideGlobe class="size-4" />
@@ -132,7 +157,7 @@ import { loadAlbums } from '../data/albums'
 import AlbumLinkSettings from './AlbumLinkSettings.vue'
 import ShareLink from './ShareLink.vue'
 
-const props = defineProps<{ album: Album }>()
+const props = defineProps<{ album: Pick<Album, 'node' | 'name' | 'title' | 'access'>; library?: boolean }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ changed: [] }>()
 
@@ -146,7 +171,8 @@ const ROLES = [
   },
 ]
 const MANAGE = { value: DRIVE_ROLES.manage, label: __('Can manage'), description: __('Also share the album') }
-const rolesFor = (role: number) => (role === DRIVE_ROLES.manage ? [...ROLES, MANAGE] : ROLES)
+const roles = props.library ? ROLES.slice(0, 1) : ROLES
+const rolesFor = (role: number) => [...new Set([...roles, ...[...ROLES, MANAGE].filter((each) => each.value === role)])]
 const shown = (role: number) =>
   [DRIVE_ROLES.manage, DRIVE_ROLES.edit, DRIVE_ROLES.upload].find((step) => role >= step) ?? DRIVE_ROLES.read
 
@@ -222,6 +248,7 @@ const searchPeople = async (text: string) =>
 const query = ref('')
 const found = ref<Person[]>([])
 const searching = ref(false)
+const searched = ref('')
 let request = 0
 
 async function search(text: string) {
@@ -229,7 +256,10 @@ async function search(text: string) {
   searching.value = true
   try {
     const rows = await searchPeople(text)
-    if (id === request) found.value = rows
+    if (id === request && query.value.trim().length >= MIN_QUERY) {
+      found.value = rows
+      searched.value = text
+    }
   } catch {
     if (id === request) found.value = []
   } finally {
@@ -237,12 +267,43 @@ async function search(text: string) {
   }
 }
 const searchLater = useDebounceFn(search, 250)
+const MIN_QUERY = 2
 watch(
   () => query.value.trim(),
-  (text) => open.value && searchLater(text),
+  (text) => {
+    if (!open.value) return
+    if (text.length >= MIN_QUERY) return searchLater(text)
+    request++
+    found.value = []
+    searching.value = false
+  },
 )
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+const noAccount = computed(() => {
+  const text = query.value.trim()
+  return EMAIL.test(text) && searched.value === text && !found.value.length ? text : ''
+})
+const emptyText = computed(() => {
+  if (query.value.trim().length < MIN_QUERY) return __('Type a name or email to find people')
+  if (noAccount.value)
+    return __('{0} has no account here. They need to sign up before you can share with them.', [noAccount.value])
+  return __('No one found')
+})
 
 const options = computed(() => {
+  if (noAccount.value && !props.library)
+    return [
+      {
+        type: 'custom' as const,
+        key: 'link',
+        slot: 'link',
+        label: __('{0} has no account here', [noAccount.value]),
+        description: role(PUBLIC)
+          ? __('Copy the link below and send it to them.')
+          : __('Turn on Anyone with the link and send them the link.'),
+        onClick: shareByLink,
+      },
+    ]
   const taken = new Set([list.value?.owner?.id, ...people.value.map((person) => person.principal)])
   return found.value
     .map((person) => ({
@@ -266,6 +327,11 @@ const options = computed(() => {
       onClick: () => add(person.principal, person.kind === 'user'),
     }))
 })
+
+async function shareByLink() {
+  query.value = ''
+  if (!role(PUBLIC)) await setGeneral(PUBLIC, true)
+}
 
 async function add(principal: string, user: boolean) {
   query.value = ''

@@ -155,9 +155,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { useElementSize, useIntervalFn } from '@vueuse/core'
-import { Button, LoadingIndicator, usePageMeta } from 'frappe-ui'
+import { Button, LoadingIndicator, shellScrollContainer, usePageMeta } from 'frappe-ui'
 import LucideCompass from '~icons/lucide/compass'
 import LucideUpload from '~icons/lucide/upload'
 import LucidePlay from '~icons/lucide/play'
@@ -236,6 +237,18 @@ async function load() {
   retrying.value = false
 }
 load()
+
+let fresh = true
+let savedScroll = 0
+onBeforeRouteLeave(() => {
+  savedScroll = shellScrollContainer.value?.scrollTop ?? 0
+})
+onActivated(async () => {
+  if (!fresh) load()
+  fresh = false
+  await nextTick()
+  shellScrollContainer.value?.scrollTo({ top: savedScroll })
+})
 
 usePageMeta(() => appPageMeta(__('Explore'), 'Photos'))
 </script>

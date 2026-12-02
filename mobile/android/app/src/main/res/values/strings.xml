@@ -5,10 +5,6 @@
     <string name="package_name">io.frappe.photos</string>
     <string name="custom_url_scheme">io.frappe.photos</string>
     <string name="share_sign_in_first">Open Frappe Photos and sign in first, then share again.</string>
-    <plurals name="share_queued">
-        <item quantity="one">Adding 1 item to Frappe Photos</item>
-        <item quantity="other">Adding %d items to Frappe Photos</item>
-    </plurals>
     <string name="backup_channel">Backup</string>
     <string name="backup_running">Backing up to Frappe Photos</string>
     <string name="backup_progress">%1$d of %2$d</string>

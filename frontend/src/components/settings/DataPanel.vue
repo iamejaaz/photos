@@ -58,6 +58,7 @@
           :placeholder="__('Type DELETE to confirm')"
           autocapitalize="characters"
           autocomplete="off"
+          autofocus
         />
       </div>
       <template #actions>

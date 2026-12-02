@@ -1,6 +1,7 @@
 <template>
   <div
     v-if="availableUpdate && !dismissed"
+    ref="banner"
     class="fixed inset-x-3 bottom-24 z-30 flex items-center gap-3 rounded-8 bg-surface-base p-3 shadow-xl ring-1 ring-black/5"
     role="note"
   >
@@ -24,20 +25,44 @@
       <template #icon><LucideX class="size-4" /></template>
     </Button>
   </div>
+  <Dialog
+    v-model:open="askInstallAccess"
+    :title="__('Allow updates')"
+    :message="
+      __(
+        'Android asks once to let Frappe Photos install its own updates. Turn on Allow from this source and come back. The update then starts by itself.',
+      )
+    "
+    size="sm"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (askInstallAccess = false) },
+      { label: __('Continue'), variant: 'solid', onClick: allowInstallAccess },
+    ]"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from 'frappe-ui'
+import { Button, Dialog } from 'frappe-ui'
 import LucideX from '~icons/lucide/x'
 
 import { readString, writeString } from '@/utils/localStorage'
 import photosLogo from '../assets/photos.svg'
-import { availableUpdate, checkForUpdate, installUpdate, updateProgress } from '../data/appUpdate'
+import {
+  allowInstallAccess,
+  askInstallAccess,
+  availableUpdate,
+  checkForUpdate,
+  installUpdate,
+  updateProgress,
+} from '../data/appUpdate'
+import { useBottomBar } from '../data/bottomBar'
 
 const SKIPPED = 'photos-update-skipped'
 
 const skipped = ref(readString(SKIPPED, ''))
+const banner = ref<HTMLElement>()
+useBottomBar(banner)
 const dismissed = computed(() => skipped.value === String(availableUpdate.value?.version_code))
 
 checkForUpdate()

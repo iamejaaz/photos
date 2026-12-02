@@ -81,8 +81,14 @@ export interface LinkSettings {
   has_password: boolean
   public: boolean
 }
-export const albumGate = (album: string) =>
-  call(`${ALBUMS}.album_gate`, { album }) as Promise<{ expired: boolean; locked: boolean }>
+export interface AlbumGate {
+  expired: boolean
+  locked: boolean
+  missing?: boolean
+  title?: string
+  owner_name?: string
+}
+export const albumGate = (album: string) => call(`${ALBUMS}.album_gate`, { album }) as Promise<AlbumGate>
 export const unlockAlbum = (album: string, password: string) =>
   call(`${ALBUMS}.unlock_album`, { album, password })
 export const getLinkSettings = (album: string) =>

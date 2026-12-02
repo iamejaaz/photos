@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_surface_light">#FFFFFF</color>
+    <color name="app_surface_dark">#171717</color>
+    <color name="app_surface">@color/app_surface_light</color>
+</resources>

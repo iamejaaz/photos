@@ -29,4 +29,9 @@ class PhotosBridgeViewController: CAPBridgeViewController {
         webView?.scrollView.backgroundColor = background
         webView?.underPageBackgroundColor = background
     }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        view.window?.overrideUserInterfaceStyle = PhotosShellPlugin.interfaceStyle
+    }
 }

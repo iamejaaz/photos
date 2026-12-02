@@ -25,7 +25,7 @@
       </div>
     </DesktopShell>
     <MobileShell v-else class="isolate">
-      <div class="relative flex min-h-full flex-col bg-surface-base pb-20">
+      <div class="relative flex min-h-full flex-col bg-surface-base pb-[calc(5rem+var(--inset-bottom,0px))]">
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">
           <KeepAlive :include="KEEP_ALIVE">
@@ -36,7 +36,7 @@
       <template #nav>
         <nav
           ref="mobileNavBar"
-          class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-3 transition-transform duration-200 ease-out [view-transition-name:photos-nav]"
+          class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[calc(0.75rem+var(--inset-bottom,0px))] transition-transform duration-200 ease-out will-change-transform [view-transition-name:photos-nav]"
           :class="{ 'translate-y-[150%]': hideMobileNav }"
         >
           <div
@@ -48,7 +48,7 @@
               :key="item.label"
               :to="item.to"
               :aria-label="item.label"
-              class="flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
+              class="relative flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
               :class="
                 activeTab === item.to.name
                   ? 'bg-surface-gray-3 font-semibold text-ink-gray-9'
@@ -56,6 +56,11 @@
               "
             >
               <component :is="item.icon" class="size-5" />
+              <span
+                v-if="item.to.name === 'photos-sharing' && hasNewShares"
+                class="absolute right-4 top-1.5 size-2 rounded-full bg-surface-gray-7"
+                :aria-label="__('New')"
+              />
               <span>{{ item.label }}</span>
             </router-link>
           </div>
@@ -75,7 +80,7 @@
           {{ __('Drop to add photos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ __('They are saved to the Photos folder in your Drive') }}
+          {{ __('Photos and videos are added to your library') }}
         </div>
       </div>
     </div>
@@ -86,7 +91,7 @@
     <AlbumPicker />
     <MovieDialog />
     <LibraryShareDialog />
-    <KeyboardShortcutsDialog v-model:open="showShortcuts" />
+    <KeyboardShortcutsDialog v-model:open="shortcutsHelp.open" />
     <CollageDialog />
     <PhotosSettings />
     <AccountSheet v-if="loggedIn && !isDesktop" />
@@ -122,7 +127,7 @@ import LucideUpload from '~icons/lucide/upload'
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
 const OfflineNotice = defineAsyncComponent(() => import('../components/OfflineNotice.vue'))
-const KEEP_ALIVE = ['Timeline']
+const KEEP_ALIVE = ['Timeline', 'Explore']
 
 import { subscribe } from '../realtime'
 import photosLogo from '../assets/photos.svg'
@@ -147,7 +152,7 @@ import MemoryStory from '../components/MemoryStory.vue'
 import PullToRefresh from '../components/PullToRefresh.vue'
 import PhotosSidebar from '../components/PhotosSidebar.vue'
 import { useBackClose } from '../composables/useBackClose'
-import { changeZoom } from '../data/prefs'
+import { changeZoom, hasNewShares } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
 import { menuOpen } from '../utils'
 import {
@@ -159,7 +164,7 @@ import {
   loadImport,
 } from '../data/imports'
 import { lightbox } from '../data/viewer'
-import { openSettings, loadSettings } from '../data/dialogs'
+import { openSettings, loadSettings, shortcutsHelp } from '../data/dialogs'
 import { loadAlbums } from '../data/albums'
 import { notifyUploaded, uploadPhotos } from '../data/uploads'
 import { updateMovie } from '../data/movies'
@@ -324,7 +329,6 @@ watch(
   },
 )
 
-const showShortcuts = ref(false)
 const browsing = () => loggedIn.value && !lightbox.open
 useKeyboardShortcut([
   {
@@ -333,7 +337,7 @@ useKeyboardShortcut([
     group: __('General'),
     enabled: () => loggedIn.value,
     allowInDialog: true,
-    handler: () => (showShortcuts.value = !showShortcuts.value),
+    handler: () => (shortcutsHelp.open = !shortcutsHelp.open),
   },
   {
     combo: 'Slash',

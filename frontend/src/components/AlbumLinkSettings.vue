@@ -1,5 +1,9 @@
 <template>
   <div v-if="settings" class="divide-y divide-outline-gray-1">
+    <div v-if="expired" class="flex items-center gap-2 pb-3 text-base text-ink-red-7" role="alert">
+      <LucideLink2Off class="size-4 shrink-0" />
+      {{ __('This link expired on {0}. People who have it can no longer open the album.', [expiredOn]) }}
+    </div>
     <SettingsRow
       :title="__('Let people add photos')"
       :description="__('Anyone with the link can upload. They are asked for their name.')"
@@ -14,6 +18,7 @@
         <DatePicker
           v-model="form.link_expires_on"
           :placeholder="__('Never')"
+          :min="today"
           class="w-36"
           @update:model-value="save()"
         />
@@ -45,8 +50,10 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
+import dayjs from 'dayjs'
 import { Button, DatePicker, Password, SettingsRow, Switch, toast } from 'frappe-ui'
+import LucideLink2Off from '~icons/lucide/link-2-off'
 import LucideX from '~icons/lucide/x'
 
 import { errorText } from '../resources/drive'
@@ -58,6 +65,9 @@ const settings = ref<LinkSettings | null>(null)
 const form = reactive({ allow_uploads: false, allow_download: true, link_expires_on: '' })
 const password = ref('')
 const saving = ref(false)
+const today = dayjs().format('YYYY-MM-DD')
+const expired = computed(() => Boolean(form.link_expires_on) && form.link_expires_on < today)
+const expiredOn = computed(() => dayjs(form.link_expires_on).format('D MMM YYYY'))
 
 function show(loaded: LinkSettings) {
   Object.assign(form, {

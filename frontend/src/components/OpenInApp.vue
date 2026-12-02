@@ -5,7 +5,7 @@
     role="note"
   >
     <img :src="photosLogo" class="size-10 shrink-0" alt="" />
-    <div class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ __('Open in the Photos app') }}</div>
+    <div class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ __('Open in the Frappe Photos app') }}</div>
     <Button variant="solid" @click="open">{{ __('Open') }}</Button>
     <Button variant="ghost" :aria-label="__('Close')" @click="dismiss">
       <template #icon><LucideX class="size-4" /></template>

@@ -1,7 +1,9 @@
+import { toast } from 'frappe-ui'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { useSessionStore } from '@/boot/session'
 import { addressedPhoto } from './data/viewer'
+import { CHUNK_FAILURE, errorText } from './resources/drive'
 import { routes } from './routes'
 
 declare module 'vue-router' {
@@ -35,13 +37,16 @@ router.afterEach(() => {
   addressed = null
 })
 
-router.onError((error, to, from) => {
-  if (
-    from.matched.length &&
-    /dynamically imported module|Importing a module script failed/.test(String(error?.message))
-  ) {
-    window.location.assign(import.meta.env.VITE_NATIVE ? to.fullPath : `/photos${to.fullPath}`)
+router.onError(async (error, to, from) => {
+  if (!from.matched.length || !CHUNK_FAILURE.test(String(error?.message))) return
+  const target = import.meta.env.VITE_NATIVE ? to.fullPath : `/photos${to.fullPath}`
+  try {
+    await fetch(target, { method: 'HEAD', cache: 'no-store' })
+  } catch {
+    toast.error(errorText(error))
+    return
   }
+  window.location.assign(target)
 })
 
 export default router

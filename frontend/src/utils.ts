@@ -47,3 +47,22 @@ function dayLabel(date: dayjs.Dayjs) {
   if (diff < 7) return date.format('dddd')
   return date.year() === today.year() ? date.format('ddd, D MMM') : date.format('ddd, D MMM YYYY')
 }
+export const fitStyle = (photo: Pick<Photo, 'width' | 'height'>) =>
+  photo.width && photo.height
+    ? {
+        aspectRatio: `${photo.width} / ${photo.height}`,
+        width: `min(100cqw, 100cqh * ${photo.width / photo.height})`,
+      }
+    : undefined
+export function sharedWith(album: { general: 'public' | 'site' | null; people?: number }) {
+  const people = album.people === 1 ? __('1 person') : __('{0} people', [album.people])
+  if (!album.people)
+    return album.general === 'public'
+      ? __('Anyone with the link')
+      : album.general === 'site'
+        ? __('Everyone on this site')
+        : ''
+  if (album.general === 'public') return __('{0} and anyone with the link', [people])
+  if (album.general === 'site') return __('{0} and everyone on this site', [people])
+  return __('Shared with {0}', [people])
+}

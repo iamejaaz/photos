@@ -33,11 +33,26 @@ body {
   margin: 0;
 }
 
+.dialog-scroll-container:not(.pointer-events-none) {
+  pointer-events: auto;
+}
+
 html.native {
   --inset-top: env(safe-area-inset-top, 0px);
   --inset-right: env(safe-area-inset-right, 0px);
   --inset-bottom: env(safe-area-inset-bottom, 0px);
   --inset-left: env(safe-area-inset-left, 0px);
+}
+
+html.native body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.native :is(input, textarea, [contenteditable], .select-text) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 html.native [data-slot='desktop-shell'] {
@@ -49,6 +64,14 @@ html.native .fixed.inset-0 {
   right: var(--inset-right, 0px);
   bottom: var(--inset-bottom, 0px);
   left: var(--inset-left, 0px);
+}
+
+html.native .fixed.inset-0:is(.dialog-overlay, .bottom-sheet-overlay) {
+  inset: 0;
+}
+
+html.native .fixed.inset-0[data-slot='mobile-shell'] {
+  bottom: 0;
 }
 
 html.native .fixed.inset-0.edge-to-edge {
@@ -122,12 +145,39 @@ html[data-page-move='fade']::view-transition-new(root) {
     height: 2.75rem;
     font-size: 1rem;
   }
-  :is(button, a).inline-flex.shrink-0.transition-colors:where(:not(.absolute, .fixed, .sticky)),
-  .tap-target:where(:not(.absolute, .fixed, .sticky)) {
+  form.flex:has(input[data-slot='control']) > button.inline-flex.shrink-0.transition-colors:is(.h-7, .h-8) {
+    height: 2.75rem;
+  }
+  [data-slot='trigger']:is(.min-h-7, .min-h-8) {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  button.rounded-full.py-1\.5 {
+    min-height: 2.5rem;
+  }
+  .leaflet-container .leaflet-bar.leaflet-control a {
+    width: 2.75rem;
+    height: 2.75rem;
+    line-height: 2.75rem;
+  }
+  input[type='range'] {
+    height: 2.75rem;
+    margin-block: -0.375rem;
+  }
+  :is(
+      :is(button, a).inline-flex.shrink-0.transition-colors,
+      .tap-target,
+      button:is(.rounded-4.p-1, .rounded-full.py-1\.5, [role='switch']),
+      [data-sonner-toast] button
+    ):where(:not(.absolute, .fixed, .sticky)) {
     position: relative;
   }
-  :is(button, a).inline-flex.shrink-0.transition-colors::after,
-  .tap-target::after {
+  :is(
+      :is(button, a).inline-flex.shrink-0.transition-colors,
+      .tap-target,
+      button:is(.rounded-4.p-1, .rounded-full.py-1\.5, [role='switch']),
+      [data-sonner-toast] button
+    )::after {
     content: '';
     position: absolute;
     left: 50%;

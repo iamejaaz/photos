@@ -17,6 +17,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "confirmScreenLock", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureScreen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setLandscape", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "movieProgress", returnType: CAPPluginReturnPromise),
     ]
 
@@ -96,13 +97,31 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setLandscape(_ call: CAPPluginCall) {
         let landscape = call.getBool("landscape") ?? false
         DispatchQueue.main.async {
-            AppDelegate.orientations = landscape ? .landscape : .allButUpsideDown
+            AppDelegate.orientations = landscape ? .landscape : AppDelegate.restingOrientations
             if #available(iOS 16.0, *) {
                 self.bridge?.viewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
                 self.bridge?.viewController?.view.window?.windowScene?.requestGeometryUpdate(
-                    UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: landscape ? .landscape : .portrait)
+                    UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: AppDelegate.orientations)
                 )
             }
+            call.resolve()
+        }
+    }
+
+    private static let themeKey = "theme"
+
+    static var interfaceStyle: UIUserInterfaceStyle {
+        switch UserDefaults.standard.string(forKey: themeKey) {
+        case "dark": return .dark
+        case "light": return .light
+        default: return .unspecified
+        }
+    }
+
+    @objc func setTheme(_ call: CAPPluginCall) {
+        UserDefaults.standard.set(call.getString("mode"), forKey: Self.themeKey)
+        DispatchQueue.main.async {
+            self.bridge?.viewController?.view.window?.overrideUserInterfaceStyle = Self.interfaceStyle
             call.resolve()
         }
     }

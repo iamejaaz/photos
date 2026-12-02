@@ -1,21 +1,32 @@
 <template>
   <Teleport to="body">
-    <div v-if="photo" class="fixed inset-0 z-[60] flex flex-col bg-black text-white">
+    <div v-if="photo" ref="root" class="fixed inset-0 z-[60] flex flex-col bg-black text-white">
       <div class="flex items-center justify-between p-3">
-        <button class="trim-button" :aria-label="__('Cancel')" @click="emit('close')">
+        <button
+          class="trim-button disabled:opacity-40"
+          :aria-label="__('Cancel')"
+          :disabled="saving"
+          @click="requestClose"
+        >
           <LucideX class="size-5" />
         </button>
-        <Button variant="solid" :loading="saving" :disabled="!duration || length < MIN_LENGTH" @click="save">
+        <button
+          class="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
+          :disabled="!changed || length < MIN_LENGTH || saving"
+          @click="save"
+        >
+          <LoadingIndicator v-if="saving" class="size-4" />
           {{ __('Save copy') }}
-        </Button>
+        </button>
       </div>
 
-      <div class="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div class="flex min-h-0 flex-1 items-center justify-center p-4 [container-type:size]">
         <video
           ref="video"
           :src="streamUrl(photo.name, photo.album)"
           :poster="thumbnailUrl(photo.name, photo.album, true)"
           class="max-h-full max-w-full"
+          :style="fitStyle(photo)"
           playsinline
           @loadedmetadata="loaded"
           @timeupdate="keepInside"
@@ -154,13 +165,23 @@
           </button>
         </div>
       </div>
+      <Dialog
+        v-model:open="confirmDiscard"
+        :title="__('Discard edits?')"
+        :message="__('Your changes to this video will be lost.')"
+        size="sm"
+        :actions="[
+          { label: __('Keep editing'), onClick: () => (confirmDiscard = false) },
+          { label: __('Discard'), variant: 'solid', theme: 'red', onClick: discard },
+        ]"
+      />
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Button, LoadingIndicator, toast } from 'frappe-ui'
+import { Dialog, LoadingIndicator, providePortalTarget, toast, useKeyboardShortcut } from 'frappe-ui'
 import LucideChevronLeft from '~icons/lucide/chevron-left'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucidePause from '~icons/lucide/pause'
@@ -179,6 +200,7 @@ import { exportFrame, trimVideo } from '../resources/edit'
 import { streamUrl, thumbnailUrl } from '../resources/media'
 import { notifyUploaded } from '../data/uploads'
 import { useBackClose } from '../composables/useBackClose'
+import { fitStyle } from '../utils'
 import { errorText } from '../resources/drive'
 import { addToAlbum } from '../resources/albums'
 
@@ -193,6 +215,9 @@ const MIN_LENGTH = 0.5
 const MIN_PART = 0.3
 const FRAME_COUNT = 8
 
+const root = ref<HTMLElement>()
+providePortalTarget(root)
+const confirmDiscard = ref(false)
 const video = ref<HTMLVideoElement>()
 const savingFrame = ref(false)
 const track = ref<HTMLElement>()
@@ -231,6 +256,8 @@ const kept = computed(() => {
 
 const length = computed(() => kept.value.reduce((total, [start, end]) => total + end - start, 0))
 
+const changed = computed(() => Boolean(duration.value) && (muted.value || duration.value - length.value > 0.05))
+
 const position = computed(() =>
   kept.value.reduce((total, [start, end]) => total + Math.max(0, Math.min(end, current.value) - start), 0),
 )
@@ -251,10 +278,25 @@ const canRemove = computed(() => {
   return length.value - inside >= MIN_LENGTH
 })
 
-useBackClose(
-  () => Boolean(props.photo),
-  () => emit('close'),
-)
+function requestClose() {
+  if (saving.value) return
+  if (changed.value || history.value.length) confirmDiscard.value = true
+  else emit('close')
+}
+
+function discard() {
+  confirmDiscard.value = false
+  emit('close')
+}
+
+useBackClose(() => Boolean(props.photo), requestClose)
+useKeyboardShortcut({
+  combo: 'Escape',
+  description: __('Close the trimmer'),
+  group: __('Viewer'),
+  enabled: () => Boolean(props.photo),
+  handler: requestClose,
+})
 
 watch(
   () => props.photo?.name,
@@ -262,6 +304,8 @@ watch(
     duration.value = 0
     current.value = 0
     playing.value = false
+    confirmDiscard.value = false
+    muted.value = false
     cuts.value = []
     removed.value = new Set()
     selected.value = null

@@ -71,11 +71,12 @@ import LucideSunMoon from '~icons/lucide/sun-moon'
 import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { albums } from '../data/albums'
-import { getStorage, storageText } from '../resources/account'
+import { clearRecentSearches } from '../data/search'
+import { getStorage, spaceText } from '../resources/account'
 import { upload } from '../data/uploads'
-import { libraryShare, openSettings } from '../data/dialogs'
+import { libraryShare, openSettings, shortcutsHelp } from '../data/dialogs'
 import { themeOptions } from '../data/theme'
-import { checkLibraryMedia, libraryHasMedia, hasNewShares } from '../data/prefs'
+import { hasNewShares } from '../data/prefs'
 
 const route = useRoute()
 const collapsed = ref<boolean | null>(window.innerWidth < 1024 ? true : null)
@@ -93,19 +94,14 @@ const mainItems = computed(() => [
   item(__('People'), LucideUsersRound, 'photos-people'),
   item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value),
 ])
-checkLibraryMedia()
 const libraryItems = computed(() => [
   item(__('Favourites'), LucideStar, 'photos-favourites'),
   item(__('Albums'), LucideBookImage, 'photos-albums'),
-  ...(libraryHasMedia.value ? [item(__('Folders'), LucideFolder, 'photos-folders')] : []),
+  item(__('Folders'), LucideFolder, 'photos-folders'),
   item(__('Recently added'), LucideHistory, 'photos-recent'),
-  ...(libraryHasMedia.value
-    ? [
-        item(__('Archive'), LucideArchive, 'photos-archive'),
-        item(__('Hidden'), LucideEyeOff, 'photos-hidden'),
-        item(__('Duplicates'), LucideCopy, 'photos-duplicates'),
-      ]
-    : []),
+  item(__('Archive'), LucideArchive, 'photos-archive'),
+  item(__('Hidden'), LucideEyeOff, 'photos-hidden'),
+  item(__('Duplicates'), LucideCopy, 'photos-duplicates'),
   item(__('Trash'), LucideTrash2, 'photos-trash'),
 ])
 
@@ -115,7 +111,7 @@ watch(
   (active) =>
     !active &&
     getStorage()
-      .then((usage) => (storage.value = storageText(usage)))
+      .then((usage) => (storage.value = spaceText(usage)))
       .catch(() => {}),
   { immediate: true },
 )
@@ -139,6 +135,11 @@ const menuItems = computed(() => [
       },
       { label: __('Settings'), icon: 'lucide-settings', onClick: () => openSettings() },
       {
+        label: __('Keyboard shortcuts'),
+        icon: 'lucide-keyboard',
+        onClick: () => (shortcutsHelp.open = true),
+      },
+      {
         label: __('Theme'),
         icon: LucideSunMoon,
         submenu: themeOptions.value,
@@ -152,7 +153,10 @@ const menuItems = computed(() => [
       {
         label: __('Sign out'),
         icon: 'lucide-log-out',
-        onClick: () => useSessionStore().logout.submit(),
+        onClick: () => {
+          clearRecentSearches()
+          useSessionStore().logout.submit()
+        },
       },
     ],
   },

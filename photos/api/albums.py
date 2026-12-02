@@ -12,7 +12,7 @@ from frappe.utils.password import delete_all_passwords_for, get_decrypted_passwo
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import PAGE_SIZE, Hidden, media_query
+from photos.api.photos import ACTIVE, PAGE_SIZE, Hidden, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
@@ -116,17 +116,18 @@ def _has_public_link(album):
 
 @frappe.whitelist(allow_guest=True)
 def album_gate(album: str):
-    doc = frappe.db.get_value(ALBUM, album, ["title", "link_expires_on"], as_dict=True)
+    doc = frappe.db.get_value(ALBUM, album, ["title", "owner", "link_expires_on"], as_dict=True)
     if not doc:
         return {"missing": True, "expired": False, "locked": False}
     if not _has_public_link(album):
         frappe.throw("This album isn't shared with you.", frappe.PermissionError)
     expired = bool(doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on))
     password = get_decrypted_password(ALBUM, album, "link_password", raise_exception=False)
-    return {
-        "expired": expired,
-        "locked": not expired and bool(password) and not _unlocked(album, password),
-    }
+    locked = not expired and bool(password) and not _unlocked(album, password)
+    gate = {"expired": expired, "locked": locked}
+    if locked:
+        gate |= {"title": doc.title, "owner_name": frappe.db.get_value("User", doc.owner, "full_name")}
+    return gate
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -165,7 +166,10 @@ def save_link_settings(
     doc = frappe.get_doc(ALBUM, album)
     doc.allow_uploads = int(bool(allow_uploads))
     doc.allow_download = int(bool(allow_download))
-    doc.link_expires_on = link_expires_on or None
+    expires = get_datetime(link_expires_on) if link_expires_on else None
+    if expires and expires != doc.link_expires_on and expires < now_datetime():
+        frappe.throw(_("Pick a date that has not passed."))
+    doc.link_expires_on = expires
     if remove_password:
         doc.link_password = None
     elif password:
@@ -200,6 +204,7 @@ def visible_files(album, order=Order.asc):
         .on(Node.name == AlbumItem.file)
         .select(AlbumItem.file)
         .where(AlbumItem.album == album)
+        .where(Node.state == ACTIVE)
         .where(Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)))
         .orderby(AlbumItem.creation, order=order)
         .run(pluck=True)
@@ -304,12 +309,13 @@ def _summaries(names):
             join `tabDrive Node` node on node.name = item.file
             left join `tabPhoto Metadata` meta on meta.file = item.file
             where item.album in %(names)s
+                and node.state = %(active)s
                 and not exists (
                     select 1 from `tabPhoto Hidden` hidden where hidden.file = node.name and hidden.user = node.owner
                 )
             group by item.album
             """,
-            {"names": names or [""]},
+            {"names": names or [""], "active": ACTIVE},
         )
     }
     for row in rows:
@@ -466,12 +472,18 @@ def get_album(album: str):
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
     summary = _summaries([album])[0]
     summary.access = access
-    summary.find_me = int(faces_available())
+    summary.find_me = int(faces_available() and _has_faces(album))
     summary.me = int(bool(summary.find_me and my_person()))
     if link_only(album):
         summary.owner = None
         summary.update(auto_people=[], auto_people_names=[])
     return summary
+
+
+def _has_faces(album):
+    return bool(
+        frappe.db.exists("Photo Face", {"file": ["in", visible_files(album) or [""]], "not_a_face": 0})
+    )
 
 
 @frappe.whitelist(allow_guest=True)

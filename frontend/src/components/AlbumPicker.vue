@@ -1,17 +1,16 @@
 <template>
-  <Dialog v-model:open="albumPicker.open" :title="heading" size="sm">
+  <Dialog v-model:open="albumPicker.open" :title="heading" size="sm" :position="phone ? 'top' : 'center'">
     <div class="-mx-2 flex max-h-80 flex-col overflow-y-auto">
-      <form class="flex gap-2 p-2" @submit.prevent="create">
-        <TextInput
-          v-model="title"
-          class="flex-1"
-          :placeholder="albumPicker.create ? __('Album title') : __('New album title')"
-          :autofocus="!targets.length"
-        />
-        <Button variant="solid" type="submit" :disabled="!title.trim()" :loading="busy">
-          {{ __('Create') }}
-        </Button>
-      </form>
+      <NewAlbumForm
+        v-model="title"
+        class="p-2"
+        :busy="busy"
+        :placeholder="albumPicker.create ? undefined : __('New album title')"
+        :autofocus="!targets.length"
+        :existing-label="__('Add to it')"
+        @create="create"
+        @existing="(album) => add(album.name, album.title)"
+      />
       <button
         v-for="album in targets"
         :key="album.name"
@@ -43,7 +42,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Button, Dialog, LoadingIndicator, TextInput, toast } from 'frappe-ui'
+import { useMediaQuery } from '@vueuse/core'
+import { Dialog, LoadingIndicator, toast } from 'frappe-ui'
 
 import { addToAlbum, createAlbum } from '../resources/albums'
 import { thumbnailUrl } from '../resources/media'
@@ -51,14 +51,18 @@ import { errorText } from '../resources/drive'
 import { albumPicker, albums, loadAlbums, sharedAlbums } from '../data/albums'
 import { clearSelection } from '../data/selection'
 import { itemCount } from '../utils'
+import NewAlbumForm from './NewAlbumForm.vue'
 
 const router = useRouter()
 const title = ref('')
+const phone = useMediaQuery('(max-width: 639px)')
 const targets = computed(() =>
   albumPicker.create ? [] : [...albums.value, ...sharedAlbums.value.filter((album) => album.access?.write)],
 )
 const heading = computed(() =>
-  albumPicker.create ? __('New album with {0}', [itemCount(albumPicker.files.length)]) : __('Add to album'),
+  albumPicker.create
+    ? __('New album with {0}', [itemCount(albumPicker.files.length)])
+    : __('Add {0} to album', [itemCount(albumPicker.files.length)]),
 )
 const busy = ref(false)
 const adding = ref<string | null>(null)

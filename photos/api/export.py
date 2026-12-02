@@ -1,11 +1,16 @@
 import hashlib
 import json
+import secrets
 
 import frappe
 from frappe.rate_limiter import rate_limit
 from frappe.utils import format_datetime, now_datetime
 
 from photos.api.albums import album_access, can_read, visible_files
+
+QUICK_FILES = 200
+QUICK_BYTES = 500 * 1024 * 1024
+QUICK_TIMEOUT = 20 * 60
 
 
 @frappe.whitelist(methods=["POST"])
@@ -59,18 +64,35 @@ def _enqueue(files, title, by_album=None):
     export_id = hashlib.sha1(json.dumps([sorted(files), by_album]).encode()).hexdigest()[:12]
     if export_id in running(user):
         return {"id": export_id}
-    track(user, export_id, title=title, done=0, total=len(files))
+    token = secrets.token_hex(8)
+    track(user, export_id, title=title, done=0, total=len(files), token=token)
+    quick = _is_quick(files)
     frappe.enqueue(
         "photos.utils.export.build_export",
-        queue="long",
-        timeout=6 * 60 * 60,
+        queue="default" if quick else "long",
+        timeout=QUICK_TIMEOUT if quick else 6 * 60 * 60,
         user=user,
         files=files,
         title=title,
         by_album=by_album,
         export_id=export_id,
+        token=token,
     )
     return {"id": export_id}
+
+
+def _is_quick(files):
+    if len(files) > QUICK_FILES:
+        return False
+    size = frappe.db.sql("select sum(size) from `tabDrive Node` where name in %(files)s", {"files": files})
+    return (size[0][0] or 0) <= QUICK_BYTES
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_export(export_id: str):
+    from photos.utils.export import cancel
+
+    cancel(frappe.session.user, export_id)
 
 
 @frappe.whitelist()

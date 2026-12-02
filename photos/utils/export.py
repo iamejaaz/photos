@@ -17,6 +17,11 @@ DOWNLOAD_TTL = 60 * 60
 
 
 STALE_SECONDS = 30 * 60
+CANCEL_SECONDS = 24 * 60 * 60
+
+
+class ExportCancelled(Exception):
+    pass
 
 
 def _exports_key(user):
@@ -39,10 +44,29 @@ def running(user):
     return fresh
 
 
-def build_export(user, files, title, by_album=None, export_id=None):
+def cancel(user, export_id):
+    state = frappe.cache.hget(_exports_key(user), export_id) or {}
+    if state.get("token"):
+        frappe.cache.set_value(_cancel_key(state["token"]), 1, expires_in_sec=CANCEL_SECONDS)
+    _finish(user, export_id)
+
+
+def _cancel_key(token):
+    return f"photos-export-cancelled:{token}"
+
+
+def _cancelled(token):
+    return bool(token and frappe.cache.get_value(_cancel_key(token)))
+
+
+def build_export(user, files, title, by_album=None, export_id=None, token=None):
     frappe.set_user(user)
     try:
-        url, file_name = _build(user, files, title, by_album, export_id)
+        if _cancelled(token):
+            raise ExportCancelled
+        url, file_name = _build(user, files, title, by_album, export_id, token)
+    except ExportCancelled:
+        return
     except Exception as error:
         frappe.log_error("Photos export failed")
         _finish(user, export_id)
@@ -59,7 +83,7 @@ def _finish(user, export_id):
         frappe.cache.hdel(_exports_key(user), export_id)
 
 
-def _build(user, files, title, by_album, export_id=None):
+def _build(user, files, title, by_album, export_id=None, token=None):
     from frappe.storage.blob import put_blob
     from frappe.storage.url import signed_url_for_blob
 
@@ -80,14 +104,14 @@ def _build(user, files, title, by_album, export_id=None):
     )
     with tempfile.TemporaryDirectory() as folder:
         target = Path(folder) / "export.zip"
-        _write_zip(target, rows, user, by_album, export_id, file_name)
+        _write_zip(target, rows, user, by_album, export_id, file_name, token)
         with open(target, "rb") as handle:
             blob = put_blob(handle, is_private=True, filename=file_name)
     frappe.db.commit()
     return signed_url_for_blob(blob, file_name, DOWNLOAD_TTL, as_attachment=True), file_name
 
 
-def _write_zip(target, rows, user, by_album, export_id, file_name):
+def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
     from photos.utils.library import safe_name
 
     used = set()
@@ -97,8 +121,10 @@ def _write_zip(target, rows, user, by_album, export_id, file_name):
         for done, row in enumerate(rows):
             if time.monotonic() - shown > PROGRESS_SECONDS:
                 shown = time.monotonic()
+                if _cancelled(token):
+                    raise ExportCancelled
                 if export_id:
-                    track(user, export_id, title=file_name, done=done, total=len(rows))
+                    track(user, export_id, title=file_name, done=done, total=len(rows), token=token)
                 frappe.publish_realtime(
                     "photos-export-progress",
                     {"id": export_id, "done": done, "total": len(rows)},

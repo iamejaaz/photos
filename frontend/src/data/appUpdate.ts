@@ -37,22 +37,40 @@ export function checkForUpdate() {
   })())
 }
 
+export const askInstallAccess = ref(false)
+
+const shell = async () => (await import('../native/shell')).photosShell()
+
 export async function installUpdate() {
   if (!availableUpdate.value || updateProgress.value !== null) return
-  const { photosShell } = await import('../native/shell')
-  const { plugin } = await photosShell()
+  const { plugin } = await shell()
+  if (!(await plugin.canInstallUpdates()).allowed) {
+    askInstallAccess.value = true
+    return
+  }
   const handle = await plugin.addListener('updateProgress', ({ percent }) => {
     updateProgress.value = Math.max(0, percent)
   })
   updateProgress.value = 0
   try {
-    const result = await plugin.installUpdate({ url: availableUpdate.value.url })
-    if (result?.needsPermission)
-      toast.info(__('Allow Photos to install updates, then tap Update again.'), { duration: 8000 })
+    await plugin.installUpdate({ url: availableUpdate.value.url })
   } catch (error) {
     toast.error(errorText(error) || __('The update could not be downloaded'))
   } finally {
     updateProgress.value = null
     handle.remove()
   }
+}
+
+export async function allowInstallAccess() {
+  askInstallAccess.value = false
+  if (!availableUpdate.value) return
+  const { plugin } = await shell()
+  await plugin.installUpdate({ url: availableUpdate.value.url })
+  const resume = async () => {
+    if (document.visibilityState !== 'visible') return
+    document.removeEventListener('visibilitychange', resume)
+    if ((await plugin.canInstallUpdates()).allowed) installUpdate()
+  }
+  document.addEventListener('visibilitychange', resume)
 }

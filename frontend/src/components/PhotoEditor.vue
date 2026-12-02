@@ -12,14 +12,14 @@
         </button>
         <div class="flex items-center gap-2">
           <button
-            class="rounded-full px-4 py-2 text-sm text-white/80 hover:bg-white/10 disabled:opacity-40"
-            :disabled="saving"
+            class="tap-target rounded-full px-4 py-2 text-sm text-white/80 hover:bg-white/10 disabled:opacity-40"
+            :disabled="!dirty || saving"
             @click="reset"
           >
             {{ __('Reset') }}
           </button>
           <button
-            class="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
+            class="tap-target flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
             :disabled="status !== 'ready' || !dirty || saving"
             @click="save"
           >
@@ -65,18 +65,6 @@
       </div>
 
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-        <div class="flex justify-center gap-1">
-          <button
-            v-for="tab in tabs"
-            :key="tab.value"
-            class="rounded-full px-4 py-1.5 text-sm"
-            :class="active === tab.value ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'"
-            @click="active = tab.value"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
         <div v-if="active === 'filters'" class="overflow-x-auto pb-1 pt-1">
           <div class="mx-auto flex w-max gap-3 px-1">
             <button
@@ -116,7 +104,7 @@
             <button
               v-for="ratio in RATIOS"
               :key="ratio.label"
-              class="rounded-full px-3 py-1.5 text-sm"
+              class="tap-target rounded-full px-3 py-1.5 text-sm"
               :class="state.ratio === ratio.value ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'"
               @click="setRatio(ratio.value)"
             >
@@ -125,13 +113,29 @@
           </div>
           <span class="mx-2 hidden h-5 w-px bg-white/20 sm:block" />
           <div class="flex gap-2">
-            <button class="editor-button" :aria-label="__('Rotate')" @click="rotate">
-              <LucideRotateCw class="size-5" />
-            </button>
-            <button class="editor-button" :aria-label="__('Flip')" @click="state.flip = !state.flip">
-              <LucideFlipHorizontal2 class="size-5" />
-            </button>
+            <Tooltip :text="__('Rotate')">
+              <button class="editor-button" :aria-label="__('Rotate')" @click="rotate">
+                <LucideRotateCw class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip :text="__('Flip')">
+              <button class="editor-button" :aria-label="__('Flip')" @click="state.flip = !state.flip">
+                <LucideFlipHorizontal2 class="size-5" />
+              </button>
+            </Tooltip>
           </div>
+        </div>
+
+        <div class="flex justify-center gap-1">
+          <button
+            v-for="tab in tabs"
+            :key="tab.value"
+            class="tap-target rounded-full px-4 py-1.5 text-sm"
+            :class="active === tab.value ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'"
+            @click="active = tab.value"
+          >
+            {{ tab.label }}
+          </button>
         </div>
       </div>
       <Dialog
@@ -150,7 +154,15 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Button, Dialog, LoadingIndicator, providePortalTarget, toast, useKeyboardShortcut } from 'frappe-ui'
+import {
+  Button,
+  Dialog,
+  LoadingIndicator,
+  Tooltip,
+  providePortalTarget,
+  toast,
+  useKeyboardShortcut,
+} from 'frappe-ui'
 import LucideCloudOff from '~icons/lucide/cloud-off'
 import LucideFlipHorizontal2 from '~icons/lucide/flip-horizontal-2'
 import LucideRotateCw from '~icons/lucide/rotate-cw'
@@ -162,6 +174,7 @@ import { markEdited } from '../resources/edit'
 import { addToAlbum } from '../resources/albums'
 import { uploadFile } from '../resources/drive'
 import { useBackClose } from '../composables/useBackClose'
+import { applyFilter } from '../data/canvasFilter'
 
 const props = defineProps<{ photo: Photo | null; folder?: string | null; album?: string | null }>()
 const emit = defineEmits<{ close: []; saved: [name: string] }>()
@@ -285,7 +298,6 @@ function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean, fi
   whole.width = Math.round(full.width * scale)
   whole.height = Math.round(full.height * scale)
   const wctx = whole.getContext('2d')!
-  wctx.filter = cssFilter(filter)
   wctx.translate(whole.width / 2, whole.height / 2)
   wctx.rotate((state.rotation * Math.PI) / 180)
   if (state.flip) wctx.scale(-1, 1)
@@ -312,6 +324,7 @@ function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean, fi
       target.width,
       target.height,
     )
+  applyFilter(target, cssFilter(filter))
 }
 
 function setRatio(ratio: number) {

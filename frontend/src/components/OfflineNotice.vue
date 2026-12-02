@@ -7,7 +7,8 @@
   >
     <div
       v-if="offline"
-      class="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-center px-3"
+      class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3"
+      :style="{ bottom: 'calc(var(--photos-bottom-bar, 0px) + 1rem)' }"
       role="status"
     >
       <div

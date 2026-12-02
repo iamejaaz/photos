@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader account :title="__('Photos')" searchable>
+  <PhotosHeader account :title="__('Photos')" searchable :hide-upload="handle.feed.loaded && !handle.feed.rows.length">
     <template v-if="native" #title>
       <BackupChip class="sm:hidden" />
       <h1 class="truncate text-lg font-semibold text-ink-gray-9 max-sm:hidden">{{ __('Photos') }}</h1>
@@ -8,24 +8,30 @@
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
-      <InstallHint v-if="!nextSteps?.show" :feed="handle.feed" />
+      <InstallHint v-if="!hinted" :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
         month-headers
-        :empty-icon="upload.active ? LucideUpload : LucideImages"
-        :empty-title="upload.active ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
+        :empty-icon="adding ? LucideUpload : LucideImages"
+        :empty-title="adding ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
         :empty-text="
-          upload.active
+          adding
             ? __('They show up here as each one finishes.')
             : __(
                 'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
               )
         "
       >
-        <template v-if="!upload.active" #empty-action>
+        <template v-if="!adding" #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
-            <div :class="native ? 'flex w-80 max-w-full flex-col gap-2' : 'flex flex-wrap justify-center gap-2'">
+            <div
+              :class="
+                native
+                  ? 'flex w-80 max-w-full flex-col gap-2'
+                  : 'flex flex-wrap justify-center gap-2 max-sm:w-80 max-sm:max-w-full max-sm:flex-col'
+              "
+            >
               <template v-if="backup?.enabled">
                 <Progress v-if="backup.running && backup.total" :value="backupPercent" size="lg" hint />
                 <div class="text-base text-ink-gray-7">{{ backupLine }}</div>
@@ -91,10 +97,25 @@ const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
 const nextSteps = useTemplateRef('nextSteps')
+const hinted = ref(false)
+watch(
+  () => nextSteps.value?.show,
+  (show) => show && (hinted.value = true),
+)
 const addingTitle = computed(() =>
   upload.items.length === 1 ? __('Adding 1 item') : __('Adding {0} items', [upload.items.length]),
 )
-onBeforeUnmount(onUploaded(() => handle.refresh()))
+const adding = ref(upload.active)
+watch(
+  () => upload.active,
+  (active) => active && (adding.value = true),
+)
+onBeforeUnmount(
+  onUploaded(async () => {
+    await handle.refresh()
+    adding.value = upload.active
+  }),
+)
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
 const RECHECK_MS = 3000

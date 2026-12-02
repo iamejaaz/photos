@@ -22,5 +22,9 @@ app.use(translationPlugin)
 
 router.isReady().then(() => {
   app.mount('#app')
-  if (import.meta.env.VITE_NATIVE) import('./native/splash').then(({ hideSplash }) => hideSplash())
+  if (import.meta.env.VITE_NATIVE) {
+    import('./native/splash').then(({ hideSplash }) => hideSplash())
+    import('./native/bars').then(({ barsFollowTheme }) => barsFollowTheme())
+    import('./native/open').then(({ watchSharedItems }) => watchSharedItems())
+  }
 })

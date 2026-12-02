@@ -16,6 +16,7 @@ def brand_login_page(context):
             "app_name": "Photos",
             "favicon": "/assets/photos/frontend/logo.svg",
             "title": frappe._("Sign in to Photos"),
+            "web_include_css": [*(context.get("web_include_css") or []), "/assets/photos/css/login.css"],
         }
 
 

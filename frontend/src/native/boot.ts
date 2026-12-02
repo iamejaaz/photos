@@ -10,6 +10,7 @@ import { clearOfflineData, offline, savedBoot, saveBoot } from './offline'
 import { accessToken, setSessionLostHandler, setTokenRefreshedHandler, startSession } from './session'
 import { setActiveSite } from './site'
 import { getSocket, startSocket } from './socket'
+import { applyRememberedTheme } from './theme'
 import SitePicker from './SitePicker.vue'
 import { type Site, isAddingSite, reloadApp, rememberAccount, savedSite, siteProblem, siteStatus } from './sites'
 
@@ -54,6 +55,7 @@ const showPicker = (site?: Site | null, notice?: string, cancellable = false) =>
 
 export async function startNative(): Promise<boolean> {
   document.documentElement.classList.add('native')
+  applyRememberedTheme()
   const site = await savedSite()
   if (!site) return showPicker()
   if (isAddingSite()) return showPicker(null, undefined, true)

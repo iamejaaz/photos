@@ -10,6 +10,7 @@ import {
 } from '../resources/takeout'
 import { getUploadFolder } from '../resources/photos'
 import { uploadFile, errorText } from '../resources/drive'
+import { cancelExport } from '../resources/export'
 import { notifyUploaded } from './uploads'
 import { loadAlbums } from './albums'
 
@@ -31,11 +32,13 @@ const rememberStarted = () => {
   } catch {}
 }
 
+export const exportHint = () => __('Your download starts by itself when the zip is ready.')
 const showPreparing = (id: string, done?: number, total?: number) => {
   const message = total
     ? __('Preparing your download: {0} of {1}', [done ?? 0, total])
-    : __('Preparing your download. It starts by itself when ready.')
-  preparing.set(id, toast.loading(message, { id: preparing.get(id), duration: Infinity }))
+    : exportHint()
+  const action = { label: __('Cancel'), onClick: () => cancelDownload(id) }
+  preparing.set(id, toast.loading(message, { id: preparing.get(id), duration: Infinity, action }))
   rememberStarted()
 }
 
@@ -70,6 +73,11 @@ const takeDownload = (id: string) => {
   preparing.delete(id)
   rememberStarted()
   return waiting !== undefined
+}
+
+function cancelDownload(id: string) {
+  takeDownload(id)
+  cancelExport(id).catch(() => {})
 }
 
 export function exportReady(id: string, url: string, title: string) {

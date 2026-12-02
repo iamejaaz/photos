@@ -1,5 +1,8 @@
 <template>
-  <div class="fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface-base px-6 py-10 sm:justify-center">
+  <div
+    class="fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface-base px-6 py-10 sm:justify-center"
+    :style="{ paddingTop: pan ? `calc(2.5rem + ${pan}px)` : undefined }"
+  >
     <form class="flex w-full max-w-sm flex-col items-center gap-5 text-center" @submit.prevent="connect">
       <img src="/pwa/icon-192.png" alt="" class="size-16" />
       <div>
@@ -27,7 +30,7 @@
       <p v-if="!cancellable" class="text-sm text-ink-gray-5">
         {{
           __(
-            'This is the address where you open Photos in a browser. No site yet? Ask whoever set up Photos for you.',
+            'This is the address where you open Frappe Photos in a browser. No site yet? Ask whoever set up Frappe Photos for you.',
           )
         }}
       </p>
@@ -41,8 +44,8 @@
       >
         {{ __('Continue') }}
       </Button>
-      <p v-if="ios" class="text-sm text-ink-gray-5">
-        {{ __('iOS then asks to let Photos open your site to sign in.') }}
+      <p v-if="ios" class="text-balance text-sm text-ink-gray-5">
+        {{ __('iOS then asks to let Frappe Photos open your site to sign in.') }}
       </p>
       <div v-if="others.length" class="flex w-full flex-col gap-2 pt-2">
         <div class="text-sm text-ink-gray-5">{{ __('Or go to a site you are signed in to') }}</div>
@@ -71,6 +74,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
 import { isCancelledSignIn, signIn } from './auth'
@@ -98,6 +102,10 @@ const busy = ref(false)
 const others = ref<Account[]>([])
 const hostOf = (url: string) => new URL(url).host
 const ios = nativePlatform() === 'ios'
+const pan = ref(0)
+useEventListener(window.visualViewport, ['resize', 'scroll'], () => {
+  pan.value = window.visualViewport?.offsetTop ?? 0
+})
 
 watch(address, () => (error.value = ''))
 
@@ -120,8 +128,8 @@ savedAccounts().then(async (accounts) => {
 
 const messages = {
   unreachable: __('Could not reach this site. Check the address and your connection.'),
-  'not-photos': __('Photos is not installed on this site.'),
-  'no-client': __('This site is not set up for the Photos app yet. Ask your administrator to update Photos.'),
+  'not-photos': __('Frappe Photos is not installed on this site.'),
+  'no-client': __('This site is not set up for the Frappe Photos app yet. Ask your administrator to update Frappe Photos.'),
 }
 
 function cancel() {

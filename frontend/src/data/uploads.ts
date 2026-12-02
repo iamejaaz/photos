@@ -1,10 +1,10 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
 import { addToAlbum } from '../resources/albums'
 import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
 import { uploadFile } from '../resources/drive'
 
-export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled'
+export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
   name: string
   size: number
@@ -14,6 +14,7 @@ export interface UploadItem {
 export const upload = reactive({
   active: false,
   preparing: false,
+  offline: false,
   done: 0,
   total: 0,
   bytes: 0,
@@ -21,6 +22,11 @@ export const upload = reactive({
   items: [] as UploadItem[],
   open: false,
 })
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault()
+watch(
+  () => upload.active,
+  (active) => window[active ? 'addEventListener' : 'removeEventListener']('beforeunload', warnBeforeLeaving),
+)
 type UploadListener = (fresh: boolean, names: string[]) => void
 const uploadListeners = new Set<UploadListener>()
 export const notifyUploaded = (fresh = false, names: string[] = []) =>
@@ -43,6 +49,7 @@ interface Batch {
 }
 const queue: Task[] = []
 const failedTasks: Task[] = []
+const cancelledTasks: Task[] = []
 const uploadedNames: string[] = []
 const HASH_LIMIT = 200 * 1024 * 1024
 
@@ -66,6 +73,20 @@ let refreshed = 0
 let running = false
 let preparing = 0
 let cancels = 0
+let controller: AbortController | undefined
+let wake: (() => void) | undefined
+
+const online = () =>
+  new Promise<void>((resolve) => {
+    upload.offline = true
+    wake = () => {
+      window.removeEventListener('online', wake!)
+      wake = undefined
+      upload.offline = false
+      resolve()
+    }
+    window.addEventListener('online', wake)
+  })
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   const media = files.filter((file) => /^(image|video)\//.test(file.type))
@@ -76,24 +97,36 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
+    cancelledTasks.length = 0
     uploadedNames.length = 0
   }
   upload.open = true
   preparing++
   upload.preparing = !running
   const items = media.map((file) => reactive<UploadItem>({ name: file.name, size: file.size, status: 'waiting' }))
-  upload.items.push(...items)
+  upload.items.push(
+    ...items,
+    ...files
+      .filter((file) => !media.includes(file))
+      .map((file) => ({ name: file.name, size: file.size, status: 'unsupported' as const })),
+  )
   upload.total += media.length
   const started = cancels
   const existing = await knownUploads(media).catch(() => new Set<string>())
   const stopped = started !== cancels
-  const tasks = media
+  const fresh = media
     .map((file, index) => ({ file, item: items[index], album }))
     .filter(({ item }, index) => {
-      if (!stopped && !existing.has(String(index))) return true
-      item.status = stopped ? 'cancelled' : 'skipped'
+      if (!existing.has(String(index))) return true
+      item.status = 'skipped'
       return false
     })
+  const tasks = stopped ? [] : fresh
+  if (stopped)
+    for (const task of fresh) {
+      task.item.status = 'cancelled'
+      cancelledTasks.push({ ...task, batch: { names: [], left: 0, finish: () => {} } })
+    }
   upload.totalBytes += tasks.reduce((sum, { file }) => sum + file.size, 0)
   preparing--
   const done = new Promise<string[]>((resolve) => {
@@ -111,14 +144,16 @@ async function run() {
   upload.preparing = false
   refreshed = 0
   try {
-    const folder = await getUploadFolder()
+    let folder: string | undefined
     let task: Task | undefined
     while ((task = queue.shift())) {
       const { file, item, album, batch } = task
       const before = upload.bytes
+      const { signal } = (controller = new AbortController())
       item.status = 'uploading'
       try {
-        const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded))
+        folder ??= await getUploadFolder()
+        const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
         if (name) {
           batch.names.push(name)
           uploadedNames.push(name)
@@ -127,10 +162,17 @@ async function run() {
         item.status = 'done'
         upload.bytes = before + file.size
       } catch (error) {
-        fail(task, (error as Error).message)
         upload.bytes = before
+        if (!signal.aborted && !navigator.onLine) {
+          item.status = 'waiting'
+          queue.unshift(task)
+          await online()
+          continue
+        }
+        if (signal.aborted) cancel(task)
+        else fail(task, (error as Error).message)
       }
-      upload.done++
+      if (item.status !== 'cancelled') upload.done++
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()
@@ -155,17 +197,25 @@ function fail(task: Task, error?: string) {
   failedTasks.push(task)
 }
 
+function cancel(task: Task) {
+  task.item.status = 'cancelled'
+  upload.totalBytes -= task.file.size
+  cancelledTasks.push(task)
+}
+
 export function cancelUpload() {
   cancels++
   for (const task of queue.splice(0)) {
-    task.item.status = 'cancelled'
-    upload.totalBytes -= task.file.size
+    cancel(task)
     if (!--task.batch.left) task.batch.finish(task.batch.names)
   }
+  controller?.abort()
+  wake?.()
 }
 
-export function retryFailed() {
-  const tasks = failedTasks.splice(0)
+export function retryUploads() {
+  upload.done -= failedTasks.length
+  const tasks = [...failedTasks.splice(0), ...cancelledTasks.splice(0)]
   if (!tasks.length) return
   const batch: Batch = { names: [], left: tasks.length, finish: () => {} }
   for (const task of tasks) {
@@ -173,7 +223,6 @@ export function retryFailed() {
     upload.totalBytes += task.file.size
     queue.push({ ...task, batch })
   }
-  upload.done -= tasks.length
   Object.assign(upload, { active: true, open: true })
   if (!running) run()
 }

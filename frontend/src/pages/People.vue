@@ -41,7 +41,7 @@
     </div>
   </div>
   <div
-    v-if="data?.enabled"
+    v-if="data?.enabled && people.length"
     class="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-x-3 gap-y-5 p-3 sm:p-5"
   >
     <router-link

@@ -12,9 +12,7 @@ import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -41,7 +39,9 @@ public class MainActivity extends BridgeActivity {
         Intent launch = getIntent();
         boolean fromHistory = launch != null && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (savedInstanceState == null && !fromHistory) receiveShare(launch);
+        setRequestedOrientation(PhotosShellPlugin.restingOrientation(this));
         super.onCreate(savedInstanceState);
+        PhotosShellPlugin.paintWindow(this);
         serveMediaProxy();
         publishSystemBarInsets();
         BackupScheduler.schedule(this);
@@ -50,11 +50,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        boolean night = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        boolean darkIcons = !night && !PhotosShellPlugin.darkWindow;
-        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        bars.setAppearanceLightStatusBars(darkIcons);
-        bars.setAppearanceLightNavigationBars(darkIcons);
         PhotosShellPlugin.paintWindow(this);
     }
 
@@ -85,7 +80,7 @@ public class MainActivity extends BridgeActivity {
             int queued = SharedItems.copy(this, uris);
             if (queued == 0) return;
             BackupScheduler.runNow(this);
-            runOnUiThread(() -> Toast.makeText(this, getResources().getQuantityString(R.plurals.share_queued, queued, queued), Toast.LENGTH_SHORT).show());
+            PhotosShellPlugin.announceShared(queued);
         });
     }
 

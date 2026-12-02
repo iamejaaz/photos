@@ -13,10 +13,10 @@
       </Button>
     </template>
   </PhotosHeader>
-  <section v-if="shared && links.length" class="px-3 pt-4 sm:px-5">
+  <section v-if="shared && allLinks.length" class="px-3 pt-4 sm:px-5">
     <h2 class="mb-2 text-base font-semibold text-ink-gray-8">{{ __('Links you shared') }}</h2>
     <div class="flex flex-col divide-y divide-outline-gray-1">
-      <div v-for="link in links" :key="link.name" class="flex flex-wrap items-center gap-x-3 py-2">
+      <div v-for="link in allLinks" :key="link.name" class="flex flex-wrap items-center gap-x-3 py-2">
         <router-link
           :to="{ name: 'photos-album', params: { album: link.name } }"
           class="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0"
@@ -27,10 +27,11 @@
             class="size-10 shrink-0 rounded-4 object-cover"
             alt=""
           />
+          <div v-else class="size-10 shrink-0 rounded-4 bg-surface-gray-2" />
           <div class="min-w-0">
             <div class="truncate text-base text-ink-gray-8">{{ link.title }}</div>
             <div class="text-sm text-ink-gray-5">
-              {{ itemCount(link.count) }} · {{ __('Made {0}', [madeOn(link)]) }}
+              {{ itemCount(link.count) }} · {{ link.is_link ? __('Made {0}', [madeOn(link)]) : __('Album') }}
             </div>
           </div>
         </router-link>
@@ -41,11 +42,11 @@
       </div>
     </div>
   </section>
-  <section v-if="shared && libraries.length" class="px-3 pt-4 sm:px-5">
+  <section v-if="shared && sharedLibraries.length" class="px-3 pt-4 sm:px-5">
     <h2 class="mb-3 text-base font-semibold text-ink-gray-8">{{ __('Libraries shared with you') }}</h2>
     <div class="flex flex-wrap gap-3">
       <router-link
-        v-for="library in libraries"
+        v-for="library in sharedLibraries"
         :key="library.name"
         :to="{ name: 'photos-folder', params: { folder: library.name } }"
         class="flex items-center gap-3 rounded-6 border p-2 pr-4 hover:bg-surface-gray-1"
@@ -58,7 +59,10 @@
         />
         <div>
           <div class="text-base font-medium text-ink-gray-8">{{ library.owner_name }}</div>
-          <div class="text-sm text-ink-gray-5">{{ itemCount(library.count) }}</div>
+          <div class="text-sm text-ink-gray-5">
+            {{ itemCount(library.count) }}
+            <template v-if="library.in_timeline"> · {{ __('In your timeline') }}</template>
+          </div>
         </div>
       </router-link>
     </div>
@@ -73,7 +77,10 @@
     <LoadingIndicator class="size-5" />
   </div>
   <template v-else>
-    <div v-if="!list.length" class="flex flex-col items-center gap-3 py-24 text-center">
+    <div
+      v-if="!list.length && !(shared && (links.length || sharedLibraries.length || everyone.length))"
+      class="flex flex-col items-center gap-3 py-24 text-center"
+    >
       <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
         <component :is="shared ? LucideUsers : LucideImages" class="size-6 text-ink-gray-6" />
       </div>
@@ -158,20 +165,19 @@
   >
     <div class="text-base text-ink-gray-6">
       {{
-        __('{0}, made {1}. People who have this link can no longer open it.', [
-          stopping?.title,
-          stopping ? madeOn(stopping) : '',
-        ])
+        stopping?.is_link
+          ? __('{0}, made {1}. People who have this link can no longer open it.', [
+              stopping.title,
+              madeOn(stopping),
+            ])
+          : __('{0}. People who have this link can no longer open it. The album stays in your library.', [
+              stopping?.title,
+            ])
       }}
     </div>
   </Dialog>
-  <Dialog
-    v-model:open="creating"
-    :title="__('New album')"
-    size="sm"
-    :actions="[{ label: __('Create'), variant: 'solid', disabled: !title.trim(), onClick: create }]"
-  >
-    <TextInput v-model="title" :placeholder="__('Album title')" autofocus @keydown.enter="create" />
+  <Dialog v-model:open="creating" :title="__('New album')" size="sm">
+    <NewAlbumForm v-model="title" :busy="saving" autofocus @create="create" @existing="openExisting" />
   </Dialog>
 </template>
 
@@ -179,7 +185,7 @@
 import { computed, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRoute, useRouter } from 'vue-router'
-import { Button, Dialog, Dropdown, LoadingIndicator, TextInput, toast, usePageMeta } from 'frappe-ui'
+import { Button, Dialog, Dropdown, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
 import LucideArrowUpDown from '~icons/lucide/arrow-up-down'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideGlobe from '~icons/lucide/globe'
@@ -187,17 +193,18 @@ import LucideImages from '~icons/lucide/images'
 import LucidePlus from '~icons/lucide/plus'
 import LucideUsers from '~icons/lucide/users'
 
+import { PUBLIC, nodeGrants } from '@/apps/drive/client/grants'
 import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
-import { type Folder, getFolders, getLibraryFolder } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import { errorText } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
+import NewAlbumForm from '../components/NewAlbumForm.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
-import { albums, albumsStatus, loadAlbums, sharedAlbums } from '../data/albums'
+import { albums, albumsStatus, loadAlbums, sharedAlbums, sharedLibraries } from '../data/albums'
 import { markSharingSeen } from '../data/prefs'
-import { itemCount } from '../utils'
+import { itemCount, sharedWith } from '../utils'
 
 const props = defineProps<{ shared?: boolean }>()
 const router = useRouter()
@@ -238,7 +245,11 @@ const sections = computed(() => {
   if (!props.shared) return [{ key: 'mine', title: '', albums: sorted(albums.value) }]
   return [
     { key: 'with-you', title: __('Shared with you'), albums: sorted(sharedAlbums.value.filter((a) => a.direct)) },
-    { key: 'by-you', title: __('Shared by you'), albums: sorted(albums.value.filter((a) => a.shared)) },
+    {
+      key: 'by-you',
+      title: __('Shared by you'),
+      albums: sorted(albums.value.filter((a) => a.shared && (a.general !== 'public' || a.people))),
+    },
     {
       key: 'everyone',
       title: __('Shared with everyone on this site'),
@@ -258,12 +269,10 @@ const list = computed(() =>
 function subtitle(section: string, album: Album) {
   if (section === 'mine') return itemCount(album.count)
   if (section !== 'by-you') return `${album.owner_name} · ${itemCount(album.count)}`
-  if (album.general === 'public') return __('Anyone with the link')
-  if (album.general === 'site') return __('Everyone on this site')
-  return album.people === 1 ? __('Shared with 1 person') : __('Shared with {0} people', [album.people])
+  return sharedWith(album)
 }
-const libraries = ref<Folder[]>([])
 const links = ref<Album[]>([])
+const allLinks = computed(() => [...links.value, ...albums.value.filter((album) => album.general === 'public')])
 if (props.shared) getShareLinks().then((rows) => (links.value = rows))
 
 async function copyLink(album: string) {
@@ -275,17 +284,17 @@ const stopping = ref<Album | null>(null)
 const madeOn = (link: Album) => dayjs(link.creation).format('D MMM YYYY')
 
 async function stopLink() {
-  const album = stopping.value?.name
-  if (!album) return
-  await deleteAlbum(album)
+  const link = stopping.value
+  if (!link) return
+  if (link.is_link) {
+    await deleteAlbum(link.name)
+    links.value = links.value.filter((each) => each.name !== link.name)
+  } else {
+    await nodeGrants(String(link.node)).remove(PUBLIC)
+    await loadAlbums()
+  }
   stopping.value = null
-  links.value = links.value.filter((link) => link.name !== album)
   toast.success(__('Link stopped'))
-}
-if (props.shared) {
-  Promise.all([getFolders(), getLibraryFolder()]).then(([folders, mine]) => {
-    libraries.value = folders.filter((folder) => folder.title === 'Photos' && folder.name !== mine.name)
-  })
 }
 const retrying = ref(false)
 const load = () =>
@@ -316,6 +325,13 @@ async function create() {
   await loadAlbums()
   const album = { name: 'photos-album', params: { album: name } }
   await (route.query.new ? router.replace(album) : router.push(album))
+  creating.value = false
+  title.value = ''
+}
+
+async function openExisting(album: Album) {
+  const target = { name: 'photos-album', params: { album: album.name } }
+  await (route.query.new ? router.replace(target) : router.push(target))
   creating.value = false
   title.value = ''
 }
