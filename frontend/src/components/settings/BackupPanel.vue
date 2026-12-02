@@ -98,7 +98,9 @@
             {{ __('Remove backed-up photos from this phone. They stay in your library.') }}
           </div>
           <div class="flex items-center gap-3">
-            <Button v-if="!freeable" :loading="checking" @click="check">{{ __('Check this phone') }}</Button>
+            <Button v-if="!freeable" :loading="checking" :disabled="status.network === 'none'" @click="check">
+              {{ __('Check this phone') }}
+            </Button>
             <Button v-else-if="freeable.count" :loading="freeing" @click="freeUp">{{
               __('Free up {0}', [formatBytes(freeable.bytes)])
             }}</Button>
