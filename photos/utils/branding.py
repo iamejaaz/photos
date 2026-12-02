@@ -6,6 +6,11 @@ from frappe.apps import get_default_path
 AUTHORIZE_PATH = "/api/method/frappe.integrations.oauth2.authorize"
 
 
+def home_page(user: str) -> str | None:
+    if get_default_path() == "/photos":
+        return "photos"
+
+
 def brand_login_page(context):
     if getattr(frappe.local, "path", None) != "login":
         return
