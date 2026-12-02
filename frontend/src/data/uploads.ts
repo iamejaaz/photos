@@ -49,6 +49,7 @@ interface Batch {
 }
 const queue: Task[] = []
 const failedTasks: Task[] = []
+const cancelledTasks: Task[] = []
 const uploadedNames: string[] = []
 const HASH_LIMIT = 200 * 1024 * 1024
 
@@ -96,6 +97,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
+    cancelledTasks.length = 0
     uploadedNames.length = 0
   }
   upload.open = true
@@ -112,13 +114,19 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   const started = cancels
   const existing = await knownUploads(media).catch(() => new Set<string>())
   const stopped = started !== cancels
-  const tasks = media
+  const fresh = media
     .map((file, index) => ({ file, item: items[index], album }))
     .filter(({ item }, index) => {
-      if (!stopped && !existing.has(String(index))) return true
-      item.status = stopped ? 'cancelled' : 'skipped'
+      if (!existing.has(String(index))) return true
+      item.status = 'skipped'
       return false
     })
+  const tasks = stopped ? [] : fresh
+  if (stopped)
+    for (const task of fresh) {
+      task.item.status = 'cancelled'
+      cancelledTasks.push({ ...task, batch: { names: [], left: 0, finish: () => {} } })
+    }
   upload.totalBytes += tasks.reduce((sum, { file }) => sum + file.size, 0)
   preparing--
   const done = new Promise<string[]>((resolve) => {
@@ -192,6 +200,7 @@ function fail(task: Task, error?: string) {
 function cancel(task: Task) {
   task.item.status = 'cancelled'
   upload.totalBytes -= task.file.size
+  cancelledTasks.push(task)
 }
 
 export function cancelUpload() {
@@ -204,8 +213,9 @@ export function cancelUpload() {
   wake?.()
 }
 
-export function retryFailed() {
-  const tasks = failedTasks.splice(0)
+export function retryUploads() {
+  upload.done -= failedTasks.length
+  const tasks = [...failedTasks.splice(0), ...cancelledTasks.splice(0)]
   if (!tasks.length) return
   const batch: Batch = { names: [], left: tasks.length, finish: () => {} }
   for (const task of tasks) {
@@ -213,7 +223,6 @@ export function retryFailed() {
     upload.totalBytes += task.file.size
     queue.push({ ...task, batch })
   }
-  upload.done -= tasks.length
   Object.assign(upload, { active: true, open: true })
   if (!running) run()
 }

@@ -12,7 +12,12 @@
       <LucideCircleCheck v-else-if="!failed" class="size-4 shrink-0 text-ink-green-3" />
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
       <span class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ title }}</span>
-      <Button v-if="!upload.active && failed" variant="ghost" :label="__('Retry')" @click="retryFailed" />
+      <Button
+        v-if="!upload.active && (failed || count('cancelled'))"
+        variant="ghost"
+        :label="failed ? __('Retry') : __('Resume')"
+        @click="retryUploads"
+      />
       <Button v-if="upload.active" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
       <Button variant="ghost" :aria-label="expanded ? __('Hide details') : __('Show details')" @click="expanded = !expanded">
         <template #icon>
@@ -64,7 +69,7 @@ import LucideClock from '~icons/lucide/clock'
 import LucideWifiOff from '~icons/lucide/wifi-off'
 import LucideX from '~icons/lucide/x'
 
-import { type UploadStatus, cancelUpload, retryFailed, upload } from '../data/uploads'
+import { type UploadStatus, cancelUpload, retryUploads, upload } from '../data/uploads'
 
 const expanded = ref(false)
 const NOTES: Partial<Record<UploadStatus, string>> = {
@@ -81,7 +86,7 @@ watch(
   () => upload.active,
   (active) => {
     clearTimeout(closing)
-    if (active || failed.value) return
+    if (active || failed.value || count('cancelled')) return
     closing = setTimeout(() => {
       if (!upload.active && !expanded.value) upload.open = false
     }, CLOSE_MS)
