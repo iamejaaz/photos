@@ -27,7 +27,9 @@
       </div>
       <div class="flex items-center justify-between">
         <span class="text-sm text-ink-gray-5">{{ __('The original files stay as they are.') }}</span>
-        <Button variant="ghost" theme="red" @click="save(null)">{{ __('Remove location') }}</Button>
+        <Button v-if="located" variant="ghost" theme="red" @click="save(null)">
+          {{ __('Remove location') }}
+        </Button>
       </div>
     </div>
   </Dialog>
@@ -43,12 +45,15 @@ import LucideSearch from '~icons/lucide/search'
 
 import { type PlaceMatch, editLocation, searchPlaces } from '../resources/edit'
 import { editing, metadataSaved } from '../data/dialogs'
+import { activeFeed } from '../data/feed'
 
 const open = computed({
   get: () => editing.kind === 'location',
   set: (value) => !value && (editing.kind = null),
 })
 const count = computed(() => editing.files.length)
+const picked = () => (activeFeed.value?.feed.rows ?? []).filter((row) => editing.files.includes(row.name))
+const located = computed(() => picked().some((row) => row.latitude || row.longitude))
 const query = ref('')
 const results = ref<PlaceMatch[]>([])
 const searching = ref(false)
@@ -66,6 +71,8 @@ watch(open, (value) => value && ((query.value = ''), (results.value = [])))
 async function save(place: PlaceMatch | null) {
   try {
     await editLocation(editing.files, place)
+    const spot = { latitude: place?.latitude ?? 0, longitude: place?.longitude ?? 0 }
+    picked().forEach((row) => Object.assign(row, spot))
     metadataSaved()
     toast.success(place ? __('Location set to {0}', [place.label]) : __('Location removed'))
   } catch (error) {
