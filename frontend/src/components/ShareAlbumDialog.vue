@@ -17,9 +17,8 @@
           :loading="searching && !found.length"
           :filterable="false"
           :placeholder="__('Add people by name or email')"
-          :empty-text="__('No one found')"
+          :empty-text="emptyText"
           :aria-label="__('Add people by name or email')"
-          @update:open="(value: boolean) => value && !found.length && search('')"
         >
           <template #item-person="{ item }">
             <div class="flex min-w-0 items-center gap-2.5">
@@ -243,7 +242,7 @@ async function search(text: string) {
   searching.value = true
   try {
     const rows = await searchPeople(text)
-    if (id === request) found.value = rows
+    if (id === request && query.value.trim().length >= MIN_QUERY) found.value = rows
   } catch {
     if (id === request) found.value = []
   } finally {
@@ -251,9 +250,19 @@ async function search(text: string) {
   }
 }
 const searchLater = useDebounceFn(search, 250)
+const MIN_QUERY = 2
 watch(
   () => query.value.trim(),
-  (text) => open.value && searchLater(text),
+  (text) => {
+    if (!open.value) return
+    if (text.length >= MIN_QUERY) return searchLater(text)
+    request++
+    found.value = []
+    searching.value = false
+  },
+)
+const emptyText = computed(() =>
+  query.value.trim().length < MIN_QUERY ? __('Type a name or email to find people') : __('No one found'),
 )
 
 const options = computed(() => {
