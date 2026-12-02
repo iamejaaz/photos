@@ -1077,8 +1077,9 @@ watch(
     if (addressedPhoto.value !== name) return
     addressedPhoto.value = null
     if (lightbox.open) return
-    if (target) openLightbox(target, name)
-    else if (history.state?.photosLayer) history.back()
+    if (target) return openLightbox(target, name)
+    toast.warning(__('This photo is no longer here'))
+    if (history.state?.photosLayer) history.back()
   },
   { immediate: true },
 )
