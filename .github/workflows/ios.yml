@@ -34,8 +34,8 @@ jobs:
 
       - name: Install packages
         run: |
-          npm install --global yarn@1
-          (cd apps/suite && yarn install --frozen-lockfile)
+          npm install --global yarn@1 pnpm@12
+          (cd apps/suite && pnpm install --frozen-lockfile)
           (cd apps/photos && yarn install --frozen-lockfile)
 
       - name: Build the app frontend
