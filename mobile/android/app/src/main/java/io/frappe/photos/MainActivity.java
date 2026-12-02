@@ -41,6 +41,7 @@ public class MainActivity extends BridgeActivity {
         Intent launch = getIntent();
         boolean fromHistory = launch != null && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (savedInstanceState == null && !fromHistory) receiveShare(launch);
+        setRequestedOrientation(PhotosShellPlugin.restingOrientation(this));
         super.onCreate(savedInstanceState);
         serveMediaProxy();
         publishSystemBarInsets();

@@ -238,12 +238,18 @@ public class PhotosShellPlugin extends Plugin {
         call.resolve();
     }
 
+    static int restingOrientation(Activity activity) {
+        return activity.getResources().getConfiguration().smallestScreenWidthDp >= 600
+            ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+    }
+
     @PluginMethod
     public void setLandscape(PluginCall call) {
         boolean landscape = Boolean.TRUE.equals(call.getBoolean("landscape", false));
         getActivity().runOnUiThread(() -> {
             getActivity().setRequestedOrientation(
-                landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : restingOrientation(getActivity())
             );
             call.resolve();
         });

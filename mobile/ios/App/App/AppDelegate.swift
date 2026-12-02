@@ -4,7 +4,8 @@ import Capacitor
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
-    static var orientations: UIInterfaceOrientationMask = .allButUpsideDown
+    static let restingOrientations: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    static var orientations = restingOrientations
 
     var window: UIWindow?
 

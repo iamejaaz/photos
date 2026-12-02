@@ -96,11 +96,11 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setLandscape(_ call: CAPPluginCall) {
         let landscape = call.getBool("landscape") ?? false
         DispatchQueue.main.async {
-            AppDelegate.orientations = landscape ? .landscape : .allButUpsideDown
+            AppDelegate.orientations = landscape ? .landscape : AppDelegate.restingOrientations
             if #available(iOS 16.0, *) {
                 self.bridge?.viewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
                 self.bridge?.viewController?.view.window?.windowScene?.requestGeometryUpdate(
-                    UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: landscape ? .landscape : .portrait)
+                    UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: AppDelegate.orientations)
                 )
             }
             call.resolve()
