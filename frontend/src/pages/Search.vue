@@ -5,14 +5,13 @@
       <span v-if="count" class="shrink-0 text-base text-ink-gray-5">{{ count }}</span>
     </template>
   </PhotosHeader>
-  <form v-if="!filtered" class="px-3 pt-3 sm:hidden" @submit.prevent="search">
+  <form v-if="!filtered" ref="form" class="px-3 pt-3 sm:hidden" @submit.prevent="search">
     <TextInput
       v-model="query"
       autocapitalize="off"
       autocorrect="off"
       :placeholder="__('Search people, places, things, dates')"
       enterkeyhint="search"
-      autofocus
       @keydown.esc="query = ''"
     >
       <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
@@ -52,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { refDebounced, useIntervalFn, useMediaQuery } from '@vueuse/core'
 import { Button, TextInput, usePageMeta } from 'frappe-ui'
@@ -136,6 +135,9 @@ const title = computed(() => {
   return __('Search')
 })
 const headerTitle = computed(() => (phone.value && params.value.search ? __('Search') : title.value))
+
+const form = ref<HTMLFormElement>()
+onMounted(() => !query.value && form.value?.querySelector('input')?.focus())
 
 function search() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
