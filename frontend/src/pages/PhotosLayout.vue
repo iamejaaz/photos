@@ -122,7 +122,7 @@ import LucideUpload from '~icons/lucide/upload'
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
 const OfflineNotice = defineAsyncComponent(() => import('../components/OfflineNotice.vue'))
-const KEEP_ALIVE = ['Timeline']
+const KEEP_ALIVE = ['Timeline', 'Explore']
 
 import { subscribe } from '../realtime'
 import photosLogo from '../assets/photos.svg'

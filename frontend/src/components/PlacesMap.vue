@@ -134,12 +134,21 @@ onMounted(() => {
   fitWorld()
   render()
   resizeObserver = new ResizeObserver(() => {
+    if (!mapEl.value?.clientWidth) return
     map?.invalidateSize({ animate: false })
     fitWorld()
   })
   resizeObserver.observe(mapEl.value)
 })
-watch(() => props.places, render)
+const spots = (places: Place[]) =>
+  places
+    .map((place) => `${place.latitude},${place.longitude}`)
+    .sort()
+    .join()
+watch(
+  () => props.places,
+  (now, before) => (spots(now) === spots(before) ? drawMarkers() : render()),
+)
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   map?.stop()
