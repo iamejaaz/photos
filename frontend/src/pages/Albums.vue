@@ -76,7 +76,10 @@
     <LoadingIndicator class="size-5" />
   </div>
   <template v-else>
-    <div v-if="!list.length" class="flex flex-col items-center gap-3 py-24 text-center">
+    <div
+      v-if="!list.length && !(shared && (links.length || sharedLibraries.length || everyone.length))"
+      class="flex flex-col items-center gap-3 py-24 text-center"
+    >
       <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
         <component :is="shared ? LucideUsers : LucideImages" class="size-6 text-ink-gray-6" />
       </div>
