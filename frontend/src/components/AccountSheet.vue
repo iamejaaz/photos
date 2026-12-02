@@ -111,6 +111,7 @@ import { mediaUrl } from '../resources/media'
 import ListRow from './ListRow.vue'
 import { reportProblem } from '../data/problems'
 import { accountSheet, openSettings } from '../data/dialogs'
+import { clearRecentSearches } from '../data/search'
 import { getStorage, storageText } from '../resources/account'
 import { appVersion, availableUpdate, checkForUpdate, installUpdate, updateProgress } from '../data/appUpdate'
 import type { Account } from '../native/sites'
@@ -178,6 +179,7 @@ function openPhotoSettings() {
 
 async function signOut() {
   signingOut.value = true
+  clearRecentSearches()
   if (native) {
     const { signOutOfThisSite } = await import('../native/account')
     return signOutOfThisSite()

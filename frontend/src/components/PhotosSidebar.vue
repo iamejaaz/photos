@@ -71,6 +71,7 @@ import LucideSunMoon from '~icons/lucide/sun-moon'
 import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
 import { albums } from '../data/albums'
+import { clearRecentSearches } from '../data/search'
 import { getStorage, spaceText } from '../resources/account'
 import { upload } from '../data/uploads'
 import { libraryShare, openSettings } from '../data/dialogs'
@@ -147,7 +148,10 @@ const menuItems = computed(() => [
       {
         label: __('Sign out'),
         icon: 'lucide-log-out',
-        onClick: () => useSessionStore().logout.submit(),
+        onClick: () => {
+          clearRecentSearches()
+          useSessionStore().logout.submit()
+        },
       },
     ],
   },
