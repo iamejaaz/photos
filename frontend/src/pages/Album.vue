@@ -17,7 +17,7 @@
         </router-link>
         <LucideChevronRight class="hidden size-4 shrink-0 text-ink-gray-4 sm:block" />
       </template>
-      <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ album?.title }}</h1>
+      <h1 ref="titleEl" class="truncate text-lg font-semibold text-ink-gray-9">{{ album?.title }}</h1>
       <span v-if="album && !album.access?.owner" class="hidden truncate text-sm text-ink-gray-5 sm:inline">
         {{ __('by {0}', [album.owner_name]) }}
       </span>
@@ -120,6 +120,9 @@
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
+      <div v-if="titleClipped" class="px-4 pt-3 text-lg font-semibold text-ink-gray-9 sm:px-5">
+        {{ album.title }}
+      </div>
       <div
         v-if="(album.count || sharedLabel) && !found"
         class="flex flex-wrap items-center gap-x-1.5 px-4 pt-3 text-base text-ink-gray-5 sm:px-5"
@@ -246,7 +249,7 @@ import { errorText } from '../resources/drive'
 import { type Component, computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
-import { useMediaQuery } from '@vueuse/core'
+import { useElementSize, useMediaQuery } from '@vueuse/core'
 import {
   Button,
   Checkbox,
@@ -346,6 +349,11 @@ const foundLabel = computed(() => {
   return __("You're in {0}", [parts.join(__(' and '))])
 })
 
+const titleEl = ref<HTMLElement>()
+const { width: titleWidth } = useElementSize(titleEl)
+const titleClipped = computed(
+  () => Boolean(album.value?.title && titleWidth.value) && titleEl.value!.scrollWidth > titleEl.value!.clientWidth,
+)
 const albumSpan = computed(() => {
   if (!album.value?.count) return ''
   const from = album.value.earliest ? dayjs(album.value.earliest).format('MMM YYYY') : ''
