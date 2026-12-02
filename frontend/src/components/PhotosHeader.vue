@@ -75,6 +75,7 @@
             autocorrect="off"
             :placeholder="__('Search people, places, things, dates')"
             @keydown.esc="query = ''"
+            @click="openSearch"
           >
             <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
             <template v-if="query" #suffix><ClearSearch @click="query = ''" /></template>
@@ -281,12 +282,15 @@ function goBack() {
   else router.push({ name: desktop ? 'photos-home' : 'photos-library' })
 }
 const query = defineModel<string>('query', { default: '' })
-watch(query, (value) => {
-  if (!value.trim() || route.name === 'photos-search') return
-  router.push({ name: 'photos-search', state: { typed: value } }).then(() => (query.value = ''))
-})
+function openSearch() {
+  if (route.name === 'photos-search') return
+  router
+    .push({ name: 'photos-search', state: { typed: query.value, focused: true } })
+    .then(() => (query.value = ''))
+}
+watch(query, (value) => value.trim() && openSearch())
 const searchForm = ref<HTMLFormElement>()
-onMounted(() => history.state?.typed && searchForm.value?.querySelector('input')?.focus())
+onMounted(() => history.state?.focused && searchForm.value?.querySelector('input')?.focus())
 const confirmDelete = ref(false)
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 
