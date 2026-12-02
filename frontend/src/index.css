@@ -66,6 +66,14 @@ html.native .fixed.inset-0 {
   left: var(--inset-left, 0px);
 }
 
+html.native .fixed.inset-0:is(.dialog-overlay, .bottom-sheet-overlay) {
+  inset: 0;
+}
+
+html.native .fixed.inset-0[data-slot='mobile-shell'] {
+  bottom: 0;
+}
+
 html.native .fixed.inset-0.edge-to-edge {
   inset: 0;
   padding: var(--inset-top, 0px) var(--inset-right, 0px) var(--inset-bottom, 0px) var(--inset-left, 0px);

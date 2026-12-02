@@ -25,7 +25,7 @@
       </div>
     </DesktopShell>
     <MobileShell v-else class="isolate">
-      <div class="relative flex min-h-full flex-col bg-surface-base pb-20">
+      <div class="relative flex min-h-full flex-col bg-surface-base pb-[calc(5rem+var(--inset-bottom,0px))]">
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">
           <KeepAlive :include="KEEP_ALIVE">
@@ -36,7 +36,7 @@
       <template #nav>
         <nav
           ref="mobileNavBar"
-          class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-3 transition-transform duration-200 ease-out will-change-transform [view-transition-name:photos-nav]"
+          class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[calc(0.75rem+var(--inset-bottom,0px))] transition-transform duration-200 ease-out will-change-transform [view-transition-name:photos-nav]"
           :class="{ 'translate-y-[150%]': hideMobileNav }"
         >
           <div
