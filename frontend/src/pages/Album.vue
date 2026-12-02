@@ -209,14 +209,20 @@
     icon="lucide-trash-2"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Delete'), variant: 'solid', theme: 'red', onClick: remove }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (deleting = false) },
+      { label: __('Delete'), variant: 'solid', theme: 'red', onClick: remove },
+    ]"
   >
     <div class="flex flex-col gap-3">
       <div class="text-base text-ink-gray-6">
         <template v-if="album?.shared">{{ __('People you shared it with lose access.') }}</template>
-        {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
+        <template v-if="!album?.count">{{ __('This album has no photos.') }}</template>
+        <template v-else>
+          {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
+        </template>
       </div>
-      <Checkbox v-model="trashPhotos" :label="__('Also move the photos to trash')" />
+      <Checkbox v-if="album?.count" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
     </div>
   </Dialog>
 </template>
@@ -565,7 +571,7 @@ async function saveTitle() {
 
 function remove() {
   if (!album.value) return
-  deleteAlbumWithUndo(album.value, trashPhotos.value)
+  deleteAlbumWithUndo(album.value, trashPhotos.value && album.value.count > 0)
   deleting.value = false
   router.push({ name: 'photos-albums' })
 }
