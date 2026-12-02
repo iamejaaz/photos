@@ -92,9 +92,10 @@ getMonths()
   .then((months) => (libraryEmpty.value = !months.length))
   .catch(() => {})
 const count = computed(() => {
-  const { rows, hasNext } = handle.feed
+  const { rows, hasNext, total } = handle.feed
   if (!hasQuery.value || !rows.length) return ''
-  return hasNext ? __('{0}+ items', [rows.length]) : itemCount(rows.length)
+  if (!hasNext) return itemCount(rows.length)
+  return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
 const pending = ref(0)
 async function checkPending() {

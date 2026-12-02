@@ -295,7 +295,10 @@ def timeline(
     if thing:
         condition = _collections().get(thing)
         query = query.where(condition if condition is not None else Metadata.things.like(f"%{thing}%"))
-    return page(query, start, limit)
+    result = page(query, start, limit)
+    if filtered and result["has_next"] and not cint(start):
+        result["total"] = frappe.qb.from_(query).select(fn.Count("*")).run()[0][0]
+    return result
 
 
 @frappe.whitelist()

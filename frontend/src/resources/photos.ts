@@ -34,6 +34,7 @@ export interface Page {
   rows: Photo[]
   has_next: boolean
   next_start: number
+  total?: number
 }
 export interface Memory {
   year: number

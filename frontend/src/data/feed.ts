@@ -10,6 +10,7 @@ export interface Feed {
   rows: Photo[];
   nextStart: number;
   hasNext: boolean;
+  total?: number;
   loading: boolean;
   loaded: boolean;
   error: string | null;
@@ -52,6 +53,7 @@ export function createFeed(
       });
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
+      if (!feed.nextStart) feed.total = page.total;
       feed.rows.push(...page.rows.filter((row) => !known.has(row.name)));
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
@@ -89,6 +91,7 @@ export function createFeed(
       });
       if (started !== generation) return;
       feed.rows = page.rows;
+      feed.total = page.total;
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
       feed.error = null;
