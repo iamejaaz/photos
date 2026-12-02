@@ -134,11 +134,24 @@
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
-      <div v-if="album.count && !found" class="px-4 pt-3 text-base text-ink-gray-5 sm:px-5">
-        {{ albumSpan }}
+      <div
+        v-if="(album.count || sharedLabel) && !found"
+        class="flex flex-wrap items-center gap-x-1.5 px-4 pt-3 text-base text-ink-gray-5 sm:px-5"
+      >
+        <span v-if="album.count">{{ albumSpan }}</span>
         <span v-if="!album.access?.owner && album.owner_name" class="sm:hidden">
           · {{ __('by {0}', [album.owner_name]) }}
         </span>
+        <span v-if="album.count && sharedLabel">·</span>
+        <button
+          v-if="sharedLabel"
+          class="flex items-center gap-1 hover:text-ink-gray-8"
+          :aria-label="__('Shared: {0}. Open sharing', [sharedLabel])"
+          @click="sharing = true"
+        >
+          <component :is="album.general === 'public' ? LucideGlobe : LucideUsers" class="size-3.5" />
+          {{ sharedLabel }}
+        </button>
       </div>
       <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
         <span class="flex-1 text-base font-medium text-ink-gray-8">
@@ -264,6 +277,7 @@ import LucideLock from '~icons/lucide/lock'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
 import LucideEllipsis from '~icons/lucide/ellipsis'
+import LucideGlobe from '~icons/lucide/globe'
 import LucideImagePlus from '~icons/lucide/image-plus'
 import LucideLogOut from '~icons/lucide/log-out'
 import LucideMessageCircle from '~icons/lucide/message-circle'
@@ -272,6 +286,7 @@ import LucidePlay from '~icons/lucide/play'
 import LucideShare2 from '~icons/lucide/share-2'
 import LucideScanFace from '~icons/lucide/scan-face'
 import LucideTrash2 from '~icons/lucide/trash-2'
+import LucideUsers from '~icons/lucide/users'
 import LucideUsersRound from '~icons/lucide/users-round'
 
 import { useSessionStore } from '@/boot/session'
@@ -310,7 +325,7 @@ import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
-import { itemCount } from '../utils'
+import { itemCount, sharedWith } from '../utils'
 
 const props = defineProps<{ album: string }>()
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -350,6 +365,10 @@ const albumSpan = computed(() => {
   const range = from && to && from !== to ? __('{0} to {1}', [from, to]) : to || from
   return range ? `${itemCount(album.value.count)} · ${range}` : itemCount(album.value.count)
 })
+
+const sharedLabel = computed(() =>
+  album.value?.access?.share && album.value.shared ? sharedWith(album.value) : '',
+)
 
 const single = computed(() => Boolean(album.value?.is_link && album.value.count === 1))
 const stopSingle = watch(
