@@ -80,7 +80,7 @@ public class MainActivity extends BridgeActivity {
             int queued = SharedItems.copy(this, uris);
             if (queued == 0) return;
             BackupScheduler.runNow(this);
-            runOnUiThread(() -> Toast.makeText(this, getResources().getQuantityString(R.plurals.share_queued, queued, queued), Toast.LENGTH_SHORT).show());
+            PhotosShellPlugin.announceShared(queued);
         });
     }
 

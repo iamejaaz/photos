@@ -48,6 +48,23 @@ public class PhotosShellPlugin extends Plugin {
     private static final int AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK
         | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
     static boolean darkWindow;
+    private static PhotosShellPlugin loaded;
+    private static int sharedWaiting;
+
+    @Override
+    public void load() {
+        loaded = this;
+        announceShared(0);
+    }
+
+    static synchronized void announceShared(int count) {
+        sharedWaiting += count;
+        if (loaded == null || sharedWaiting == 0) return;
+        JSObject data = new JSObject();
+        data.put("count", sharedWaiting);
+        sharedWaiting = 0;
+        loaded.notifyListeners("shared", data, true);
+    }
 
     @PluginMethod
     public void screenLockAvailable(PluginCall call) {

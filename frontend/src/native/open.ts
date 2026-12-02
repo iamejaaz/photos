@@ -1,15 +1,17 @@
 import { App } from '@capacitor/app'
 import { toast } from 'frappe-ui'
 
+import { nativePlatform } from './platform'
+import { photosShell } from './shell'
 import { siteOrigin } from './site'
 import { normalizeSiteUrl, savedAccounts, switchAccount } from './sites'
 
 const PREFIX = 'io.frappe.photos://open'
 const AFTER_SWITCH_KEY = 'photos-open-after-switch'
 
-async function show(path: string) {
+async function show(to: string | { name: string }) {
   const { default: router } = await import('../router')
-  router.push(path || '/')
+  router.push(to || '/')
 }
 
 async function go(url: string | undefined) {
@@ -27,6 +29,17 @@ async function go(url: string | undefined) {
   }
   sessionStorage.setItem(AFTER_SWITCH_KEY, path)
   await switchAccount(account)
+}
+
+export async function watchSharedItems() {
+  if (nativePlatform() !== 'android') return
+  const { plugin } = await photosShell()
+  await plugin.addListener('shared', ({ count }) =>
+    toast.info(
+      count === 1 ? __('Adding 1 item to your library') : __('Adding {0} items to your library', [count]),
+      { duration: 8000, action: { label: __('View'), onClick: () => show({ name: 'photos-recent' }) } },
+    ),
+  )
 }
 
 export async function watchOpenLinks() {

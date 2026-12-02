@@ -19,6 +19,10 @@ export type PhotosShellPlugin = {
   installUpdate(options: { url: string }): Promise<{ needsPermission?: boolean }>
   movieProgress(options: MovieProgress): Promise<void>
   addListener(
+    event: 'shared',
+    listener: (shared: { count: number }) => void,
+  ): Promise<{ remove(): Promise<void> }>
+  addListener(
     event: 'updateProgress',
     listener: (progress: { percent: number }) => void,
   ): Promise<{ remove(): Promise<void> }>

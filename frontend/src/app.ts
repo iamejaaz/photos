@@ -25,5 +25,6 @@ router.isReady().then(() => {
   if (import.meta.env.VITE_NATIVE) {
     import('./native/splash').then(({ hideSplash }) => hideSplash())
     import('./native/bars').then(({ barsFollowTheme }) => barsFollowTheme())
+    import('./native/open').then(({ watchSharedItems }) => watchSharedItems())
   }
 })
