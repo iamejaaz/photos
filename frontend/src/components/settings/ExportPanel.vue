@@ -11,7 +11,7 @@
         <li>{{ __('An albums.json file lists which photos are in which album.') }}</li>
       </ul>
       <div class="text-base text-ink-gray-5">
-        {{ __('The zip is saved to the Photos folder in your Drive. You get a message when it is ready.') }}
+        {{ exportHint() }}
       </div>
       <div>
         <Button variant="solid" @click="startExport(exportLibrary)">
@@ -28,5 +28,5 @@ import { Button, SettingsBody, SettingsHeader } from 'frappe-ui'
 import LucideFileArchive from '~icons/lucide/file-archive'
 
 import { exportLibrary } from '../../resources/export'
-import { startExport } from '../../data/imports'
+import { exportHint, startExport } from '../../data/imports'
 </script>

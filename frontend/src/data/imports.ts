@@ -31,10 +31,11 @@ const rememberStarted = () => {
   } catch {}
 }
 
+export const exportHint = () => __('Your download starts by itself when the zip is ready.')
 const showPreparing = (id: string, done?: number, total?: number) => {
   const message = total
     ? __('Preparing your download: {0} of {1}', [done ?? 0, total])
-    : __('Preparing your download. It starts by itself when ready.')
+    : exportHint()
   preparing.set(id, toast.loading(message, { id: preparing.get(id), duration: Infinity }))
   rememberStarted()
 }
