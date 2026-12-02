@@ -5,9 +5,14 @@
         <button class="trim-button" :aria-label="__('Cancel')" @click="emit('close')">
           <LucideX class="size-5" />
         </button>
-        <Button variant="solid" :loading="saving" :disabled="!duration || length < MIN_LENGTH" @click="save">
+        <button
+          class="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
+          :disabled="!changed || length < MIN_LENGTH || saving"
+          @click="save"
+        >
+          <LoadingIndicator v-if="saving" class="size-4" />
           {{ __('Save copy') }}
-        </Button>
+        </button>
       </div>
 
       <div class="flex min-h-0 flex-1 items-center justify-center p-4">
@@ -160,7 +165,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Button, LoadingIndicator, toast } from 'frappe-ui'
+import { LoadingIndicator, toast } from 'frappe-ui'
 import LucideChevronLeft from '~icons/lucide/chevron-left'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucidePause from '~icons/lucide/pause'
@@ -231,6 +236,8 @@ const kept = computed(() => {
 
 const length = computed(() => kept.value.reduce((total, [start, end]) => total + end - start, 0))
 
+const changed = computed(() => Boolean(duration.value) && (muted.value || duration.value - length.value > 0.05))
+
 const position = computed(() =>
   kept.value.reduce((total, [start, end]) => total + Math.max(0, Math.min(end, current.value) - start), 0),
 )
@@ -262,6 +269,7 @@ watch(
     duration.value = 0
     current.value = 0
     playing.value = false
+    muted.value = false
     cuts.value = []
     removed.value = new Set()
     selected.value = null
