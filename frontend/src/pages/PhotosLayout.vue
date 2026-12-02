@@ -75,7 +75,7 @@
           {{ __('Drop to add photos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ __('They are saved to the Photos folder in your Drive') }}
+          {{ __('Photos and videos are added to your library') }}
         </div>
       </div>
     </div>
