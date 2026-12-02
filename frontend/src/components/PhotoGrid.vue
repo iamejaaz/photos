@@ -115,7 +115,10 @@
                 >
                   {{ badge(tile.photo) }}
                 </span>
-                <div class="absolute bottom-2 left-2 flex items-center gap-1.5 text-white drop-shadow">
+                <div
+                  v-if="!badge?.(tile.photo)"
+                  class="absolute bottom-2 left-2 flex items-center gap-1.5 text-white drop-shadow"
+                >
                   <LucideStar v-if="tile.photo.is_favourite" class="size-4 fill-white" />
                   <LucideSlidersHorizontal
                     v-if="tile.photo.edited_from"
