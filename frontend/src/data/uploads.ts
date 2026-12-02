@@ -14,6 +14,7 @@ export interface UploadItem {
 export const upload = reactive({
   active: false,
   preparing: false,
+  offline: false,
   done: 0,
   total: 0,
   bytes: 0,
@@ -72,6 +73,19 @@ let running = false
 let preparing = 0
 let cancels = 0
 let controller: AbortController | undefined
+let wake: (() => void) | undefined
+
+const online = () =>
+  new Promise<void>((resolve) => {
+    upload.offline = true
+    wake = () => {
+      window.removeEventListener('online', wake!)
+      wake = undefined
+      upload.offline = false
+      resolve()
+    }
+    window.addEventListener('online', wake)
+  })
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   const media = files.filter((file) => /^(image|video)\//.test(file.type))
@@ -122,7 +136,7 @@ async function run() {
   upload.preparing = false
   refreshed = 0
   try {
-    const folder = await getUploadFolder()
+    let folder: string | undefined
     let task: Task | undefined
     while ((task = queue.shift())) {
       const { file, item, album, batch } = task
@@ -130,6 +144,7 @@ async function run() {
       const { signal } = (controller = new AbortController())
       item.status = 'uploading'
       try {
+        folder ??= await getUploadFolder()
         const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
         if (name) {
           batch.names.push(name)
@@ -139,9 +154,15 @@ async function run() {
         item.status = 'done'
         upload.bytes = before + file.size
       } catch (error) {
+        upload.bytes = before
+        if (!signal.aborted && !navigator.onLine) {
+          item.status = 'waiting'
+          queue.unshift(task)
+          await online()
+          continue
+        }
         if (signal.aborted) cancel(task)
         else fail(task, (error as Error).message)
-        upload.bytes = before
       }
       if (item.status !== 'cancelled') upload.done++
       if (!--batch.left) batch.finish(batch.names)
@@ -180,6 +201,7 @@ export function cancelUpload() {
     if (!--task.batch.left) task.batch.finish(task.batch.names)
   }
   controller?.abort()
+  wake?.()
 }
 
 export function retryFailed() {

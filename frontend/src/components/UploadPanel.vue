@@ -7,7 +7,8 @@
     aria-live="polite"
   >
     <div class="flex items-center gap-2 py-2.5 pl-4 pr-2">
-      <LoadingIndicator v-if="upload.active" class="size-4 shrink-0 text-ink-gray-6" />
+      <LucideWifiOff v-if="upload.offline" class="size-4 shrink-0 text-ink-gray-6" />
+      <LoadingIndicator v-else-if="upload.active" class="size-4 shrink-0 text-ink-gray-6" />
       <LucideCircleCheck v-else-if="!failed" class="size-4 shrink-0 text-ink-green-3" />
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
       <span class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ title }}</span>
@@ -27,8 +28,8 @@
         <div class="h-full rounded-full bg-surface-gray-7 transition-all" :style="{ width: `${percent}%` }" />
       </div>
       <div class="mt-1.5 flex justify-between text-p-xs text-ink-gray-5">
-        <span>{{ upload.preparing ? __('Getting ready…') : `${size(upload.bytes)} / ${size(upload.totalBytes)}` }}</span>
-        <span v-if="!upload.preparing">{{ percent }}%</span>
+        <span>{{ progressText }}</span>
+        <span v-if="!upload.preparing && !upload.offline">{{ percent }}%</span>
       </div>
     </div>
     <ul v-if="expanded" class="max-h-60 overflow-y-auto border-t py-1">
@@ -60,6 +61,7 @@ import LucideCircleAlert from '~icons/lucide/circle-alert'
 import LucideCircleCheck from '~icons/lucide/circle-check'
 import LucideCircleMinus from '~icons/lucide/circle-minus'
 import LucideClock from '~icons/lucide/clock'
+import LucideWifiOff from '~icons/lucide/wifi-off'
 import LucideX from '~icons/lucide/x'
 
 import { type UploadStatus, cancelUpload, retryFailed, upload } from '../data/uploads'
@@ -87,11 +89,18 @@ watch(
 )
 const percent = computed(() => Math.min(100, Math.round((upload.bytes / Math.max(upload.totalBytes, 1)) * 100)))
 
+const progressText = computed(() => {
+  if (upload.offline) return __('Uploads continue when you are back online.')
+  if (upload.preparing) return __('Getting ready…')
+  return `${size(upload.bytes)} / ${size(upload.totalBytes)}`
+})
+
 const title = computed(() => {
   const cancelled = count('cancelled')
   const unsupported = count('unsupported')
   const skipped = count('skipped')
   const queued = upload.items.length - skipped - cancelled - unsupported
+  if (upload.offline) return __("You're offline")
   if (upload.active)
     return upload.preparing
       ? upload.items.length - unsupported === 1
