@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
 import { addToAlbum } from '../resources/albums'
 import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
@@ -21,6 +21,11 @@ export const upload = reactive({
   items: [] as UploadItem[],
   open: false,
 })
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault()
+watch(
+  () => upload.active,
+  (active) => window[active ? 'addEventListener' : 'removeEventListener']('beforeunload', warnBeforeLeaving),
+)
 type UploadListener = (fresh: boolean, names: string[]) => void
 const uploadListeners = new Set<UploadListener>()
 export const notifyUploaded = (fresh = false, names: string[] = []) =>
