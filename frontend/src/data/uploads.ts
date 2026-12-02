@@ -4,7 +4,7 @@ import { addToAlbum } from '../resources/albums'
 import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
 import { uploadFile } from '../resources/drive'
 
-export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled'
+export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
   name: string
   size: number
@@ -87,7 +87,12 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   preparing++
   upload.preparing = !running
   const items = media.map((file) => reactive<UploadItem>({ name: file.name, size: file.size, status: 'waiting' }))
-  upload.items.push(...items)
+  upload.items.push(
+    ...items,
+    ...files
+      .filter((file) => !media.includes(file))
+      .map((file) => ({ name: file.name, size: file.size, status: 'unsupported' as const })),
+  )
   upload.total += media.length
   const started = cancels
   const existing = await knownUploads(media).catch(() => new Set<string>())

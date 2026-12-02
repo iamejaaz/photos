@@ -10,7 +10,7 @@
       <LoadingIndicator v-if="upload.active" class="size-4 shrink-0 text-ink-gray-6" />
       <LucideCircleCheck v-else-if="!failed" class="size-4 shrink-0 text-ink-green-3" />
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
-      <span class="min-w-0 flex-1 truncate text-base font-medium text-ink-gray-9">{{ title }}</span>
+      <span class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ title }}</span>
       <Button v-if="!upload.active && failed" variant="ghost" :label="__('Retry')" @click="retryFailed" />
       <Button v-if="upload.active && count('waiting')" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
       <Button variant="ghost" :aria-label="expanded ? __('Hide details') : __('Show details')" @click="expanded = !expanded">
@@ -43,7 +43,7 @@
         <LucideCircleCheck v-else-if="item.status === 'done'" class="size-4 shrink-0 text-ink-green-3" />
         <LucideCircleAlert v-else-if="item.status === 'failed'" class="size-4 shrink-0 text-ink-red-3" />
         <LucideCircleMinus
-          v-else-if="item.status === 'skipped' || item.status === 'cancelled'"
+          v-else-if="['skipped', 'cancelled', 'unsupported'].includes(item.status)"
           class="size-4 shrink-0 text-ink-gray-4"
         />
         <LucideClock v-else class="size-4 shrink-0 text-ink-gray-4" />
@@ -69,6 +69,7 @@ const NOTES: Partial<Record<UploadStatus, string>> = {
   failed: __('Could not upload'),
   skipped: __('Already in Photos'),
   cancelled: __('Cancelled'),
+  unsupported: __('Not a photo or video'),
 }
 const count = (status: string) => upload.items.filter((item) => item.status === status).length
 const failed = computed(() => count('failed'))
@@ -88,16 +89,22 @@ const percent = computed(() => Math.min(100, Math.round((upload.bytes / Math.max
 
 const title = computed(() => {
   const cancelled = count('cancelled')
-  const queued = upload.items.length - count('skipped') - cancelled
+  const unsupported = count('unsupported')
+  const queued = upload.items.length - count('skipped') - cancelled - unsupported
   if (upload.active)
     return upload.preparing
-      ? upload.items.length === 1
+      ? upload.items.length - unsupported === 1
         ? __('Preparing 1 item')
-        : __('Preparing {0} items', [upload.items.length])
+        : __('Preparing {0} items', [upload.items.length - unsupported])
       : __('Uploading {0} of {1}', [Math.min(upload.done + 1, queued), queued])
   const done = count('done')
-  if (failed.value) return __('{0} uploaded, {1} failed', [done, failed.value])
-  if (cancelled) return done ? __('{0} uploaded, {1} cancelled', [done, cancelled]) : __('Upload cancelled')
+  const others = [
+    failed.value && __('{0} failed', [failed.value]),
+    cancelled && __('{0} cancelled', [cancelled]),
+    unsupported && __('{0} not a photo or video', [unsupported]),
+  ].filter(Boolean)
+  if (cancelled && !done && others.length === 1) return __('Upload cancelled')
+  if (others.length) return [__('{0} uploaded', [done]), ...others].join(', ')
   if (!done) return __('Already in Photos')
   return done === 1 ? __('1 item uploaded') : __('{0} items uploaded', [done])
 })
