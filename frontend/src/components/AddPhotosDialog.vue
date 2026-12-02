@@ -53,8 +53,26 @@
           </div>
         </div>
       </div>
-      <div v-if="handle.feed.loading" class="flex justify-center py-6">
+      <LoadFailed
+        v-if="handle.feed.error && !handle.feed.rows.length"
+        :title="__('Couldn\'t load your photos')"
+        :retrying="handle.feed.loading"
+        @retry="handle.reload()"
+      />
+      <div v-else-if="handle.feed.loading" class="flex justify-center py-6">
         <LoadingIndicator class="size-5" />
+      </div>
+      <div
+        v-else-if="handle.feed.loaded && !handle.feed.rows.length"
+        class="flex flex-col items-center gap-3 py-24 text-center"
+      >
+        <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
+          <LucideImages class="size-6 text-ink-gray-6" />
+        </div>
+        <div class="text-lg font-medium text-ink-gray-8">{{ __('No photos in your library yet') }}</div>
+        <div class="max-w-sm text-base text-ink-gray-5">
+          {{ __('Upload photos and they are added to this album.') }}
+        </div>
       </div>
     </div>
     <template #actions>
@@ -78,6 +96,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Button, Checkbox, Dialog, LoadingIndicator, toast } from 'frappe-ui'
+import LucideImages from '~icons/lucide/images'
 import LucideUpload from '~icons/lucide/upload'
 
 import { type Album, addToAlbum, getAlbumFiles } from '../resources/albums'
@@ -85,6 +104,7 @@ import { thumbnailUrl } from '../resources/media'
 import { createFeed } from '../data/feed'
 import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
 import { dayGroups } from '../utils'
+import LoadFailed from './LoadFailed.vue'
 
 const props = defineProps<{ album: Album }>()
 const open = defineModel<boolean>({ default: false })
@@ -116,7 +136,7 @@ const saving = ref(false)
 watch(open, (value) => {
   picked.clear()
   if (!value) return
-  if (!handle.feed.loaded) handle.loadMore()
+  if (!handle.feed.loaded || handle.feed.error) handle.reload()
   getAlbumFiles(props.album.name)
     .then((files) => (inAlbum.value = new Set(files)))
     .catch(() => {})
