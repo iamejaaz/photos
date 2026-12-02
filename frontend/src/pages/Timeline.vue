@@ -8,7 +8,7 @@
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
-      <InstallHint v-if="!nextSteps?.show" :feed="handle.feed" />
+      <InstallHint v-if="!hinted" :feed="handle.feed" />
       <Memories />
       <PhotoGrid
         :handle="handle"
@@ -91,6 +91,11 @@ const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
 const nextSteps = useTemplateRef('nextSteps')
+const hinted = ref(false)
+watch(
+  () => nextSteps.value?.show,
+  (show) => show && (hinted.value = true),
+)
 const addingTitle = computed(() =>
   upload.items.length === 1 ? __('Adding 1 item') : __('Adding {0} items', [upload.items.length]),
 )
