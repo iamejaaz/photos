@@ -90,7 +90,8 @@ const percent = computed(() => Math.min(100, Math.round((upload.bytes / Math.max
 const title = computed(() => {
   const cancelled = count('cancelled')
   const unsupported = count('unsupported')
-  const queued = upload.items.length - count('skipped') - cancelled - unsupported
+  const skipped = count('skipped')
+  const queued = upload.items.length - skipped - cancelled - unsupported
   if (upload.active)
     return upload.preparing
       ? upload.items.length - unsupported === 1
@@ -101,11 +102,12 @@ const title = computed(() => {
   const others = [
     failed.value && __('{0} failed', [failed.value]),
     cancelled && __('{0} cancelled', [cancelled]),
+    skipped && __('{0} already in Photos', [skipped]),
     unsupported && __('{0} not a photo or video', [unsupported]),
   ].filter(Boolean)
   if (cancelled && !done && others.length === 1) return __('Upload cancelled')
+  if (skipped && !done && others.length === 1) return __('Already in Photos')
   if (others.length) return [__('{0} uploaded', [done]), ...others].join(', ')
-  if (!done) return __('Already in Photos')
   return done === 1 ? __('1 item uploaded') : __('{0} items uploaded', [done])
 })
 
