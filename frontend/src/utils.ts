@@ -47,3 +47,10 @@ function dayLabel(date: dayjs.Dayjs) {
   if (diff < 7) return date.format('dddd')
   return date.year() === today.year() ? date.format('ddd, D MMM') : date.format('ddd, D MMM YYYY')
 }
+export const fitStyle = (photo: Pick<Photo, 'width' | 'height'>) =>
+  photo.width && photo.height
+    ? {
+        aspectRatio: `${photo.width} / ${photo.height}`,
+        width: `min(100cqw, 100cqh * ${photo.width / photo.height})`,
+      }
+    : undefined

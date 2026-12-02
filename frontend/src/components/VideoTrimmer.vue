@@ -20,12 +20,13 @@
         </button>
       </div>
 
-      <div class="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div class="flex min-h-0 flex-1 items-center justify-center p-4 [container-type:size]">
         <video
           ref="video"
           :src="streamUrl(photo.name, photo.album)"
           :poster="thumbnailUrl(photo.name, photo.album, true)"
           class="max-h-full max-w-full"
+          :style="fitStyle(photo)"
           playsinline
           @loadedmetadata="loaded"
           @timeupdate="keepInside"
@@ -199,6 +200,7 @@ import { exportFrame, trimVideo } from '../resources/edit'
 import { streamUrl, thumbnailUrl } from '../resources/media'
 import { notifyUploaded } from '../data/uploads'
 import { useBackClose } from '../composables/useBackClose'
+import { fitStyle } from '../utils'
 import { errorText } from '../resources/drive'
 import { addToAlbum } from '../resources/albums'
 

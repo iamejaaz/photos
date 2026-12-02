@@ -130,16 +130,17 @@
               }"
             >
               <StyleLayer
-                class="flex size-full items-center justify-center"
+                class="flex size-full items-center justify-center [container-type:size]"
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
                   v-if="isVideo(photo)"
                   :key="photo.name"
                   :src="streamUrl(photo.name, photo.album)"
-                  :poster="thumbnailUrl(photo.name, photo.album)"
+                  :poster="thumbnailUrl(photo.name, photo.album, true)"
                   ref="videoEl"
                   class="max-h-full max-w-full"
+                  :style="fitStyle(photo)"
                   controls
                   playsinline
                   @pause="chrome = true"
@@ -586,7 +587,7 @@ import StyleLayer from './StyleLayer.vue'
 import MoveFaceDialog from './MoveFaceDialog.vue'
 import FaceAvatar from './FaceAvatar.vue'
 import { formatBytes } from '../format'
-import { menuOpen } from '../utils'
+import { fitStyle, menuOpen } from '../utils'
 import { backEntry, useBackClose } from '../composables/useBackClose'
 import { SWIPE_GAP, useViewerGestures } from '../composables/useViewerGestures'
 import PhotoEditor from './PhotoEditor.vue'
