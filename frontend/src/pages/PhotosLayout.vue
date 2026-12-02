@@ -86,7 +86,7 @@
     <AlbumPicker />
     <MovieDialog />
     <LibraryShareDialog />
-    <KeyboardShortcutsDialog v-model:open="showShortcuts" />
+    <KeyboardShortcutsDialog v-model:open="shortcutsHelp.open" />
     <CollageDialog />
     <PhotosSettings />
     <AccountSheet v-if="loggedIn && !isDesktop" />
@@ -159,7 +159,7 @@ import {
   loadImport,
 } from '../data/imports'
 import { lightbox } from '../data/viewer'
-import { openSettings, loadSettings } from '../data/dialogs'
+import { openSettings, loadSettings, shortcutsHelp } from '../data/dialogs'
 import { loadAlbums } from '../data/albums'
 import { notifyUploaded, uploadPhotos } from '../data/uploads'
 import { updateMovie } from '../data/movies'
@@ -324,7 +324,6 @@ watch(
   },
 )
 
-const showShortcuts = ref(false)
 const browsing = () => loggedIn.value && !lightbox.open
 useKeyboardShortcut([
   {
@@ -333,7 +332,7 @@ useKeyboardShortcut([
     group: __('General'),
     enabled: () => loggedIn.value,
     allowInDialog: true,
-    handler: () => (showShortcuts.value = !showShortcuts.value),
+    handler: () => (shortcutsHelp.open = !shortcutsHelp.open),
   },
   {
     combo: 'Slash',

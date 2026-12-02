@@ -74,7 +74,7 @@ import { albums } from '../data/albums'
 import { clearRecentSearches } from '../data/search'
 import { getStorage, spaceText } from '../resources/account'
 import { upload } from '../data/uploads'
-import { libraryShare, openSettings } from '../data/dialogs'
+import { libraryShare, openSettings, shortcutsHelp } from '../data/dialogs'
 import { themeOptions } from '../data/theme'
 import { hasNewShares } from '../data/prefs'
 
@@ -134,6 +134,11 @@ const menuItems = computed(() => [
         onClick: () => openSettings('import'),
       },
       { label: __('Settings'), icon: 'lucide-settings', onClick: () => openSettings() },
+      {
+        label: __('Keyboard shortcuts'),
+        icon: 'lucide-keyboard',
+        onClick: () => (shortcutsHelp.open = true),
+      },
       {
         label: __('Theme'),
         icon: LucideSunMoon,
