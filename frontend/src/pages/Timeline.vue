@@ -25,7 +25,13 @@
       >
         <template v-if="!adding" #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
-            <div :class="native ? 'flex w-80 max-w-full flex-col gap-2' : 'flex flex-wrap justify-center gap-2'">
+            <div
+              :class="
+                native
+                  ? 'flex w-80 max-w-full flex-col gap-2'
+                  : 'flex flex-wrap justify-center gap-2 max-sm:w-80 max-sm:max-w-full max-sm:flex-col'
+              "
+            >
               <template v-if="backup?.enabled">
                 <Progress v-if="backup.running && backup.total" :value="backupPercent" size="lg" hint />
                 <div class="text-base text-ink-gray-7">{{ backupLine }}</div>

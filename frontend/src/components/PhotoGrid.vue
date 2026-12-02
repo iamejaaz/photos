@@ -161,7 +161,7 @@
     </div>
     <div
       v-else-if="handle.feed.loaded && !handle.feed.rows.length"
-      class="flex flex-col items-center justify-center gap-3 py-24 text-center"
+      class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center"
     >
       <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
         <component :is="emptyIcon" class="size-6 text-ink-gray-6" />
