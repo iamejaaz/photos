@@ -159,8 +159,12 @@ onBeforeUnmount(() => {
 </script>
 
 <style>
-[data-theme='dark'] .leaflet-tile-pane {
+[data-theme='dark'] .leaflet-container img.leaflet-tile {
   filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+  mix-blend-mode: normal;
+}
+[data-theme='dark'] .leaflet-container {
+  background-color: #1d404a;
 }
 [data-theme='dark'] .leaflet-bar a,
 [data-theme='dark'] .leaflet-control-attribution {
