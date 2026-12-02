@@ -194,7 +194,7 @@ import {
   watch,
 } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
-import { Button, LoadingIndicator, shellScrollContainer } from 'frappe-ui'
+import { Button, LoadingIndicator, shellScrollContainer, useKeyboardShortcut } from 'frappe-ui'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'
@@ -207,7 +207,7 @@ import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
 import { changeZoom, zoom } from '../data/prefs'
-import { openLightbox } from '../data/viewer'
+import { lightbox, openLightbox } from '../data/viewer'
 import { selection } from '../data/selection'
 
 const props = defineProps<{
@@ -746,6 +746,18 @@ function toggleGroup(group: Group) {
   const select = !isGroupSelected(group)
   group.photos.forEach((photo) => (select ? selection.add(photo.name) : selection.delete(photo.name)))
 }
+
+async function selectAll() {
+  while (props.handle.feed.hasNext) await props.handle.loadMore(5000)
+  flat.value.forEach((photo) => selection.add(photo.name))
+}
+useKeyboardShortcut({
+  combo: 'Mod+A',
+  description: __('Select all'),
+  group: __('Grid'),
+  enabled: () => !lightbox.open && flat.value.length > 0,
+  handler: selectAll,
+})
 
 let observer: IntersectionObserver | null = null
 onMounted(() => {
