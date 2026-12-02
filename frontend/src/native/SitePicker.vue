@@ -27,7 +27,7 @@
       <p v-if="!cancellable" class="text-sm text-ink-gray-5">
         {{
           __(
-            'This is the address where you open Photos in a browser. No site yet? Ask whoever set up Photos for you.',
+            'This is the address where you open Frappe Photos in a browser. No site yet? Ask whoever set up Frappe Photos for you.',
           )
         }}
       </p>
@@ -42,7 +42,7 @@
         {{ __('Continue') }}
       </Button>
       <p v-if="ios" class="text-sm text-ink-gray-5">
-        {{ __('iOS then asks to let Photos open your site to sign in.') }}
+        {{ __('iOS then asks to let Frappe Photos open your site to sign in.') }}
       </p>
       <div v-if="others.length" class="flex w-full flex-col gap-2 pt-2">
         <div class="text-sm text-ink-gray-5">{{ __('Or go to a site you are signed in to') }}</div>
@@ -120,8 +120,8 @@ savedAccounts().then(async (accounts) => {
 
 const messages = {
   unreachable: __('Could not reach this site. Check the address and your connection.'),
-  'not-photos': __('Photos is not installed on this site.'),
-  'no-client': __('This site is not set up for the Photos app yet. Ask your administrator to update Photos.'),
+  'not-photos': __('Frappe Photos is not installed on this site.'),
+  'no-client': __('This site is not set up for the Frappe Photos app yet. Ask your administrator to update Frappe Photos.'),
 }
 
 function cancel() {
