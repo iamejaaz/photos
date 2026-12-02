@@ -16,6 +16,7 @@ const router = useRouter()
 const mapEl = ref<HTMLElement>()
 let map: L.Map | null = null
 const TILE_SIZE = 256
+const ZOOM_SNAP = 0.25
 const SCAN_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>'
 let layer: L.LayerGroup | null = null
@@ -84,7 +85,7 @@ function showAll(animate = true) {
 function fitWorld() {
   if (!map || !mapEl.value) return
   const side = Math.max(mapEl.value.clientWidth, mapEl.value.clientHeight)
-  map.setMinZoom(Math.max(1, Math.ceil(Math.log2(side / TILE_SIZE))))
+  map.setMinZoom(Math.max(1, Math.ceil(Math.log2(side / TILE_SIZE) / ZOOM_SNAP) * ZOOM_SNAP))
 }
 
 const ShowAllControl = L.Control.extend({
@@ -116,6 +117,7 @@ onMounted(() => {
     zoomControl: true,
     attributionControl: true,
     minZoom: 1,
+    zoomSnap: ZOOM_SNAP,
     maxBounds: [
       [-85, -180],
       [85, 180],
