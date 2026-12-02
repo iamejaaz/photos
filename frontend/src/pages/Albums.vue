@@ -202,7 +202,7 @@ import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { albums, albumsStatus, loadAlbums, sharedAlbums, sharedLibraries } from '../data/albums'
 import { markSharingSeen } from '../data/prefs'
-import { itemCount } from '../utils'
+import { itemCount, sharedWith } from '../utils'
 
 const props = defineProps<{ shared?: boolean }>()
 const router = useRouter()
@@ -263,9 +263,7 @@ const list = computed(() =>
 function subtitle(section: string, album: Album) {
   if (section === 'mine') return itemCount(album.count)
   if (section !== 'by-you') return `${album.owner_name} · ${itemCount(album.count)}`
-  if (album.general === 'public') return __('Anyone with the link')
-  if (album.general === 'site') return __('Everyone on this site')
-  return album.people === 1 ? __('Shared with 1 person') : __('Shared with {0} people', [album.people])
+  return sharedWith(album)
 }
 const links = ref<Album[]>([])
 if (props.shared) getShareLinks().then((rows) => (links.value = rows))

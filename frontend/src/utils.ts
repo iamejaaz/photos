@@ -54,3 +54,15 @@ export const fitStyle = (photo: Pick<Photo, 'width' | 'height'>) =>
         width: `min(100cqw, 100cqh * ${photo.width / photo.height})`,
       }
     : undefined
+export function sharedWith(album: { general: 'public' | 'site' | null; people?: number }) {
+  const people = album.people === 1 ? __('1 person') : __('{0} people', [album.people])
+  if (!album.people)
+    return album.general === 'public'
+      ? __('Anyone with the link')
+      : album.general === 'site'
+        ? __('Everyone on this site')
+        : ''
+  if (album.general === 'public') return __('{0} and anyone with the link', [people])
+  if (album.general === 'site') return __('{0} and everyone on this site', [people])
+  return __('Shared with {0}', [people])
+}
