@@ -20,10 +20,11 @@ export class DriveRequestError extends Error {
   }
 }
 
-async function drive<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function drive<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const bytes = body instanceof Blob
   const response = await fetch(`${DRIVE}/${path}`, {
     method,
+    signal,
     body: body === undefined ? undefined : bytes ? body : JSON.stringify(body),
     headers: {
       'Content-Type': bytes ? 'application/octet-stream' : 'application/json',
@@ -69,32 +70,32 @@ async function withFreeTitle<T>(title: string, send: (title: string) => Promise<
 const MEDIA = /^(image|video)\//
 const RAW = /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw)$/i
 
-async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, file: File) {
+async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, file: File, signal?: AbortSignal) {
   const form = new FormData()
   for (const [key, value] of Object.entries(session.fields)) form.append(key, value)
   form.append('file', file)
-  const response = await fetch(session.url, { method: 'POST', body: form })
+  const response = await fetch(session.url, { method: 'POST', body: form, signal })
   if (!response.ok) throw new Error(__('Upload failed. Try again.'))
 }
 
-async function sendFile(file: File, parent: string, onProgress: (loaded: number) => void) {
+async function sendFile(file: File, parent: string, onProgress: (loaded: number) => void, signal?: AbortSignal) {
   let title = file.name
   const session = await withFreeTitle(title, (filename) => {
     title = filename
-    return drive<UploadSession>('POST', 'uploads', {
-      parent_node: parent,
-      filename,
-      size: file.size,
-      ...(file.type ? { mime: file.type } : {}),
-    })
+    return drive<UploadSession>(
+      'POST',
+      'uploads',
+      { parent_node: parent, filename, size: file.size, ...(file.type ? { mime: file.type } : {}) },
+      signal,
+    )
   })
   const id = encodeURIComponent(session.upload_id)
-  if (session.mode === 'direct') await sendDirect(session, file)
+  if (session.mode === 'direct') await sendDirect(session, file, signal)
   else {
     let offset = 0
     while (offset < file.size) {
       const chunk = file.slice(offset, offset + CHUNK_SIZE)
-      const reply = await drive<{ received: number }>('PUT', `uploads/${id}/chunk?offset=${offset}`, chunk)
+      const reply = await drive<{ received: number }>('PUT', `uploads/${id}/chunk?offset=${offset}`, chunk, signal)
       if (reply.received <= offset) throw new Error(__('Upload failed. Try again.'))
       offset = reply.received
       onProgress(Math.min(file.size, offset))
@@ -115,9 +116,14 @@ async function sendFile(file: File, parent: string, onProgress: (loaded: number)
   return node?.name ?? null
 }
 
-export async function uploadFile(file: File, parent: string, onProgress: (loaded: number) => void) {
+export async function uploadFile(
+  file: File,
+  parent: string,
+  onProgress: (loaded: number) => void,
+  signal?: AbortSignal,
+) {
   try {
-    return await sendFile(file, parent, onProgress)
+    return await sendFile(file, parent, onProgress, signal)
   } catch (error) {
     if (error instanceof TypeError) throw new Error(__('Upload failed. Try again.'))
     throw error

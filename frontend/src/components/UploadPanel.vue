@@ -12,7 +12,7 @@
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
       <span class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ title }}</span>
       <Button v-if="!upload.active && failed" variant="ghost" :label="__('Retry')" @click="retryFailed" />
-      <Button v-if="upload.active && count('waiting')" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
+      <Button v-if="upload.active" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
       <Button variant="ghost" :aria-label="expanded ? __('Hide details') : __('Show details')" @click="expanded = !expanded">
         <template #icon>
           <LucideChevronDown class="size-4 transition-transform" :class="{ 'rotate-180': !expanded }" />

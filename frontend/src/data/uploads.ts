@@ -71,6 +71,7 @@ let refreshed = 0
 let running = false
 let preparing = 0
 let cancels = 0
+let controller: AbortController | undefined
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   const media = files.filter((file) => /^(image|video)\//.test(file.type))
@@ -126,9 +127,10 @@ async function run() {
     while ((task = queue.shift())) {
       const { file, item, album, batch } = task
       const before = upload.bytes
+      const { signal } = (controller = new AbortController())
       item.status = 'uploading'
       try {
-        const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded))
+        const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
         if (name) {
           batch.names.push(name)
           uploadedNames.push(name)
@@ -137,10 +139,11 @@ async function run() {
         item.status = 'done'
         upload.bytes = before + file.size
       } catch (error) {
-        fail(task, (error as Error).message)
+        if (signal.aborted) cancel(task)
+        else fail(task, (error as Error).message)
         upload.bytes = before
       }
-      upload.done++
+      if (item.status !== 'cancelled') upload.done++
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()
@@ -165,13 +168,18 @@ function fail(task: Task, error?: string) {
   failedTasks.push(task)
 }
 
+function cancel(task: Task) {
+  task.item.status = 'cancelled'
+  upload.totalBytes -= task.file.size
+}
+
 export function cancelUpload() {
   cancels++
   for (const task of queue.splice(0)) {
-    task.item.status = 'cancelled'
-    upload.totalBytes -= task.file.size
+    cancel(task)
     if (!--task.batch.left) task.batch.finish(task.batch.names)
   }
+  controller?.abort()
 }
 
 export function retryFailed() {
