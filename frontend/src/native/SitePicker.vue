@@ -1,5 +1,8 @@
 <template>
-  <div class="fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface-base px-6 py-10 sm:justify-center">
+  <div
+    class="fixed inset-0 flex flex-col items-center overflow-y-auto bg-surface-base px-6 py-10 sm:justify-center"
+    :style="{ paddingTop: pan ? `calc(2.5rem + ${pan}px)` : undefined }"
+  >
     <form class="flex w-full max-w-sm flex-col items-center gap-5 text-center" @submit.prevent="connect">
       <img src="/pwa/icon-192.png" alt="" class="size-16" />
       <div>
@@ -41,7 +44,7 @@
       >
         {{ __('Continue') }}
       </Button>
-      <p v-if="ios" class="text-sm text-ink-gray-5">
+      <p v-if="ios" class="text-balance text-sm text-ink-gray-5">
         {{ __('iOS then asks to let Frappe Photos open your site to sign in.') }}
       </p>
       <div v-if="others.length" class="flex w-full flex-col gap-2 pt-2">
@@ -71,6 +74,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
 import { isCancelledSignIn, signIn } from './auth'
@@ -98,6 +102,10 @@ const busy = ref(false)
 const others = ref<Account[]>([])
 const hostOf = (url: string) => new URL(url).host
 const ios = nativePlatform() === 'ios'
+const pan = ref(0)
+useEventListener(window.visualViewport, ['resize', 'scroll'], () => {
+  pan.value = window.visualViewport?.offsetTop ?? 0
+})
 
 watch(address, () => (error.value = ''))
 

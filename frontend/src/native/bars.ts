@@ -5,6 +5,7 @@ import { resolvedTheme, setupTheme, themeMode } from '@/utils/setupTheme'
 
 import { nativePlatform } from './platform'
 import { photosShell } from './shell'
+import { rememberTheme } from './theme'
 
 export async function viewerBars(open: boolean, chrome: boolean) {
   if (nativePlatform() === 'android') {
@@ -20,5 +21,12 @@ export async function viewerBars(open: boolean, chrome: boolean) {
 export async function barsFollowTheme() {
   await setupTheme()
   const { plugin } = await photosShell()
-  watch(themeMode, (mode) => plugin.setTheme({ mode }).catch(() => {}), { immediate: true })
+  watch(
+    themeMode,
+    (mode) => {
+      rememberTheme(mode)
+      plugin.setTheme({ mode }).catch(() => {})
+    },
+    { immediate: true },
+  )
 }
