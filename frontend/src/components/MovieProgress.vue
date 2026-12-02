@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="list.length"
-    class="fixed right-4 z-30 flex w-[calc(100%-2rem)] flex-col gap-2 sm:right-6 sm:w-80"
+    class="fixed right-4 z-30 flex w-[calc(100%-2rem)] flex-col gap-2 sm:right-14 sm:w-80"
     :style="{ bottom }"
     role="status"
     aria-live="polite"
