@@ -66,6 +66,9 @@ async function withFreeTitle<T>(title: string, send: (title: string) => Promise<
   }
 }
 
+const MEDIA = /^(image|video)\//
+const RAW = /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw)$/i
+
 async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, file: File) {
   const form = new FormData()
   for (const [key, value] of Object.entries(session.fields)) form.append(key, value)
@@ -98,12 +101,16 @@ async function sendFile(file: File, parent: string, onProgress: (loaded: number)
     }
   }
   const node = await withFreeTitle(title, (name) =>
-    drive<{ name: string }>('POST', `uploads/${id}/finish`, {
+    drive<{ name: string; mime?: string | null }>('POST', `uploads/${id}/finish`, {
       parent_node: parent,
       title: name,
       ...(file.lastModified ? { content_modified: new Date(file.lastModified).toISOString() } : {}),
     }),
   )
+  if (node?.mime && !MEDIA.test(node.mime) && !RAW.test(file.name)) {
+    await deleteForever([node.name]).catch(() => {})
+    throw new Error(__('This file is damaged and could not be read'))
+  }
   onProgress(file.size)
   return node?.name ?? null
 }
