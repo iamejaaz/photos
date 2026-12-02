@@ -11,6 +11,7 @@
       autocapitalize="off"
       autocorrect="off"
       :placeholder="__('Search people, places, things, dates')"
+      enterkeyhint="search"
       autofocus
       @keydown.esc="query = ''"
     >
@@ -137,6 +138,7 @@ const title = computed(() => {
 const headerTitle = computed(() => (phone.value && params.value.search ? __('Search') : title.value))
 
 function search() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const term = query.value.trim()
   if (!term) return
   rememberSearch(term)
