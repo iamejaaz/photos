@@ -13,7 +13,7 @@
         <div class="flex items-center gap-2">
           <button
             class="rounded-full px-4 py-2 text-sm text-white/80 hover:bg-white/10 disabled:opacity-40"
-            :disabled="saving"
+            :disabled="!dirty || saving"
             @click="reset"
           >
             {{ __('Reset') }}
@@ -125,12 +125,16 @@
           </div>
           <span class="mx-2 hidden h-5 w-px bg-white/20 sm:block" />
           <div class="flex gap-2">
-            <button class="editor-button" :aria-label="__('Rotate')" @click="rotate">
-              <LucideRotateCw class="size-5" />
-            </button>
-            <button class="editor-button" :aria-label="__('Flip')" @click="state.flip = !state.flip">
-              <LucideFlipHorizontal2 class="size-5" />
-            </button>
+            <Tooltip :text="__('Rotate')">
+              <button class="editor-button" :aria-label="__('Rotate')" @click="rotate">
+                <LucideRotateCw class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip :text="__('Flip')">
+              <button class="editor-button" :aria-label="__('Flip')" @click="state.flip = !state.flip">
+                <LucideFlipHorizontal2 class="size-5" />
+              </button>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -150,7 +154,15 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Button, Dialog, LoadingIndicator, providePortalTarget, toast, useKeyboardShortcut } from 'frappe-ui'
+import {
+  Button,
+  Dialog,
+  LoadingIndicator,
+  Tooltip,
+  providePortalTarget,
+  toast,
+  useKeyboardShortcut,
+} from 'frappe-ui'
 import LucideCloudOff from '~icons/lucide/cloud-off'
 import LucideFlipHorizontal2 from '~icons/lucide/flip-horizontal-2'
 import LucideRotateCw from '~icons/lucide/rotate-cw'
