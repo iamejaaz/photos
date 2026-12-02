@@ -469,12 +469,18 @@ def get_album(album: str):
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
     summary = _summaries([album])[0]
     summary.access = access
-    summary.find_me = int(faces_available())
+    summary.find_me = int(faces_available() and _has_faces(album))
     summary.me = int(bool(summary.find_me and my_person()))
     if link_only(album):
         summary.owner = None
         summary.update(auto_people=[], auto_people_names=[])
     return summary
+
+
+def _has_faces(album):
+    return bool(
+        frappe.db.exists("Photo Face", {"file": ["in", visible_files(album) or [""]], "not_a_face": 0})
+    )
 
 
 @frappe.whitelist(allow_guest=True)

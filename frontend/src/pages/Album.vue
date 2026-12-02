@@ -63,6 +63,10 @@
         @change="onSelfie"
       />
       <SelfieCamera v-model:open="camera" :hint="loggedIn" @taken="search" />
+      <Button v-if="visitorDownload" variant="subtle" @click="downloadAll">
+        <template #prefix><LucideDownload class="size-4" /></template>
+        {{ __('Download album') }}
+      </Button>
       <Button v-if="album?.access?.share" variant="subtle" :aria-label="__('Share')" @click="sharing = true">
         <template #[iconSlot]><LucideShare2 class="size-4" /></template>
         <template v-if="!phone">{{ __('Share') }}</template>
@@ -483,6 +487,14 @@ const phone = useMediaQuery('(max-width: 639px)')
 const iconSlot = computed(() => (phone.value ? 'icon' : 'prefix'))
 
 const menuOpen = ref(false)
+const visitorDownload = computed(
+  () =>
+    !loggedIn.value &&
+    !phone.value &&
+    !native &&
+    !single.value &&
+    Boolean(album.value?.count && album.value.access?.download),
+)
 const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
@@ -496,7 +508,7 @@ const menu = computed(() => {
     if (handle.feed.rows.length)
       items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
-  if (album.value?.count && access.download)
+  if (album.value?.count && access.download && !visitorDownload.value)
     items.push({
       label: native ? __('Save album to phone') : __('Download album'),
       icon: LucideDownload,
