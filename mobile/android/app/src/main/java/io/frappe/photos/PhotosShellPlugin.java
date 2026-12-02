@@ -170,6 +170,13 @@ public class PhotosShellPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void canInstallUpdates(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("allowed", Build.VERSION.SDK_INT < 26 || getContext().getPackageManager().canRequestPackageInstalls());
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void installUpdate(PluginCall call) {
         String url = call.getString("url", "");
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
