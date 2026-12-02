@@ -69,9 +69,6 @@
                 : __('All {0} items on this phone are backed up.', [status.backedUp])
             }}
           </div>
-          <div v-else-if="upToDate" class="text-base text-ink-gray-8">
-            {{ __('The photos you selected are backed up.') }}
-          </div>
           <div class="flex flex-wrap gap-2">
             <Button v-if="upToDate" variant="solid" @click="seePhotos">{{ __('See your photos') }}</Button>
             <Button
@@ -210,7 +207,7 @@ const summary = computed(() => {
     return left > 0 ? __('{0} items waiting for Wi-Fi', [left]) : __('Waiting for Wi-Fi')
   if (left > 0) return __('{0} items waiting', [left])
   if (!value.lastRun) return __('Starting…')
-  const checked = dayjs(value.lastRun).format('h:mm A')
+  const checked = dayjs(value.lastRun).format('h:mm\u00a0A')
   if (finished.value) return __('Up to date, checked at {0}', [checked])
   if (upToDate.value) return __('Selected photos backed up, checked at {0}', [checked])
   if (value.backedUp === 1) return __('1 item backed up, checked at {0}', [checked])
