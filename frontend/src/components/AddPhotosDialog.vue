@@ -39,8 +39,11 @@
                   v-if="picked.has(photo.name)"
                   class="pointer-events-none absolute inset-0 bg-surface-white/20 ring-2 ring-inset ring-outline-gray-5"
                 />
-                <span v-if="!inAlbum.has(photo.name)" class="pointer-events-none absolute left-2 top-2 flex p-0.5">
-                  <Checkbox size="md" :model-value="picked.has(photo.name)" />
+                <span
+                  v-if="!inAlbum.has(photo.name)"
+                  class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/20"
+                >
+                  <SelectCheck :selected="picked.has(photo.name)" on-photo />
                 </span>
                 <span
                   v-if="inAlbum.has(photo.name)"
@@ -95,7 +98,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { Button, Checkbox, Dialog, LoadingIndicator, toast } from 'frappe-ui'
+import { Button, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideImages from '~icons/lucide/images'
 import LucideUpload from '~icons/lucide/upload'
 
@@ -105,6 +108,7 @@ import { createFeed } from '../data/feed'
 import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
 import { dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
+import SelectCheck from './SelectCheck.vue'
 
 const props = defineProps<{ album: Album }>()
 const open = defineModel<boolean>({ default: false })
