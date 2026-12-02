@@ -1,6 +1,13 @@
 <template>
-  <Dialog v-model:open="open" :title="__('Share {0}', [album.title])" size="lg">
+  <Dialog
+    v-model:open="open"
+    :title="library ? __('Share your library') : __('Share {0}', [album.title])"
+    size="lg"
+  >
     <div class="flex flex-col gap-4">
+      <div v-if="library" class="text-base text-ink-gray-6">
+        {{ __('People you add can see every photo in your library, and the ones you add later.') }}
+      </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
           v-model:query="query"
@@ -30,7 +37,13 @@
             </div>
           </template>
         </Combobox>
-        <Select v-model="newRole" class="shrink-0 sm:w-40" :options="ROLES" :aria-label="__('What they can do')" />
+        <Select
+          v-if="roles.length > 1"
+          v-model="newRole"
+          class="shrink-0 sm:w-40"
+          :options="roles"
+          :aria-label="__('What they can do')"
+        />
       </div>
 
       <div v-if="!list" class="flex justify-center py-6"><LoadingIndicator class="size-5" /></div>
@@ -73,7 +86,7 @@
             <template #icon><LucideX class="size-4" /></template>
           </Button>
         </li>
-        <li class="flex items-center gap-3 py-2">
+        <li v-if="!library" class="flex items-center gap-3 py-2">
           <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
             <LucideBuilding2 class="size-4" />
           </span>
@@ -88,7 +101,7 @@
             @update:model-value="(on: boolean) => setGeneral(GENERAL, on)"
           />
         </li>
-        <li class="flex flex-col gap-3 py-2">
+        <li v-if="!library" class="flex flex-col gap-3 py-2">
           <div class="flex items-center gap-3">
             <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
               <LucideGlobe class="size-4" />
@@ -132,7 +145,7 @@ import { loadAlbums } from '../data/albums'
 import AlbumLinkSettings from './AlbumLinkSettings.vue'
 import ShareLink from './ShareLink.vue'
 
-const props = defineProps<{ album: Album }>()
+const props = defineProps<{ album: Pick<Album, 'node' | 'name' | 'title' | 'access'>; library?: boolean }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ changed: [] }>()
 
@@ -146,7 +159,8 @@ const ROLES = [
   },
 ]
 const MANAGE = { value: DRIVE_ROLES.manage, label: __('Can manage'), description: __('Also share the album') }
-const rolesFor = (role: number) => (role === DRIVE_ROLES.manage ? [...ROLES, MANAGE] : ROLES)
+const roles = props.library ? ROLES.slice(0, 1) : ROLES
+const rolesFor = (role: number) => [...new Set([...roles, ...[...ROLES, MANAGE].filter((each) => each.value === role)])]
 const shown = (role: number) =>
   [DRIVE_ROLES.manage, DRIVE_ROLES.edit, DRIVE_ROLES.upload].find((step) => role >= step) ?? DRIVE_ROLES.read
 
