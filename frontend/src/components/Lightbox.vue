@@ -58,6 +58,14 @@
               <LucideInfo class="size-5" />
               <span class="text-sm">{{ __('Info') }}</span>
             </button>
+            <button
+              v-if="inHidden && photo.write"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="hide([photo.name], false)"
+            >
+              <LucideEye class="size-5" />
+              <span class="text-sm">{{ __('Unhide') }}</span>
+            </button>
             <template v-if="trashed && photo.write">
               <button class="flex lightbox-button lightbox-label max-sm:hidden" @click="restore([photo.name])">
                 <LucideRotateCcw class="size-5" />
@@ -252,6 +260,10 @@
           <button v-if="!inDrive && photo.download !== 0" class="viewer-action" @click="download([photo])">
             <LucideDownload class="size-5" />
             {{ __('Download') }}
+          </button>
+          <button v-if="inHidden && photo.write" class="viewer-action" @click="hide([photo.name], false)">
+            <LucideEye class="size-5" />
+            {{ __('Unhide') }}
           </button>
           <template v-if="trashed && photo.write">
             <button class="viewer-action" @click="restore([photo.name])">
@@ -604,6 +616,7 @@ const editing = ref(false)
 const photoPeople = ref<PhotoPerson[]>([])
 
 const moreOpen = ref(false)
+const inHidden = computed(() => feed.value?.feed.method === HIDDEN_PHOTOS)
 const moreActions = computed(() => {
   const items: SheetOption[] = [{ label: __('Slideshow'), icon: LucidePlay, onClick: () => (lightbox.slideshow = true) }]
   if (photo.value?.download !== 0)
@@ -623,14 +636,12 @@ const moreActions = computed(() => {
       icon: details.value?.archived ? LucideArchiveRestore : LucideArchive,
       onClick: toggleArchive,
     })
-    if (photo.value?.write) {
-      const hidden = feed.value?.feed.method === HIDDEN_PHOTOS
+    if (photo.value?.write && !inHidden.value)
       items.push({
-        label: hidden ? __('Unhide') : __('Hide'),
-        icon: hidden ? LucideEye : LucideEyeOff,
-        onClick: () => photo.value && hide([photo.value.name], !hidden),
+        label: __('Hide'),
+        icon: LucideEyeOff,
+        onClick: () => photo.value && hide([photo.value.name]),
       })
-    }
   }
   if (albumEdit.value) {
     items.push({
