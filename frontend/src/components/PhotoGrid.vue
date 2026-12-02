@@ -53,7 +53,11 @@
             <div
               v-for="tile in row"
               :key="tile.photo.name"
-              class="group/tile relative shrink-0 cursor-pointer overflow-hidden bg-surface-gray-2"
+              class="group/tile relative shrink-0 cursor-pointer overflow-hidden bg-surface-gray-2 outline-none focus-visible:z-10 focus-visible:ring focus-visible:ring-outline-gray-4"
+              role="button"
+              tabindex="0"
+              :aria-label="tile.photo.file_name"
+              :aria-pressed="selection.size ? selection.has(tile.photo.name) : undefined"
               :style="
                 square
                   ? { gridColumn: `span ${tile.span}`, gridRow: `span ${tile.span}`, aspectRatio: '1' }
@@ -61,6 +65,8 @@
               "
               :data-photo="tile.photo.name"
               @click="onTileClick($event, tile.photo)"
+              @keydown.enter.self.prevent="openTile($event, tile.photo)"
+              @keydown.space.self.prevent="toggle(tile.photo)"
               @pointerdown="touchSelect.onPress($event, tile.photo.name)"
               @contextmenu.prevent
             >
@@ -135,6 +141,7 @@
                     : 'opacity-0 group-hover/tile:opacity-100 [@media(pointer:coarse)]:pointer-events-none'
                 "
                 :aria-label="selection.has(tile.photo.name) ? __('Deselect') : __('Select')"
+                tabindex="-1"
                 @click.stop="toggle(tile.photo, $event)"
               >
                 <SelectCheck :selected="selection.has(tile.photo.name)" on-photo />
@@ -330,7 +337,7 @@ function formatDuration(seconds: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-function toggle(photo: Photo, event?: MouseEvent) {
+function toggle(photo: Photo, event?: MouseEvent | KeyboardEvent) {
   if (event?.shiftKey && lastClicked) {
     const names = flat.value.map((row) => row.name)
     const [a, b] = [names.indexOf(lastClicked), names.indexOf(photo.name)].sort((x, y) => x - y)
@@ -537,6 +544,10 @@ function onPinchEnd(event: TouchEvent) {
 
 function onTileClick(event: MouseEvent, photo: Photo) {
   if (touchSelect.takeClick()) return
+  openTile(event, photo)
+}
+
+function openTile(event: MouseEvent | KeyboardEvent, photo: Photo) {
   if (selection.size) return toggle(photo, event)
   openLightbox(props.handle, photo.name, false, sharpestSrc(event.currentTarget as HTMLElement | null))
 }
