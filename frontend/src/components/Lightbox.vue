@@ -587,7 +587,7 @@ import MoveFaceDialog from './MoveFaceDialog.vue'
 import FaceAvatar from './FaceAvatar.vue'
 import { formatBytes } from '../format'
 import { menuOpen } from '../utils'
-import { useBackClose } from '../composables/useBackClose'
+import { backEntry, useBackClose } from '../composables/useBackClose'
 import { SWIPE_GAP, useViewerGestures } from '../composables/useViewerGestures'
 import PhotoEditor from './PhotoEditor.vue'
 import VideoTrimmer from './VideoTrimmer.vue'
@@ -906,7 +906,7 @@ const stage = ref<HTMLElement>()
 const hero = reactive({ transform: '', clip: '', opacity: 1, backdrop: 1, transition: '' })
 let heroDone: Promise<void> = Promise.resolve()
 const settled = () => heroDone
-let closing = false
+const closing = ref(false)
 
 function outsidePhoto(x: number, y: number) {
   const current = photo.value
@@ -969,15 +969,15 @@ async function heroIn() {
 }
 
 function finishClose() {
-  closing = false
+  closing.value = false
   lightbox.open = false
   lightbox.slideshow = false
 }
 
 function close() {
-  if (closing || !lightbox.open) return
+  if (closing.value || !lightbox.open) return
   if (reducedMotion() || gestures.state.scale > 1) return finishClose()
-  closing = true
+  closing.value = true
   const frame = tileFrame()
   Object.assign(hero, { transition: heroTransition, backdrop: 0, ...(frame ?? { opacity: 0 }) })
   setTimeout(finishClose, HERO_MS)
@@ -986,8 +986,9 @@ function close() {
 const chrome = ref(true)
 const actionBar = ref<HTMLElement>()
 useBottomBar(actionBar, () => !lightbox.slideshow && chrome.value && !lightbox.showInfo)
+useBackClose(() => lightbox.open && !closing.value, close)
 useBackClose(
-  () => lightbox.open && lightbox.showInfo,
+  () => lightbox.open && lightbox.showInfo && phone.value,
   () => (lightbox.showInfo = false),
 )
 const neighbour = (step: number) => rows.value[lightbox.index + step]
@@ -1036,7 +1037,6 @@ if (import.meta.env.VITE_NATIVE)
     import('../native/bars').then(({ viewerBars }) => viewerBars(open, visible)),
   )
 
-const onPopState = () => lightbox.open && !history.state?.photosViewer && close()
 watch(
   () => lightbox.open,
   (open) => {
@@ -1045,23 +1045,20 @@ watch(
     else if (phone.value) lightbox.showInfo = false
     if (!open && feed.value?.feed.method === 'favourites')
       feed.value.remove(rows.value.filter((row) => !row.is_favourite).map((row) => row.name))
-    if (open && !history.state?.photosViewer) {
-      chrome.value = true
-      const position = (history.state?.position ?? 0) + 1
-      history.pushState({ ...history.state, position, photosViewer: true }, '')
-    } else if (!open && history.state?.photosViewer && !addressedPhoto.value) history.back()
+    if (open) chrome.value = true
   },
   { immediate: true },
 )
 
-function photoAddress(name: string) {
+function photoAddress(name?: string | false) {
   const url = new URL(window.location.href)
-  url.searchParams.set('photo', name)
+  if (name) url.searchParams.set('photo', name)
+  else url.searchParams.delete('photo')
   return url
 }
 watch(
-  () => lightbox.open && photo.value?.name,
-  (name) => name && history.state?.photosViewer && history.replaceState(history.state, '', photoAddress(name)),
+  () => [lightbox.open && photo.value?.name, backEntry.value] as const,
+  ([name]) => history.state?.photosLayer && history.replaceState(history.state, '', photoAddress(name)),
 )
 watch(
   addressedPhoto,
@@ -1080,7 +1077,7 @@ watch(
     addressedPhoto.value = null
     if (lightbox.open) return
     if (target) openLightbox(target, name)
-    else if (history.state?.photosViewer) history.back()
+    else if (history.state?.photosLayer) history.back()
   },
   { immediate: true },
 )
@@ -1172,7 +1169,7 @@ useKeyboardShortcut([
     enabled: viewing,
     handler: () => (lightbox.slideshow = true),
   },
-  { combo: 'Escape', description: __('Close'), group: __('Viewer'), enabled: viewing, handler: close },
+  { combo: 'Escape', description: __('Close'), group: __('Viewer'), enabled: viewing, handler: dismiss },
   {
     combo: 'Equal',
     description: __('Zoom in'),
@@ -1198,11 +1195,9 @@ useKeyboardShortcut([
 
 onMounted(() => {
   window.addEventListener('keydown', stopSlideshow, { capture: true })
-  window.addEventListener('popstate', onPopState)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', stopSlideshow, { capture: true })
-  window.removeEventListener('popstate', onPopState)
   clearTimeout(slideTimer)
 })
 </script>
