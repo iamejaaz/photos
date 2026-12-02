@@ -12,14 +12,14 @@
         </button>
         <div class="flex items-center gap-2">
           <button
-            class="rounded-full px-4 py-2 text-sm text-white/80 hover:bg-white/10 disabled:opacity-40"
+            class="tap-target rounded-full px-4 py-2 text-sm text-white/80 hover:bg-white/10 disabled:opacity-40"
             :disabled="!dirty || saving"
             @click="reset"
           >
             {{ __('Reset') }}
           </button>
           <button
-            class="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
+            class="tap-target flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-40"
             :disabled="status !== 'ready' || !dirty || saving"
             @click="save"
           >
@@ -65,18 +65,6 @@
       </div>
 
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-        <div class="flex justify-center gap-1">
-          <button
-            v-for="tab in tabs"
-            :key="tab.value"
-            class="rounded-full px-4 py-1.5 text-sm"
-            :class="active === tab.value ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'"
-            @click="active = tab.value"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
         <div v-if="active === 'filters'" class="overflow-x-auto pb-1 pt-1">
           <div class="mx-auto flex w-max gap-3 px-1">
             <button
@@ -116,7 +104,7 @@
             <button
               v-for="ratio in RATIOS"
               :key="ratio.label"
-              class="rounded-full px-3 py-1.5 text-sm"
+              class="tap-target rounded-full px-3 py-1.5 text-sm"
               :class="state.ratio === ratio.value ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'"
               @click="setRatio(ratio.value)"
             >
@@ -136,6 +124,18 @@
               </button>
             </Tooltip>
           </div>
+        </div>
+
+        <div class="flex justify-center gap-1">
+          <button
+            v-for="tab in tabs"
+            :key="tab.value"
+            class="tap-target rounded-full px-4 py-1.5 text-sm"
+            :class="active === tab.value ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'"
+            @click="active = tab.value"
+          >
+            {{ tab.label }}
+          </button>
         </div>
       </div>
       <Dialog
