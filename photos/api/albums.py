@@ -165,7 +165,10 @@ def save_link_settings(
     doc = frappe.get_doc(ALBUM, album)
     doc.allow_uploads = int(bool(allow_uploads))
     doc.allow_download = int(bool(allow_download))
-    doc.link_expires_on = link_expires_on or None
+    expires = get_datetime(link_expires_on) if link_expires_on else None
+    if expires and expires != doc.link_expires_on and expires < now_datetime():
+        frappe.throw(_("Pick a date that has not passed."))
+    doc.link_expires_on = expires
     if remove_password:
         doc.link_password = None
     elif password:
