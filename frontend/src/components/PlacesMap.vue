@@ -146,3 +146,18 @@ onBeforeUnmount(() => {
   map = null
 })
 </script>
+
+<style>
+[data-theme='dark'] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+}
+[data-theme='dark'] .leaflet-bar a,
+[data-theme='dark'] .leaflet-control-attribution {
+  background-color: var(--surface-gray-2);
+  color: var(--ink-gray-8);
+  border-color: var(--outline-gray-2);
+}
+[data-theme='dark'] .leaflet-control-attribution a {
+  color: var(--ink-gray-7);
+}
+</style>

@@ -67,11 +67,23 @@
   <div ref="sentinel" class="h-px" />
   <div
     v-if="data?.enabled && !people.length"
-    class="flex flex-col items-center gap-3 py-24 text-center text-base text-ink-gray-5"
+    class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center"
   >
-    <LoadingIndicator v-if="scanning" class="size-5" />
-    {{ noPeopleText(data, stalled) }}
-    <Button v-if="stalled" :loading="rescanning" @click="tryAgain">{{ __('Try again') }}</Button>
+    <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
+      <LucideUsersRound class="size-6 text-ink-gray-6" />
+    </div>
+    <div class="text-lg font-medium text-ink-gray-8">
+      {{ scanning ? __('Looking for faces') : __('No people yet') }}
+    </div>
+    <div class="max-w-sm text-base text-ink-gray-5">{{ noPeopleText(data, stalled) }}</div>
+    <Button v-if="stalled" class="mt-2" size="md" :loading="rescanning" @click="tryAgain">
+      {{ __('Try again') }}
+    </Button>
+    <LoadingIndicator v-else-if="scanning" class="mt-2 size-5 text-ink-gray-5" />
+    <Button v-else-if="data.total === 0" variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
+      <template #prefix><LucideUpload class="size-4" /></template>
+      {{ __('Upload photos') }}
+    </Button>
   </div>
 </template>
 
@@ -79,6 +91,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useIntersectionObserver, useIntervalFn } from '@vueuse/core'
 import { Button, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
+import LucideUpload from '~icons/lucide/upload'
+import LucideUsersRound from '~icons/lucide/users-round'
 
 import { appPageMeta } from '@/platform/page-meta'
 import {
@@ -97,6 +111,7 @@ import PhotosHeader from '../components/PhotosHeader.vue'
 import { openSettings, settings } from '../data/dialogs'
 import { itemCount } from '../utils'
 import { mergedToast } from '../data/actions'
+import { pickAndUpload } from '../data/uploads'
 
 const data = ref<FaceScan & { enabled: boolean; people: Person[] }>()
 const showHidden = ref(false)
@@ -144,6 +159,8 @@ async function tryAgain() {
   rescanning.value = true
   try {
     await rescanPeople()
+    const left = (data.value?.total ?? 0) - (data.value?.scanned ?? 0)
+    toast.success(left === 1 ? __('Checking 1 photo again') : __('Checking {0} photos again', [left]))
     unchanged.value = 0
     await load()
   } catch {

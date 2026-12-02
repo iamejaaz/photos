@@ -23,12 +23,13 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import LucideCloudAlert from '~icons/lucide/cloud-alert'
 import LucideCloudCheck from '~icons/lucide/cloud-check'
 import LucideCloudOff from '~icons/lucide/cloud-off'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideWifiOff from '~icons/lucide/wifi-off'
 
-import { type BackupStatus, photosBackup, waitingFor } from '../native/backup'
+import { type BackupStatus, canBackUp, photosBackup, waitingFor } from '../native/backup'
 import { openSettings } from '../data/dialogs'
 
 const status = ref<BackupStatus | null>(null)
@@ -44,18 +45,20 @@ onBeforeUnmount(() => stop?.())
 const label = computed(() => {
   const value = status.value!
   if (!value.enabled) return __('Backup is off')
-  if (value.permission !== 'granted' && value.permission !== 'partial') return __('Allow photo access')
+  if (!canBackUp(value)) return __('Allow photo access')
   if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])
   if (value.running) return __('Backing up')
   if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
   if (waitingFor(value) === 'internet') return __('No internet')
   if (value.lastError) return __('Backup paused')
+  if (value.permission === 'partial') return __('Some photos backed up')
   return ''
 })
 const icon = computed(() => {
   const value = status.value!
   if (value.running) return LucideCloudUpload
   if (waitingFor(value)) return LucideWifiOff
+  if (value.enabled && !value.lastError && value.permission === 'partial') return LucideCloudAlert
   return LucideCloudOff
 })
 </script>

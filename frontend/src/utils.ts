@@ -2,12 +2,20 @@ import dayjs from 'dayjs'
 
 import type { Photo } from './resources/photos'
 
+export const menuOpen = () => Boolean(document.querySelector('[role="menu"]'))
+
 export const itemCount = (count: number) => (count === 1 ? __('1 item') : __('{0} items', [count]))
+
+export const UNREAD = 'unread'
+export const isUnread = (photo: Photo) => photo.metadata === null
 
 export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHeaders?: boolean) {
   const result: { key: string; label: string; month: string | null; photos: Photo[] }[] = []
+  const unread = groupBy === 'added' ? [] : photos.filter(isUnread)
+  if (unread.length) result.push({ key: UNREAD, label: __('Reading dates…'), month: null, photos: unread })
   let previousMonth = ''
   for (const photo of photos) {
+    if (unread.length && isUnread(photo)) continue
     const taken = dayjs((groupBy === 'added' && photo.added) || photo.taken)
     const key = taken.format('YYYY-MM-DD')
     let group = result[result.length - 1]

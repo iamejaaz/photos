@@ -10,8 +10,11 @@
           :icon="item.icon"
           :route="item.to"
           :active="item.active"
-          :suffix="item.suffix"
-        />
+        >
+          <template v-if="item.dot" #suffix>
+            <span class="mr-2 size-2 rounded-full bg-surface-gray-7" :aria-label="__('New')" />
+          </template>
+        </SidebarItem>
       </SidebarSection>
       <SidebarSection :label="__('Library')">
         <SidebarItem
@@ -46,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { type Component, computed, ref } from 'vue'
+import { type Component, computed, ref, watch } from 'vue'
 import { reportProblem } from '../data/problems'
 import { useRoute } from 'vue-router'
 import { Sidebar, SidebarCollapseToggle, SidebarHeader, SidebarItem, SidebarSection } from 'frappe-ui'
@@ -59,34 +62,28 @@ import LucideHistory from '~icons/lucide/history'
 import LucideTrash2 from '~icons/lucide/trash-2'
 import LucideUsersRound from '~icons/lucide/users-round'
 import LucideUsers from '~icons/lucide/users'
-import LucideCheck from '~icons/lucide/check'
 import LucideFolder from '~icons/lucide/folder'
 import LucideMessageSquareWarning from '~icons/lucide/message-square-warning'
 import LucideImages from '~icons/lucide/images'
-import LucideMonitor from '~icons/lucide/monitor'
-import LucideMoon from '~icons/lucide/moon'
 import LucideStar from '~icons/lucide/star'
-import LucideSun from '~icons/lucide/sun'
 import LucideSunMoon from '~icons/lucide/sun-moon'
 
 import photosLogo from '../assets/photos.svg'
 import { getSessionUser, useCurrentUser, useSessionStore } from '@/boot/session'
-import { switchTheme, themeMode } from '@/utils/setupTheme'
-import { albums, sharedAlbums } from '../data/albums'
+import { albums } from '../data/albums'
+import { getStorage, storageText } from '../resources/account'
+import { upload } from '../data/uploads'
 import { libraryShare, openSettings } from '../data/dialogs'
-import { checkLibraryMedia, libraryHasMedia, sharingSeen } from '../data/prefs'
+import { themeOptions } from '../data/theme'
+import { checkLibraryMedia, libraryHasMedia, hasNewShares } from '../data/prefs'
 
 const route = useRoute()
 const collapsed = ref<boolean | null>(window.innerWidth < 1024 ? true : null)
 const { fullName } = useCurrentUser()
-const hasNewShares = computed(() =>
-  sharedAlbums.value.some((album) => album.shared_on && album.shared_on > sharingSeen.value),
-)
-
-const item = (label: string, icon: Component, name: string, suffix?: string) => ({
+const item = (label: string, icon: Component, name: string, dot = false) => ({
   label,
   icon,
-  suffix,
+  dot,
   to: { name },
   active: route.name === name,
 })
@@ -94,7 +91,7 @@ const mainItems = computed(() => [
   item(__('Photos'), LucideImages, 'photos-home'),
   item(__('Explore'), LucideCompass, 'photos-explore'),
   item(__('People'), LucideUsersRound, 'photos-people'),
-  item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value ? '●' : undefined),
+  item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value),
 ])
 checkLibraryMedia()
 const libraryItems = computed(() => [
@@ -112,16 +109,24 @@ const libraryItems = computed(() => [
   item(__('Trash'), LucideTrash2, 'photos-trash'),
 ])
 
-const themeOption = (label: string, value: string, icon: Component) => ({
-  label,
-  icon: themeMode.value === value.toLowerCase() ? LucideCheck : icon,
-  onClick: () => switchTheme(value),
-})
+const storage = ref('')
+watch(
+  () => upload.active,
+  (active) =>
+    !active &&
+    getStorage()
+      .then((usage) => (storage.value = storageText(usage)))
+      .catch(() => {}),
+  { immediate: true },
+)
 
 const menuItems = computed(() => [
   {
     group: getSessionUser() ?? '',
     options: [
+      ...(storage.value
+        ? [{ label: storage.value, icon: 'lucide-hard-drive', onClick: () => openSettings('data') }]
+        : []),
       {
         label: __('Share your library'),
         icon: 'lucide-users',
@@ -136,11 +141,7 @@ const menuItems = computed(() => [
       {
         label: __('Theme'),
         icon: LucideSunMoon,
-        submenu: [
-          themeOption(__('Light'), 'Light', LucideSun),
-          themeOption(__('Dark'), 'Dark', LucideMoon),
-          themeOption(__('Automatic'), 'Automatic', LucideMonitor),
-        ],
+        submenu: themeOptions.value,
       },
     ],
   },

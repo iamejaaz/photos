@@ -45,13 +45,13 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Photos uses the camera to take a selfie and find the photos you are in.</string>
+	<string>Frappe Photos uses the camera to take a selfie and find the photos you are in.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Photos uses Face ID to unlock your hidden photos.</string>
+	<string>Frappe Photos uses Face ID to unlock your hidden photos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Photos saves the photos you download to this iPhone.</string>
+	<string>Frappe Photos saves the photos you download to this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photos backs up the photos and videos on this iPhone to your library.</string>
+	<string>Frappe Photos backs up the photos and videos on this iPhone to your library.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

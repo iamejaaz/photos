@@ -13,14 +13,14 @@
       <div class="relative flex min-w-0 flex-1 flex-col">
         <div
           v-show="!lightbox.slideshow && chrome"
-          class="absolute inset-x-0 top-0 z-10 flex items-center justify-between bg-gradient-to-b from-black/60 to-transparent p-3"
+          class="absolute inset-x-0 top-0 z-10 flex items-center justify-between bg-gradient-to-b from-black/75 via-black/40 to-transparent p-3"
         >
           <button class="flex lightbox-button" :aria-label="__('Close')" @click="close">
             <LucideArrowLeft class="size-5" />
           </button>
           <div class="flex items-center gap-1">
-            <Tooltip v-if="albumName && loggedIn" :text="photo.liked ? __('Unlike') : __('Like')">
-              <button class="flex lightbox-button w-auto gap-1.5 px-3" @click="like">
+            <Tooltip v-if="canLike" :text="likeLabel">
+              <button class="flex lightbox-button w-auto gap-1.5 px-3" :aria-label="likeLabel" @click="like">
                 <LucideHeart class="size-5" :class="{ 'fill-current text-ink-red-4': photo.liked }" />
                 <span v-if="photo.likes" class="text-sm">{{ photo.likes }}</span>
               </button>
@@ -248,6 +248,10 @@
             <LucideInfo class="size-5" />
             {{ __('Info') }}
           </button>
+          <button v-if="!inDrive && photo.download !== 0" class="viewer-action" @click="download([photo])">
+            <LucideDownload class="size-5" />
+            {{ __('Download') }}
+          </button>
           <template v-if="trashed && photo.write">
             <button class="viewer-action" @click="restore([photo.name])">
               <LucideRotateCcw class="size-5" />
@@ -260,7 +264,7 @@
           </template>
           <button v-else-if="albumEdit" class="viewer-action" @click="albumEdit.remove([photo.name])">
             <LucideImageMinus class="size-5" />
-            {{ __('Remove') }}
+            <span class="max-w-20 text-center leading-tight">{{ __('Remove from album') }}</span>
           </button>
           <button v-else-if="photo.write" class="viewer-action" @click="removeCurrent">
             <LucideTrash2 class="size-5" />
@@ -326,7 +330,11 @@
                     </Button>
                   </template>
                 </InfoRow>
-                <InfoRow :icon="LucideImage" :title="details.file_name" :subtitle="sizeLine" />
+                <InfoRow
+                  :icon="isVideo(photo) ? LucideVideo : LucideImage"
+                  :title="details.file_name"
+                  :subtitle="sizeLine"
+                />
                 <InfoRow v-if="meta?.camera" :icon="LucideAperture" :title="meta.camera" />
                 <InfoRow
                   v-if="details.added_by"
@@ -485,7 +493,10 @@
       icon="lucide-trash-2"
       theme="red"
       size="sm"
-      :actions="[{ label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteForever }]"
+      :actions="[
+        { label: __('Cancel'), onClick: () => (confirmForever = false) },
+        { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteForever },
+      ]"
     />
     <ActionSheet v-model:open="moreOpen" :options="moreActions" />
   </Teleport>
@@ -500,7 +511,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useMediaQuery } from '@vueuse/core'
+import { until, useMediaQuery } from '@vueuse/core'
 import {
   Button,
   Dialog,
@@ -537,6 +548,7 @@ import LucidePencil from '~icons/lucide/pencil'
 import LucidePlus from '~icons/lucide/plus'
 import LucideMinus from '~icons/lucide/minus'
 import LucideUserRound from '~icons/lucide/user-round'
+import LucideVideo from '~icons/lucide/video'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'
@@ -554,9 +566,18 @@ import { HIDDEN_PHOTOS } from '../resources/hidden'
 import { activeFeed, createStaticFeed } from '../data/feed'
 import { albums, pickAlbumFor, sharedAlbums } from '../data/albums'
 import ActionSheet, { type SheetOption } from './ActionSheet.vue'
-import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
+import {
+  archive,
+  download,
+  downloadLabel,
+  hide,
+  removeForever,
+  restore,
+  toggleFavourite,
+  trash,
+} from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
-import { albumActions, openLightbox, lightbox } from '../data/viewer'
+import { addressedPhoto, albumActions, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
 import { useBottomBar } from '../data/bottomBar'
 import InfoRow from './InfoRow.vue'
@@ -565,6 +586,7 @@ import StyleLayer from './StyleLayer.vue'
 import MoveFaceDialog from './MoveFaceDialog.vue'
 import FaceAvatar from './FaceAvatar.vue'
 import { formatBytes } from '../format'
+import { menuOpen } from '../utils'
 import { useBackClose } from '../composables/useBackClose'
 import { SWIPE_GAP, useViewerGestures } from '../composables/useViewerGestures'
 import PhotoEditor from './PhotoEditor.vue'
@@ -585,7 +607,7 @@ const moreActions = computed(() => {
   const items: SheetOption[] = [{ label: __('Slideshow'), icon: LucidePlay, onClick: () => (lightbox.slideshow = true) }]
   if (photo.value?.download !== 0)
     items.push({
-      label: __('Download'),
+      label: downloadLabel(),
       icon: LucideDownload,
       onClick: () => photo.value && download([photo.value]),
     })
@@ -674,7 +696,9 @@ onBeforeUnmount(() => {
   if (document.fullscreenElement) setLandscape(false)
 })
 
+let playOnOpen: string | undefined
 watch(videoEl, (video) => {
+  if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return
   video?.play().catch((error) => {
     if (error.name !== 'NotAllowedError') return
     video.muted = true
@@ -701,6 +725,14 @@ const writableAlbum = computed(() =>
   sharedAlbums.value.some((album) => album.name === albumName.value && album.access?.write)
     ? albumName.value
     : null,
+)
+const canLike = computed(
+  () =>
+    Boolean(albumName.value && loggedIn.value) &&
+    albums.value.find((album) => album.name === albumName.value)?.shared !== false,
+)
+const likeLabel = computed(() =>
+  photo.value?.liked ? __('Unlike') : __('Like, people in this album can see it'),
 )
 const albumEdit = computed(() =>
   writableAlbum.value && albumActions.value?.album === writableAlbum.value ? albumActions.value : null,
@@ -774,6 +806,7 @@ const takenSubtitle = computed(() => {
 })
 const sizeLine = computed(() => {
   const parts = []
+  if (isVideo(photo.value) && meta.value?.duration) parts.push(formatTime(meta.value.duration))
   if (meta.value?.width) {
     const megapixels = (meta.value.width * meta.value.height) / 1e6
     if (!isVideo(photo.value)) parts.push(`${megapixels.toFixed(1)} MP`)
@@ -1003,18 +1036,51 @@ if (import.meta.env.VITE_NATIVE)
     import('../native/bars').then(({ viewerBars }) => viewerBars(open, visible)),
   )
 
-const onPopState = () => lightbox.open && close()
+const onPopState = () => lightbox.open && !history.state?.photosViewer && close()
 watch(
   () => lightbox.open,
   (open) => {
+    playOnOpen = open ? photo.value?.name : undefined
     if (open) heroIn()
     else if (phone.value) lightbox.showInfo = false
     if (!open && feed.value?.feed.method === 'favourites')
       feed.value.remove(rows.value.filter((row) => !row.is_favourite).map((row) => row.name))
     if (open && !history.state?.photosViewer) {
       chrome.value = true
-      history.pushState({ ...history.state, photosViewer: true }, '')
-    } else if (!open && history.state?.photosViewer) history.back()
+      const position = (history.state?.position ?? 0) + 1
+      history.pushState({ ...history.state, position, photosViewer: true }, '')
+    } else if (!open && history.state?.photosViewer && !addressedPhoto.value) history.back()
+  },
+  { immediate: true },
+)
+
+function photoAddress(name: string) {
+  const url = new URL(window.location.href)
+  url.searchParams.set('photo', name)
+  return url
+}
+watch(
+  () => lightbox.open && photo.value?.name,
+  (name) => name && history.state?.photosViewer && history.replaceState(history.state, '', photoAddress(name)),
+)
+watch(
+  addressedPhoto,
+  async (name) => {
+    if (!name) return
+    await nextTick()
+    await until(activeFeed).toBeTruthy({ timeout: 3000 })
+    const handle = activeFeed.value
+    if (handle) await until(() => handle.feed.loaded).toBe(true, { timeout: 8000 })
+    let target = handle?.feed.rows.some((row) => row.name === name) ? handle : null
+    if (!target) {
+      const row = await getPhotoRow(name).catch(() => null)
+      if (row) target = createStaticFeed([row])
+    }
+    if (addressedPhoto.value !== name) return
+    addressedPhoto.value = null
+    if (lightbox.open) return
+    if (target) openLightbox(target, name)
+    else if (history.state?.photosViewer) history.back()
   },
   { immediate: true },
 )
@@ -1041,9 +1107,16 @@ function openOriginal() {
 }
 
 async function openCopy(name: string) {
+  const handle = feed.value
+  const source = photo.value
   notifyUploaded()
   const row = await getPhotoRow(name).catch(() => null)
-  if (row) openLightbox(createStaticFeed([row]), row.name)
+  if (!row) return
+  const list = handle?.feed.rows
+  const at = list?.findIndex((each) => each.name === source?.name) ?? -1
+  if (!handle || !list || at < 0) return openLightbox(createStaticFeed([row]), row.name)
+  if (!list.some((each) => each.name === row.name)) list.splice(at, 0, { ...row, album: source?.album })
+  openLightbox(handle, row.name)
 }
 
 async function removeCurrent() {
@@ -1062,7 +1135,7 @@ function stopSlideshow(event: KeyboardEvent) {
   event.stopImmediatePropagation()
 }
 
-const viewing = () => lightbox.open && !lightbox.slideshow && !editing.value
+const viewing = () => lightbox.open && !lightbox.slideshow && !editing.value && !menuOpen()
 useKeyboardShortcut([
   {
     combo: 'ArrowLeft',
@@ -1170,5 +1243,9 @@ onBeforeUnmount(() => {
 }
 .lightbox-label {
   @apply w-auto gap-1.5 whitespace-nowrap px-3;
+}
+.lightbox-button > *,
+.viewer-action {
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7));
 }
 </style>

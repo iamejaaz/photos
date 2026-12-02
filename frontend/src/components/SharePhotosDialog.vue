@@ -9,19 +9,16 @@
         <div class="text-base text-ink-gray-6">
           {{ count === 1 ? __('Anyone with this link can see this photo.') : __('Anyone with this link can see these photos.') }}
         </div>
-        <div class="flex items-center gap-2">
-          <TextInput
-            :model-value="link"
-            readonly
-            class="flex-1"
-            @focus="($event.target as HTMLInputElement).select()"
-          />
-          <Button variant="solid" @click="copy">{{ copied ? __('Copied') : __('Copy') }}</Button>
-        </div>
+        <ShareLink v-model:copied="copied" :link="link" />
         <div class="text-sm text-ink-gray-5">
           {{ __('Find it later under Sharing, where you can also stop sharing it.') }}
         </div>
       </template>
+      <div v-else-if="!canSendFiles" class="flex items-center gap-2 text-base text-ink-gray-6">
+        <LoadingIndicator v-if="creating" class="size-4" />
+        {{ creating ? __('Making the link') : __('Could not create the link') }}
+        <Button v-if="!creating" class="ml-auto" @click="createLink">{{ __('Try again') }}</Button>
+      </div>
       <template v-else>
         <div class="text-base text-ink-gray-6">
           {{ count === 1 ? __('Anyone with the link can see this photo.') : __('Anyone with the link can see these photos.') }}
@@ -42,7 +39,7 @@
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
 import { computed, ref, watch } from 'vue'
-import { Button, Dialog, TextInput, toast } from 'frappe-ui'
+import { Button, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideLink from '~icons/lucide/link'
 import LucideSend from '~icons/lucide/send'
 
@@ -51,6 +48,7 @@ import { downloadUrl } from '../resources/media'
 import { activeFeed } from '../data/feed'
 import { clearSelection } from '../data/selection'
 import { sharePhotos } from '../data/dialogs'
+import ShareLink from './ShareLink.vue'
 
 const MAX_SEND = 20
 const count = computed(() => sharePhotos.files.length)
@@ -65,7 +63,12 @@ const canSendFiles =
 
 watch(
   () => sharePhotos.open,
-  (open) => open && ((link.value = ''), (copied.value = false)),
+  (open) => {
+    if (!open) return
+    link.value = ''
+    copied.value = false
+    if (!canSendFiles) createLink()
+  },
 )
 
 async function createLink() {
@@ -74,16 +77,15 @@ async function createLink() {
     const album = await createShareLink(sharePhotos.files)
     link.value = albumLink(album)
     clearSelection()
+    await navigator.clipboard
+      .writeText(link.value)
+      .then(() => (copied.value = true))
+      .catch(() => {})
   } catch (error) {
     toast.error(errorText(error) || __('Could not create the link'))
   } finally {
     creating.value = false
   }
-}
-
-async function copy() {
-  await navigator.clipboard.writeText(link.value)
-  copied.value = true
 }
 
 async function sendToApps() {

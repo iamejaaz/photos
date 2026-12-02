@@ -8,6 +8,7 @@ MEAN = (0.48145466, 0.4578275, 0.40821073)
 STD = (0.26862954, 0.26130258, 0.27577711)
 MAX_TOKENS = 77
 MIN_SCORE = 0.25
+UNKNOWN_WORD_MIN_SCORE = 0.3
 NEAR_BEST = 0.035
 MAX_MATCHES = 500
 
@@ -68,6 +69,14 @@ def embed_text(query):
     return _normalize(text.run(["text_embeds"], {"input_ids": np.array([ids], dtype="int64")})[0][0])
 
 
+def _min_score(query):
+    _, _, tokenizer = _model()
+    known = all(
+        len(tokenizer.encode(word, add_special_tokens=False).ids) == 1 for word in query.lower().split()
+    )
+    return MIN_SCORE if known else UNKNOWN_WORD_MIN_SCORE
+
+
 def matches(query, rows):
     import numpy as np
 
@@ -81,6 +90,6 @@ def matches(query, rows):
     )
     scores = vectors @ embed_text(f"a photo of {query}")
     best = float(scores.max())
-    floor = max(MIN_SCORE, best - NEAR_BEST)
+    floor = max(_min_score(query), best - NEAR_BEST)
     order = np.argsort(-scores)[:MAX_MATCHES]
     return [names[i] for i in order if scores[i] >= floor]

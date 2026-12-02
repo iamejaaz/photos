@@ -90,7 +90,10 @@
     icon="lucide-log-out"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Sign out'), variant: 'solid', theme: 'red', onClick: signOut }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (confirmSignOut = false) },
+      { label: __('Sign out'), variant: 'solid', theme: 'red', onClick: signOut },
+    ]"
   />
 </template>
 

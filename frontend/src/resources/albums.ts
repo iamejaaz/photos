@@ -12,9 +12,11 @@ export interface Album {
   owner_name: string
   general: 'public' | 'site' | null
   shared: boolean
+  is_link?: number
   people?: number
   shared_on?: string | null
   direct?: boolean
+  unseen?: boolean
   creation?: string
   modified?: string
   latest?: string | null
@@ -35,6 +37,7 @@ export const albumLink = (album: string) => `${siteOrigin()}/photos/albums/${alb
 export const getShareLinks = () => call(`${ALBUMS}.share_links`) as Promise<Album[]>
 export const getAlbums = () => call(`${ALBUMS}.albums`) as Promise<Album[]>
 export const getSharedAlbums = () => call(`${ALBUMS}.shared_albums`) as Promise<Album[]>
+export const markSharingSeen = () => call(`${ALBUMS}.mark_sharing_seen`)
 export const getAlbum = (album: string) => call(`${ALBUMS}.get_album`, { album }) as Promise<Album>
 export const getAlbumFiles = (album: string) => call(`${ALBUMS}.album_files`, { album }) as Promise<string[]>
 export const createAlbum = (title: string, files: string[] = []) =>
@@ -43,6 +46,13 @@ export const renameAlbum = (album: string, title: string) => call(`${ALBUMS}.ren
 export const setCover = (album: string, file: string) => call(`${ALBUMS}.set_cover`, { album, file })
 export const deleteAlbum = (album: string, trashPhotos = false) =>
   call(`${ALBUMS}.delete_album`, { album, trash_photos: trashPhotos })
+export const deleteAlbumOnLeave = (album: string, trashPhotos = false) =>
+  fetch(`/api/method/${ALBUMS}.delete_album`, {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
+    body: JSON.stringify({ album, trash_photos: trashPhotos }),
+  })
 export const leaveAlbum = (album: string) => call(`${ALBUMS}.leave_album`, { album })
 export const addToAlbum = (album: string, files: string[]) =>
   call(`${ALBUMS}.add_to_album`, { album, files }) as Promise<number>

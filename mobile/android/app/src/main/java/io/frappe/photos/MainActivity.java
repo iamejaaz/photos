@@ -1,6 +1,7 @@
 package io.frappe.photos;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,7 +12,9 @@ import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -42,6 +45,17 @@ public class MainActivity extends BridgeActivity {
         serveMediaProxy();
         publishSystemBarInsets();
         BackupScheduler.schedule(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean night = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean darkIcons = !night && !PhotosShellPlugin.darkWindow;
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(darkIcons);
+        bars.setAppearanceLightNavigationBars(darkIcons);
+        PhotosShellPlugin.paintWindow(this);
     }
 
     @Override

@@ -50,7 +50,7 @@
               :aria-label="item.label"
               class="flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
               :class="
-                $route.name === item.to.name
+                activeTab === item.to.name
                   ? 'bg-surface-gray-3 font-semibold text-ink-gray-9'
                   : 'text-ink-gray-6'
               "
@@ -149,6 +149,7 @@ import PhotosSidebar from '../components/PhotosSidebar.vue'
 import { useBackClose } from '../composables/useBackClose'
 import { changeZoom } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
+import { menuOpen } from '../utils'
 import {
   exportFailed,
   exportProgress,
@@ -281,6 +282,17 @@ const mobileNav = [
   { label: __('Sharing'), icon: LucideUsers, to: { name: 'photos-sharing' } },
   { label: __('Library'), icon: LucideLibrary, to: { name: 'photos-library' } },
 ]
+const EXPLORE_PAGES = ['photos-people', 'photos-person', 'photos-search']
+const activeTab = ref('')
+watch(
+  () => String(route.name),
+  (name) => {
+    if (mobileNav.some((item) => item.to.name === name)) activeTab.value = name
+    else if (!activeTab.value)
+      activeTab.value = EXPLORE_PAGES.includes(name) ? 'photos-explore' : 'photos-library'
+  },
+  { immediate: true },
+)
 
 const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
 
@@ -348,7 +360,7 @@ useKeyboardShortcut([
     combo: 'Escape',
     description: __('Clear selection'),
     group: __('Grid'),
-    enabled: () => browsing() && selection.size > 0,
+    enabled: () => browsing() && selection.size > 0 && !menuOpen(),
     handler: clearSelection,
   },
 ])

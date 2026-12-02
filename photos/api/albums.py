@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
-from frappe.utils import formatdate, get_datetime, now_datetime
+from frappe.utils import formatdate, get_datetime, get_url, now_datetime
 from frappe.utils.password import delete_all_passwords_for, get_decrypted_password
 from pypika import Order
 
@@ -26,6 +26,7 @@ Favourite = frappe.qb.DocType(drive.FAVOURITE)
 PUBLIC = "$PUBLIC"
 LINK = "$LINK:"
 GENERAL = "$GENERAL"
+SHARING_SEEN = "photos_sharing_seen"
 NODE_FIELDS = (
     Node.name,
     Node.title.as_("file_name"),
@@ -420,11 +421,42 @@ def shared_albums():
         if row.principal != GENERAL:
             direct.add(row.album)
     rows = [row for row in _summaries(list(shared_on)) if row.owner != user and not row.is_link]
+    seen = frappe.defaults.get_user_default(SHARING_SEEN, user)
     for row in rows:
         row.access = album_access(row.name, user)
         row.shared_on = shared_on.get(row.name)
         row.direct = row.name in direct
+        row.unseen = bool(row.direct and row.shared_on and (not seen or row.shared_on > get_datetime(seen)))
     return [row for row in rows if row.access["read"]]
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_sharing_seen():
+    frappe.defaults.set_user_default(SHARING_SEEN, str(now_datetime()))
+
+
+def link_preview(path):
+    parts = (path or "").strip("/").split("/")
+    if len(parts) != 3 or parts[:2] != ["photos", "albums"]:
+        return None
+    album = parts[2]
+    doc = frappe.db.get_value(ALBUM, album, ["title", "cover", "owner", "link_expires_on"], as_dict=True)
+    if not doc or not _has_public_link(album):
+        return None
+    if doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on):
+        return None
+    if get_decrypted_password(ALBUM, album, "link_password", raise_exception=False):
+        return None
+    items = visible_files(album, Order.desc)
+    cover = doc.cover if doc.cover in items else (items[0] if items else None)
+    count = _("1 item") if len(items) == 1 else _("{0} items").format(len(items))
+    owner = frappe.db.get_value("User", doc.owner, "full_name")
+    preview = {"title": doc.title, "description": _("{0} shared by {1}").format(count, owner)}
+    if cover:
+        preview["image"] = get_url(
+            f"/api/method/photos.api.media.thumbnail?entity_name={cover}&album={album}&large=1"
+        )
+    return preview
 
 
 @frappe.whitelist(allow_guest=True)

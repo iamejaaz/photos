@@ -13,21 +13,36 @@
       <PhotoGrid
         :handle="handle"
         month-headers
-        :empty-icon="LucideImages"
-        :empty-title="__('Welcome to Photos')"
+        :empty-icon="upload.active ? LucideUpload : LucideImages"
+        :empty-title="upload.active ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
         :empty-text="
-          __(
-            'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
-          )
+          upload.active
+            ? __('They show up here as each one finishes.')
+            : __(
+                'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
+              )
         "
       >
-        <template #empty-action>
+        <template v-if="!upload.active" #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
-            <div class="flex flex-wrap justify-center gap-2">
-              <Button v-if="native" variant="solid" size="md" @click="backUpPhone">
-                <template #prefix><LucideCloudUpload class="size-4" /></template>
-                {{ __('Back up this phone') }}
-              </Button>
+            <div :class="native ? 'flex w-80 max-w-full flex-col gap-2' : 'flex flex-wrap justify-center gap-2'">
+              <template v-if="backup?.enabled">
+                <Progress v-if="backup.running && backup.total" :value="backupPercent" size="lg" hint />
+                <div class="text-base text-ink-gray-7">{{ backupLine }}</div>
+                <Button size="md" @click="openSettings('backup')">{{ __('See backup') }}</Button>
+              </template>
+              <template v-else-if="native">
+                <Button variant="solid" size="md" @click="backUpPhone">
+                  <template #prefix><LucideCloudUpload class="size-4" /></template>
+                  {{ __('Back up this phone') }}
+                </Button>
+                <div v-if="backup?.permission === 'prompt'" class="text-sm text-ink-gray-5">
+                  {{ __('Next, your phone asks for photo access. Allow all photos so every photo is backed up.') }}
+                  <template v-if="backup.asksNotifications">
+                    {{ __('Then it asks to show notifications, for backup progress.') }}
+                  </template>
+                </div>
+              </template>
               <Button :variant="native ? 'subtle' : 'solid'" size="md" @click="pickAndUpload()">
                 <template #prefix><LucideUpload class="size-4" /></template>
                 {{ __('Upload photos') }}
@@ -49,9 +64,9 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount, useTemplateRef } from 'vue'
-import { useDebounceFn } from '@vueuse/core'
-import { Button, usePageMeta } from 'frappe-ui'
+import { computed, onActivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { useDebounceFn, useIntervalFn } from '@vueuse/core'
+import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideUpload from '~icons/lucide/upload'
@@ -66,20 +81,55 @@ import NextStepsHint from '../components/NextStepsHint.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
-import { onUploaded, pickAndUpload } from '../data/uploads'
+import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
+import { isUnread } from '../utils'
+import { type BackupStatus, startBackup, useBackupStatus, waitingFor } from '../native/backup'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 const handle = createFeed('timeline')
 const nextSteps = useTemplateRef('nextSteps')
+const addingTitle = computed(() =>
+  upload.items.length === 1 ? __('Adding 1 item') : __('Adding {0} items', [upload.items.length]),
+)
 onBeforeUnmount(onUploaded(() => handle.refresh()))
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
+const RECHECK_MS = 3000
+const MAX_RECHECKS = 20
+const unread = computed(() => handle.feed.rows.filter(isUnread).length)
+let rechecks = 0
+const recheck = useIntervalFn(
+  () => (++rechecks > MAX_RECHECKS ? recheck.pause() : handle.refresh()),
+  RECHECK_MS,
+  { immediate: false },
+)
+watch(unread, (count, before) => {
+  if (!count) return recheck.pause()
+  if (count > before) rechecks = 0
+  recheck.resume()
+})
+
+const backup = native ? useBackupStatus() : ref<BackupStatus | null>(null)
+const backupPercent = computed(() =>
+  backup.value?.total ? Math.round((backup.value.done / backup.value.total) * 100) : 0,
+)
+const backupLine = computed(() => {
+  const value = backup.value!
+  if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])
+  if (value.running) return __('Backing up')
+  if (waitingFor(value) === 'wifi') return __('Backup is waiting for Wi-Fi.')
+  if (waitingFor(value) === 'internet') return __('Backup is waiting for an internet connection.')
+  if (value.permission === 'prompt' || value.permission === 'denied')
+    return __('Backup is waiting for photo access.')
+  if (value.lastError) return __('Backup is paused.')
+  return __('Backup is on. Photos on this phone show up here once they are backed up.')
+})
+watch(() => backup.value?.done, refreshSoon)
 
 async function backUpPhone() {
-  const { startBackup } = await import('../native/backup')
   await startBackup()
   openSettings('backup')
 }

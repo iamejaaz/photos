@@ -11,7 +11,12 @@ def brand_login_page(context):
     redirect_to = frappe.form_dict.get("redirect-to")
     ours = _for_photos(redirect_to) if redirect_to else frappe.get_system_settings("default_app") == "photos"
     if ours:
-        return {"logo": "/assets/photos/images/login-logo.svg", "app_name": "Photos"}
+        return {
+            "logo": "/assets/photos/images/login-logo.svg",
+            "app_name": "Photos",
+            "favicon": "/assets/photos/frontend/logo.svg",
+            "title": frappe._("Sign in to Photos"),
+        }
 
 
 def _for_photos(url):

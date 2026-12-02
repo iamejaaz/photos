@@ -1,5 +1,6 @@
 import hashlib
-from base64 import urlsafe_b64encode
+import json
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from urllib.parse import urlencode, urlparse
 
 import frappe
@@ -12,7 +13,7 @@ from frappe.utils.password import get_decrypted_password, get_encryption_key
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
+SCOPE = "openid email https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
 HANDOFF = "photos:google-handoff:{}"
 HANDOFF_SECONDS = 300
 
@@ -124,7 +125,18 @@ def _token(data):
     body = response.json() if response.content else {}
     if response.status_code != 200 or "access_token" not in body:
         frappe.throw("Google did not allow access. Please try again.", frappe.PermissionError)
-    return {key: body.get(key) for key in ("access_token", "refresh_token", "expires_in")}
+    return {
+        **{key: body.get(key) for key in ("access_token", "refresh_token", "expires_in")},
+        "email": _email(body.get("id_token")),
+    }
+
+
+def _email(id_token):
+    try:
+        claims = id_token.split(".")[1]
+        return json.loads(urlsafe_b64decode(claims + "=" * (-len(claims) % 4))).get("email")
+    except Exception:
+        return None
 
 
 def _endpoint(name):

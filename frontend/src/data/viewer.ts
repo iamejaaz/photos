@@ -22,6 +22,7 @@ export function openLightbox(feed: FeedHandle, name: string, slideshow = false, 
   lightbox.placeholder = thumbnail ? { name, src: thumbnail } : null
   lightbox.open = lightbox.index > -1
 }
+export const addressedPhoto = ref<string | null>(null)
 export const albumActions = shallowRef<{
   album: string
   remove: (files: string[]) => unknown

@@ -29,7 +29,11 @@
     <section v-if="people.length || scan.enabled">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-lg font-semibold text-ink-gray-9">{{ __('People') }}</h2>
-        <router-link :to="{ name: 'photos-people' }" class="text-base text-ink-gray-6 hover:text-ink-gray-9">
+        <router-link
+          v-if="people.length"
+          :to="{ name: 'photos-people' }"
+          class="tap-target text-base text-ink-gray-6 hover:text-ink-gray-9"
+        >
           {{ __('View all') }}
         </router-link>
       </div>
@@ -161,7 +165,7 @@ import LucidePlay from '~icons/lucide/play'
 import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
 import { type FaceScan, type Person, getPeople, noPeopleText } from '../resources/people'
-import { type Place, getExplore, getPlaces } from '../resources/photos'
+import { type Place, getExplore, getPlaces, getScanPending } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -201,8 +205,9 @@ const peopleLoaded = ref(false)
 const scan = ref<FaceScan & { enabled?: boolean }>({})
 const looking = computed(() => Boolean(scan.value.total && (scan.value.scanned ?? 0) < scan.value.total))
 const poll = useIntervalFn(load, 10000, { immediate: false })
+const pending = ref(0)
 watch(
-  () => empty.value && looking.value,
+  () => looking.value || pending.value > 0,
   (value) => (value ? poll.resume() : poll.pause()),
 )
 
@@ -216,6 +221,9 @@ async function load() {
     .catch(() => (failed.value = true))
   getPlaces()
     .then((result) => (allPlaces.value = result))
+    .catch(() => {})
+  getScanPending()
+    .then((result) => (pending.value = result))
     .catch(() => {})
   getPeople()
     .then((result) => {

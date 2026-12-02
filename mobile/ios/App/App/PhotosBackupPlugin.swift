@@ -32,6 +32,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.engine.start()
+            self?.engine.onStatus?()
         }
     }
 
@@ -75,6 +76,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         engine.schedule()
         DispatchQueue.main.async {
             self.engine.start()
+            self.notifyListeners("status", data: self.status())
             call.resolve(self.status())
         }
     }
@@ -129,7 +131,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-                guard status == .authorized || status == .limited else { return call.reject("Allow Photos to add to your library") }
+                guard status == .authorized || status == .limited else { return call.reject("Allow Frappe Photos to add to your library") }
                 PHPhotoLibrary.shared().performChanges({
                     let request = PHAssetCreationRequest.forAsset()
                     let options = PHAssetResourceCreationOptions()

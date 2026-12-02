@@ -97,6 +97,12 @@ public class PhotosBackupPlugin extends Plugin {
         });
     }
 
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        emit(getContext());
+    }
+
     static void emit(Context context) {
         PhotosBackupPlugin plugin = instance.get();
         if (plugin != null) plugin.notifyListeners("status", plugin.current());
@@ -174,6 +180,7 @@ public class PhotosBackupPlugin extends Plugin {
     public void setOptions(PluginCall call) {
         new BackupStore(getContext()).setOptions(call.getBoolean("enabled"), call.getBoolean("wifiOnly"), call.getBoolean("includeVideos"));
         BackupScheduler.schedule(getContext());
+        emit(getContext());
         call.resolve(current());
     }
 

@@ -5,7 +5,7 @@ import Network
 import Photos
 import UniformTypeIdentifiers
 
-final class BackupEngine {
+final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = BackupEngine()
     static let taskIdentifier = "io.frappe.photos.backup"
     private static let batch = 25
@@ -16,11 +16,15 @@ final class BackupEngine {
     private let monitor = NWPathMonitor()
     private var path: NWPath?
     private var task: Task<Void, Never>?
+    private var watching = false
+    private var changed: DispatchWorkItem?
+    private var changedWhileRunning = false
     var onStatus: (() -> Void)?
 
     var running: Bool { task != nil }
 
-    private init() {
+    private override init() {
+        super.init()
         monitor.pathUpdateHandler = { [weak self] path in self?.path = path }
         monitor.start(queue: DispatchQueue(label: "photos.backup.network"))
     }
@@ -54,17 +58,36 @@ final class BackupEngine {
         dispatchPrecondition(condition: .onQueue(.main))
         if let task = task { return task }
         guard store.signedIn, store.enabled, permission == "granted" || permission == "partial" else { return nil }
+        if !watching {
+            watching = true
+            PHPhotoLibrary.shared().register(self)
+        }
         if store.wifiOnly, path?.isExpensive == true { return nil }
         let run = Task {
             await self.run()
             await MainActor.run {
                 self.task = nil
                 self.onStatus?()
+                if self.changedWhileRunning {
+                    self.changedWhileRunning = false
+                    self.start()
+                }
             }
         }
         task = run
         onStatus?()
         return run
+    }
+
+    func photoLibraryDidChange(_ change: PHChange) {
+        DispatchQueue.main.async {
+            self.changed?.cancel()
+            let work = DispatchWorkItem {
+                if self.task == nil { self.start() } else { self.changedWhileRunning = true }
+            }
+            self.changed = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        }
     }
 
     var permission: String {

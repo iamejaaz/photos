@@ -4,7 +4,7 @@
     :description="__('Bring your photos, videos, albums and favourites over from Google Photos.')"
   />
   <SettingsBody>
-    <GooglePicker class="border-b border-outline-gray-1 pb-6 pt-2" />
+    <GooglePicker class="border-b border-outline-gray-1 py-6" />
     <h3 class="mt-6 text-base font-semibold text-ink-gray-8">{{ __('Import a Google Takeout export') }}</h3>
     <div v-if="takeout.uploading" class="flex flex-col gap-3 pt-2">
       <div class="text-base text-ink-gray-8">

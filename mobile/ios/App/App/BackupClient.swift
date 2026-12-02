@@ -7,7 +7,7 @@ enum BackupError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .signedOut: return "Sign in to Photos again to keep backing up"
+        case .signedOut: return "Sign in to Frappe Photos again to keep backing up"
         case .rejected(let message), .failed(let message): return message
         }
     }

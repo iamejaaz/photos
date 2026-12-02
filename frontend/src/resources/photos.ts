@@ -8,6 +8,7 @@ export interface Photo {
   mime_type: string
   file_size: number
   taken: string
+  metadata?: string | null
   width: number | null
   height: number | null
   duration: number | null
@@ -27,6 +28,7 @@ export interface Photo {
   added_by_name?: string | null
   live_video?: string | null
   motion_photo?: number
+  edited_from?: string | null
 }
 export interface Page {
   rows: Photo[]
@@ -63,6 +65,7 @@ export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memori
 export const getPlaces = () => call(`${PHOTOS}.places`) as Promise<Place[]>
 export const getMonths = () => call(`${PHOTOS}.months`) as Promise<MonthCount[]>
 export const hasMedia = () => call(`${PHOTOS}.has_media`) as Promise<boolean>
+export const getScanPending = () => call(`${PHOTOS}.scan_pending`) as Promise<number>
 export interface Folder {
   name: string
   title: string

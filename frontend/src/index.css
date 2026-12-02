@@ -109,8 +109,40 @@ html[data-page-move='fade']::view-transition-new(root) {
   animation: none;
 }
 
+@media (max-width: 639px) {
+  :is(button, a).inline-flex.shrink-0.transition-colors:is(.h-7, .h-8) {
+    height: 2.5rem;
+    padding-inline: 0.75rem;
+  }
+  :is(button, a).inline-flex.shrink-0.transition-colors:is(.h-7.w-7, .h-8.w-8) {
+    width: 2.5rem;
+    padding-inline: 0;
+  }
+  input[data-slot='control']:is(.h-7, .h-8) {
+    height: 2.75rem;
+    font-size: 1rem;
+  }
+  :is(button, a).inline-flex.shrink-0.transition-colors:where(:not(.absolute, .fixed, .sticky)),
+  .tap-target:where(:not(.absolute, .fixed, .sticky)) {
+    position: relative;
+  }
+  :is(button, a).inline-flex.shrink-0.transition-colors::after,
+  .tap-target::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    transform: translate(-50%, -50%);
+  }
+}
+
 @media (max-width: 600px) {
   html [data-sonner-toaster][data-y-position='bottom'] {
     bottom: calc(var(--photos-bottom-bar, 0px) + 12px);
+  }
+  html:has(.bottom-sheet-content) [data-sonner-toaster] {
+    z-index: 40;
   }
 }

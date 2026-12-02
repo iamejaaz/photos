@@ -1,4 +1,6 @@
-import { nativePlugin } from './platform'
+import { onBeforeUnmount, ref } from 'vue'
+
+import { listenNative, nativePlugin } from './platform'
 
 export type BackupStatus = {
   enabled: boolean
@@ -59,10 +61,13 @@ export type PhotosBackupPlugin = {
 
 export const photosBackup = nativePlugin<PhotosBackupPlugin>('PhotosBackup')
 
+export const canBackUp = (status: BackupStatus) =>
+  status.permission === 'granted' || status.permission === 'partial'
+
 export async function startBackup(): Promise<BackupStatus> {
   const { plugin } = await photosBackup()
   const status = await plugin.requestPermission()
-  if (status.permission !== 'granted' && status.permission !== 'partial') return status
+  if (!canBackUp(status)) return status
   return plugin.setOptions({ enabled: true })
 }
 
@@ -71,4 +76,16 @@ export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
   if (status.network === 'none') return 'internet'
   if (status.wifiOnly && status.network === 'mobile') return 'wifi'
   return null
+}
+
+export function useBackupStatus() {
+  const status = ref<BackupStatus | null>(null)
+  onBeforeUnmount(
+    listenNative(async () => {
+      const { plugin } = await photosBackup()
+      status.value = await plugin.getStatus()
+      return plugin.addListener('status', (next) => (status.value = next))
+    }),
+  )
+  return status
 }

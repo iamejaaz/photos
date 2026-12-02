@@ -1,22 +1,276 @@
-<script setup lang="ts">
-import { watch } from 'vue'
+<template>
+  <Dialog v-model:open="open" :title="__('Share {0}', [album.title])" size="lg">
+    <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Combobox
+          v-model:query="query"
+          :model-value="null"
+          class="min-w-0 flex-1"
+          :options="options"
+          :loading="searching && !found.length"
+          :filterable="false"
+          :placeholder="__('Add people by name or email')"
+          :empty-text="__('No one found')"
+          :aria-label="__('Add people by name or email')"
+          @update:open="(value: boolean) => value && !found.length && search('')"
+        >
+          <template #item-person="{ item }">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <Avatar v-if="item.kind === 'user'" size="lg" :image="item.image ?? undefined" :label="item.label" />
+              <span
+                v-else
+                class="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6"
+              >
+                <LucideUsers class="size-4" />
+              </span>
+              <span class="min-w-0">
+                <span class="block truncate text-ink-gray-8">{{ item.label }}</span>
+                <span class="block truncate text-p-sm text-ink-gray-5">{{ item.description }}</span>
+              </span>
+            </div>
+          </template>
+        </Combobox>
+        <Select v-model="newRole" class="shrink-0 sm:w-40" :options="ROLES" :aria-label="__('What they can do')" />
+      </div>
 
-import { useDriveDialogs } from '@/apps/drive'
-import { type Album } from '../resources/albums'
+      <div v-if="!list" class="flex justify-center py-6"><LoadingIndicator class="size-5" /></div>
+      <ul v-else class="flex flex-col divide-y divide-outline-gray-1">
+        <li v-if="list.owner" class="flex items-center gap-3 py-2">
+          <Avatar size="xl" :image="list.owner.user_image ?? undefined" :label="list.owner.full_name" />
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-base font-medium text-ink-gray-8">{{ list.owner.full_name }}</div>
+            <div class="truncate text-sm text-ink-gray-5">{{ list.owner.id }}</div>
+          </div>
+          <span class="px-2 text-base text-ink-gray-6">{{ __('Owner') }}</span>
+        </li>
+        <li v-for="person in people" :key="person.principal" class="flex items-center gap-3 py-2">
+          <Avatar v-if="person.user" size="xl" :image="person.image" :label="person.name" />
+          <span
+            v-else
+            class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6"
+          >
+            <LucideUsers class="size-4" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-base font-medium text-ink-gray-8">{{ person.name }}</div>
+            <div class="truncate text-sm text-ink-gray-5">{{ person.user ? person.principal : __('Group') }}</div>
+          </div>
+          <Select
+            class="w-36 shrink-0 sm:w-40"
+            :model-value="person.role"
+            :options="rolesFor(person.role)"
+            :disabled="busy === person.principal"
+            :aria-label="__('What {0} can do', [person.name])"
+            @update:model-value="(role: number) => setRole(person.principal, role)"
+          />
+          <Button
+            variant="ghost"
+            :aria-label="__('Remove access for {0}', [person.name])"
+            :tooltip="__('Remove access')"
+            :loading="busy === person.principal"
+            @click="remove(person.principal)"
+          >
+            <template #icon><LucideX class="size-4" /></template>
+          </Button>
+        </li>
+        <li class="flex items-center gap-3 py-2">
+          <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
+            <LucideBuilding2 class="size-4" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-base font-medium text-ink-gray-8">{{ __('Everyone on this site') }}</div>
+            <div class="text-sm text-ink-gray-5">{{ __('Anyone with an account here can see this album.') }}</div>
+          </div>
+          <Switch
+            :model-value="Boolean(role(GENERAL))"
+            :disabled="busy === GENERAL"
+            :aria-label="__('Everyone on this site')"
+            @update:model-value="(on: boolean) => setGeneral(GENERAL, on)"
+          />
+        </li>
+        <li class="flex flex-col gap-3 py-2">
+          <div class="flex items-center gap-3">
+            <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
+              <LucideGlobe class="size-4" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="text-base font-medium text-ink-gray-8">{{ __('Anyone with the link') }}</div>
+              <div class="text-sm text-ink-gray-5">{{ __('They can see this album without signing in.') }}</div>
+            </div>
+            <Switch
+              :model-value="Boolean(role(PUBLIC))"
+              :disabled="busy === PUBLIC"
+              :aria-label="__('Anyone with the link')"
+              @update:model-value="(on: boolean) => setGeneral(PUBLIC, on)"
+            />
+          </div>
+          <template v-if="role(PUBLIC)">
+            <ShareLink :link="albumLink(album.name)" />
+            <AlbumLinkSettings v-if="album.access?.owner" :album="album.name" />
+          </template>
+        </li>
+      </ul>
+    </div>
+  </Dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
+import { Avatar, Button, Combobox, Dialog, LoadingIndicator, Select, Switch, toast } from 'frappe-ui'
+import LucideBuilding2 from '~icons/lucide/building-2'
+import LucideGlobe from '~icons/lucide/globe'
+import LucideUsers from '~icons/lucide/users'
+import LucideX from '~icons/lucide/x'
+
+import { api, client } from '@/api'
+import { GENERAL, PUBLIC, type GrantList, groupName, groupPrincipal, nodeGrants } from '@/apps/drive/client/grants'
+import { DRIVE_ROLES } from '@/apps/drive/client/types'
+import { type Album, albumLink } from '../resources/albums'
+import { errorText } from '../resources/drive'
+import { loadAlbums } from '../data/albums'
+import AlbumLinkSettings from './AlbumLinkSettings.vue'
+import ShareLink from './ShareLink.vue'
 
 const props = defineProps<{ album: Album }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ changed: [] }>()
-const dialogs = useDriveDialogs()
 
-watch(
-  open,
-  async (value) => {
-    if (!value || !props.album.node) return
-    const changed = await dialogs.share(props.album.node)
-    open.value = false
-    if (changed) emit('changed')
+const ROLES = [
+  { value: DRIVE_ROLES.read, label: __('Can view'), description: __('See and download the photos') },
+  { value: DRIVE_ROLES.upload, label: __('Can add photos'), description: __('Also add their own photos') },
+  {
+    value: DRIVE_ROLES.edit,
+    label: __('Can edit'),
+    description: __('Also remove photos and rename the album'),
   },
-  { immediate: true },
+]
+const MANAGE = { value: DRIVE_ROLES.manage, label: __('Can manage'), description: __('Also share the album') }
+const rolesFor = (role: number) => (role === DRIVE_ROLES.manage ? [...ROLES, MANAGE] : ROLES)
+const shown = (role: number) =>
+  [DRIVE_ROLES.manage, DRIVE_ROLES.edit, DRIVE_ROLES.upload].find((step) => role >= step) ?? DRIVE_ROLES.read
+
+const grants = computed(() => nodeGrants(String(props.album.node)))
+const list = ref<GrantList | null>(null)
+const busy = ref('')
+const changed = ref(false)
+const newRole = ref<number>(DRIVE_ROLES.read)
+
+const role = (principal: string) =>
+  list.value?.grants.find((grant) => grant.principal === principal && grant.role > 0)?.role ?? 0
+const people = computed(() =>
+  (list.value?.grants ?? [])
+    .filter(
+      (grant) => grant.role > 0 && !grant.principal.startsWith('$LINK') && ![GENERAL, PUBLIC].includes(grant.principal),
+    )
+    .filter((grant) => grant.principal !== list.value?.owner?.id)
+    .map((grant) => {
+      const user = !grant.principal.startsWith('$')
+      return {
+        principal: grant.principal,
+        user,
+        name: user ? grant.person?.full_name || grant.principal : groupName(grant.principal),
+        image: grant.person?.user_image ?? undefined,
+        role: shown(grant.role),
+      }
+    }),
 )
+
+async function load() {
+  try {
+    list.value = await grants.value.list()
+  } catch (error) {
+    toast.error(errorText(error) || __('Could not load who has access. Try again.'))
+    open.value = false
+  }
+}
+
+watch(open, (value) => {
+  if (value) {
+    list.value = null
+    changed.value = false
+    query.value = ''
+    load()
+  } else if (changed.value) {
+    emit('changed')
+    loadAlbums().catch(() => {})
+  }
+})
+
+async function write(principal: string, run: () => Promise<unknown>) {
+  busy.value = principal
+  try {
+    await run()
+    changed.value = true
+  } catch (error) {
+    toast.error(errorText(error) || __('Could not save. Try again.'))
+  }
+  await load()
+  busy.value = ''
+}
+
+const setRole = (principal: string, next: number) => write(principal, () => grants.value.put(principal, { role: next }))
+const remove = (principal: string) => write(principal, () => grants.value.remove(principal))
+const setGeneral = (principal: string, on: boolean) =>
+  write(principal, () =>
+    on ? grants.value.put(principal, { role: DRIVE_ROLES.read }) : grants.value.remove(principal),
+  )
+
+type Person = Awaited<ReturnType<typeof searchPeople>>[number]
+const searchPeople = async (text: string) =>
+  (await client.query(api.suite.people.list, text ? { q: text } : {})).rows
+const query = ref('')
+const found = ref<Person[]>([])
+const searching = ref(false)
+let request = 0
+
+async function search(text: string) {
+  const id = ++request
+  searching.value = true
+  try {
+    const rows = await searchPeople(text)
+    if (id === request) found.value = rows
+  } catch {
+    if (id === request) found.value = []
+  } finally {
+    if (id === request) searching.value = false
+  }
+}
+const searchLater = useDebounceFn(search, 250)
+watch(
+  () => query.value.trim(),
+  (text) => open.value && searchLater(text),
+)
+
+const options = computed(() => {
+  const taken = new Set([list.value?.owner?.id, ...people.value.map((person) => person.principal)])
+  return found.value
+    .map((person) => ({
+      principal: person.kind === 'user' ? person.email : groupPrincipal(person.name),
+      label: person.kind === 'user' ? person.full_name || person.email : person.name,
+      kind: person.kind,
+      image: person.kind === 'user' ? person.user_image : null,
+      description:
+        person.kind === 'user'
+          ? person.email
+          : person.member_count === 1
+            ? __('1 member')
+            : __('{0} members', [person.member_count]),
+    }))
+    .filter((person) => !taken.has(person.principal))
+    .map((person) => ({
+      ...person,
+      type: 'custom' as const,
+      key: person.principal,
+      slot: 'person',
+      onClick: () => add(person.principal, person.kind === 'user'),
+    }))
+})
+
+async function add(principal: string, user: boolean) {
+  query.value = ''
+  await write(principal, () =>
+    grants.value.put(principal, user ? { role: newRole.value, notify: true } : { role: newRole.value }),
+  )
+}
 </script>

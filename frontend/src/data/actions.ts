@@ -14,10 +14,9 @@ import { notifyUploaded } from './uploads'
 
 export async function toggleFavourite(photos: Photo[], value?: boolean) {
   const target = value ?? !photos.every((photo) => photo.is_favourite)
-  await setFavourite(
-    photos.map((photo) => photo.name),
-    target,
-  )
+  const names = photos.map((photo) => photo.name)
+  if (!(await attempt(() => setFavourite(names, target), __('Could not update favourites. Try again.'))))
+    return false
   photos.forEach((photo) => (photo.is_favourite = target ? photo.name : null))
   if (!target && !lightbox.open && activeFeed.value?.feed.method === 'favourites') {
     activeFeed.value.remove(photos.map((photo) => photo.name))
@@ -45,6 +44,7 @@ function removeWithUndo(
   names: string[],
   label: (count: number) => string,
   revert: (names: string[]) => Promise<unknown>,
+  reverted: (count: number) => string,
 ) {
   const feed = activeFeed.value
   const wanted = new Set(names)
@@ -74,7 +74,7 @@ function removeWithUndo(
         notifyUploaded()
         const last = removal.names[removal.names.length - 1]
         if (removal.viewing && removal.feed) openLightbox(removal.feed, last)
-        toast.success(countLabel('Restored', '{0} items restored', removal.names.length))
+        toast.success(reverted(removal.names.length))
       },
     },
   })
@@ -119,6 +119,7 @@ export async function trash(names: string[]) {
     names,
     (count) => countLabel('Moved to trash', '{0} items moved to trash', count),
     restoreNodes,
+    (count) => countLabel('Restored', '{0} items restored', count),
   )
 }
 export async function restore(names: string[]) {
@@ -132,16 +133,17 @@ export async function removeForever(names: string[]) {
   dropFromFeed(names)
   toast.success(countLabel('Deleted forever', '{0} items deleted forever', names.length))
 }
+const backLabel = (count: number) => countLabel('Moved back to photos', '{0} items moved back to photos', count)
+const archivedLabel = (count: number) => countLabel('Archived', '{0} items archived', count)
+const hiddenLabel = (count: number) => countLabel('Hidden', '{0} items hidden', count)
 export async function archive(names: string[], value = true) {
   if (!(await attempt(() => setArchived(names, value), __('Could not update. Try again.')))) return false
   removeWithUndo(
     `archive:${value}`,
     names,
-    (count) =>
-      value
-        ? countLabel('Archived', '{0} items archived', count)
-        : countLabel('Moved back to photos', '{0} items moved back to photos', count),
+    value ? archivedLabel : backLabel,
     (all) => setArchived(all, !value),
+    value ? backLabel : archivedLabel,
   )
 }
 const HIDE_TIP = 'photos-hide-tip'
@@ -155,12 +157,12 @@ export async function hide(names: string[], value = true) {
     (count) =>
       tip
         ? __('Hidden. To see it again, open Hidden and unlock it with your password or a code we email you.')
-        : value
-          ? countLabel('Hidden', '{0} items hidden', count)
-          : countLabel('Moved back to photos', '{0} items moved back to photos', count),
+        : (value ? hiddenLabel : backLabel)(count),
     (all) => setHidden(all, !value),
+    value ? backLabel : hiddenLabel,
   )
 }
+export const downloadLabel = () => (import.meta.env.VITE_NATIVE ? __('Save to phone') : __('Download'))
 export const download = async (photos: Photo[]) => {
   if (!import.meta.env.VITE_NATIVE) {
     if (photos.length === 1) {

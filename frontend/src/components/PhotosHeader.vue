@@ -8,8 +8,19 @@
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
       </div>
       <div v-if="!phone" class="flex items-center gap-1">
-        <Tooltip v-for="action in actions.filter((a) => !a.more)" :key="action.label" :text="action.label">
+        <Tooltip v-for="action in inlineActions" :key="action.label" :text="action.label" :disabled="labelled">
           <Button
+            v-if="labelled"
+            variant="ghost"
+            :loading="busy === action.label"
+            :disabled="busy !== null"
+            @click="run(action)"
+          >
+            <template #prefix><component :is="action.icon" class="size-4" /></template>
+            {{ action.label }}
+          </Button>
+          <Button
+            v-else
             variant="ghost"
             :aria-label="action.label"
             :loading="busy === action.label"
@@ -58,12 +69,15 @@
         >
           <TextInput
             v-model="query"
+            size="md"
             class="w-72"
             autocapitalize="off"
             autocorrect="off"
             :placeholder="__('Search people, places, things, dates')"
+            @keydown.esc="query = ''"
           >
             <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
+            <template v-if="query" #suffix><ClearSearch @click="query = ''" /></template>
           </TextInput>
         </form>
         <Button
@@ -87,14 +101,14 @@
           >
             <template #icon><LucideUpload :class="phone ? 'size-5' : 'size-4'" /></template>
           </Button>
-          <Button class="max-sm:hidden" variant="subtle" @click="pickFiles">
+          <Button class="max-sm:hidden" variant="subtle" size="md" @click="pickFiles">
             <template #prefix><LucideUpload class="size-4" /></template>
             {{ __('Upload') }}
           </Button>
         </template>
         <button
           v-if="account && loggedIn"
-          class="ml-1 rounded-full sm:hidden"
+          class="tap-target ml-1 rounded-full sm:hidden"
           :aria-label="__('Account')"
           @click="accountSheet.open = true"
         >
@@ -122,7 +136,9 @@
       >
         <LoadingIndicator v-if="busy === action.label" class="size-6" />
         <component :is="action.icon" v-else class="size-6 text-ink-gray-7" />
-        <span class="w-full truncate text-center">{{ PHONE_LABELS[action.label] ?? action.label }}</span>
+        <span class="line-clamp-2 w-full text-center leading-tight">
+          {{ PHONE_LABELS[action.label] ?? action.label }}
+        </span>
       </button>
       <button
         v-if="sheetActions.length"
@@ -147,7 +163,10 @@
     icon="lucide-trash-2"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (confirmDelete = false) },
+      { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected },
+    ]"
   />
 </template>
 
@@ -183,11 +202,21 @@ import LucideX from '~icons/lucide/x'
 
 import { fullName, imageURL, useSessionStore } from '@/boot/session'
 import ActionSheet from './ActionSheet.vue'
+import ClearSearch from './ClearSearch.vue'
 import { type Album } from '../resources/albums'
 import { type Photo, getPhotoRow, isVideo, saveToLibrary } from '../resources/photos'
 import { createAnimation } from '../resources/edit'
 import { activeFeed, createStaticFeed } from '../data/feed'
-import { archive, download, hide, removeForever, restore, toggleFavourite, trash } from '../data/actions'
+import {
+  archive,
+  download,
+  downloadLabel,
+  hide,
+  removeForever,
+  restore,
+  toggleFavourite,
+  trash,
+} from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
@@ -276,7 +305,7 @@ const actions = computed<Action[]>(() => {
     keepSelection: true,
     run: (names) => pickAlbumFor(names),
   }
-  const save: Action = { label: __('Download'), icon: LucideDownload, run: () => download(selected()) }
+  const save: Action = { label: downloadLabel(), icon: LucideDownload, run: () => download(selected()) }
   const share: Action = {
     label: __('Share'),
     icon: LucideShare2,
@@ -431,25 +460,29 @@ const actions = computed<Action[]>(() => {
   ]
 })
 
-const moreActions = computed(() =>
-  actions.value
-    .filter((action) => action.more)
-    .map((action) => ({ label: action.label, icon: action.icon, onClick: () => run(action) })),
+const overflow = computed(() => actions.value.filter((action) => action.more))
+const inlineActions = computed(() =>
+  overflow.value.length > 1 ? actions.value.filter((action) => !action.more) : actions.value,
 )
+const moreActions = computed(() =>
+  overflow.value.length > 1
+    ? overflow.value.map((action) => ({ label: action.label, icon: action.icon, onClick: () => run(action) }))
+    : [],
+)
+const wide = useMediaQuery('(min-width: 1280px)')
+const labelled = computed(() => wide.value || inlineActions.value.length <= 3)
 
 const busy = ref<string | null>(null)
 const phone = useMediaQuery('(max-width: 639px)')
 const sheetOpen = ref(false)
 const PHONE_BAR = 4
 const PHONE_LABELS: Record<string, string> = {
-  [__('Add to album')]: __('Album'),
   [__('Move to trash')]: __('Trash'),
   [__('Create movie')]: __('Movie'),
-  [__('Remove from album')]: __('Remove'),
   [__('Use as album cover')]: __('Cover'),
   [__('Save to your photos')]: __('Save'),
 }
-const PHONE_FIRST = [__('Share'), __('Add to album'), __('Download'), __('Move to trash')]
+const PHONE_FIRST = [__('Share'), __('Add to album'), downloadLabel(), __('Move to trash')]
 const phoneOrder = computed(() =>
   [...actions.value].sort((a, b) => {
     const rank = (action: Action) => (PHONE_FIRST.indexOf(action.label) + 1 || 99) + (action.more ? 100 : 0)

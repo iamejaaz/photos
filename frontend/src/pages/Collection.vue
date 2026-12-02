@@ -2,7 +2,7 @@
   <PhotosHeader :title="config.title" :mode="config.mode" :hide-upload="kind !== 'favourites'">
     <template v-if="kind === 'trash'" #title>
       <h1 class="text-lg font-semibold text-ink-gray-9">{{ config.title }}</h1>
-      <span class="hidden text-sm text-ink-gray-5 sm:inline">{{
+      <span v-if="handle.feed.rows.length" class="hidden text-sm text-ink-gray-5 sm:inline">{{
         __('Items are deleted forever after 30 days.')
       }}</span>
     </template>
@@ -19,7 +19,10 @@
     icon="lucide-trash-2"
     theme="red"
     size="sm"
-    :actions="[{ label: __('Empty trash'), variant: 'solid', theme: 'red', onClick: emptyTrash }]"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (confirmEmpty = false) },
+      { label: __('Empty trash'), variant: 'solid', theme: 'red', onClick: emptyTrash },
+    ]"
   />
   <PhotoGrid
     :handle="handle"

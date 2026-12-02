@@ -38,7 +38,7 @@ export function noPeopleText({ scanned = 0, total }: FaceScan, stalled = false) 
       total,
     ])
   if (scanned < total) return __('Looking for faces: {0} of {1} photos checked.', [scanned, total])
-  return __('No one is in enough photos yet. A person shows up once they are in 3 photos.')
+  return __('A person shows up here once their face is found in 3 photos.')
 }
 export const rescanPeople = () => call(`${PEOPLE}.rescan`)
 export const getPerson = (person: string) => call(`${PEOPLE}.person`, { person }) as Promise<Person>

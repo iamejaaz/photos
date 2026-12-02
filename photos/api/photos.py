@@ -66,6 +66,7 @@ def media_query(order=None, **kwargs):
             Metadata.place,
             Metadata.live_video,
             Metadata.motion_photo,
+            Metadata.edited_from,
         )
         .orderby(order or taken, order=Order.desc)
     )
@@ -145,8 +146,32 @@ def _shared_grants():
     )
 
 
+def _relative_dates():
+    from frappe.utils import add_days, add_months, get_first_day, get_first_day_of_week, get_last_day, getdate
+
+    today = getdate()
+    week = get_first_day_of_week(today)
+    last_month = add_months(today, -1)
+    new_year = today.replace(month=1, day=1)
+    return {
+        "today": (today, today),
+        "yesterday": (add_days(today, -1), add_days(today, -1)),
+        "this week": (week, today),
+        "last week": (add_days(week, -7), add_days(week, -1)),
+        "this month": (get_first_day(today), today),
+        "last month": (get_first_day(last_month), get_last_day(last_month)),
+        "this year": (new_year, today),
+        "last year": (new_year.replace(year=today.year - 1), add_days(new_year, -1)),
+    }
+
+
 def _apply_search(query, search):
     search = (search or "").lower()
+    for phrase, (first, last) in _relative_dates().items():
+        pattern = rf"\b{phrase}\b"
+        if re.search(pattern, search):
+            query = query.where(taken >= first).where(taken < frappe.utils.add_days(last, 1))
+            search = re.sub(pattern, " ", search)
     for person, name in frappe.get_all(
         "Photo Person",
         filters={"owner": frappe.session.user, "person_name": ["is", "set"]},
@@ -418,6 +443,24 @@ def months():
         .orderby(Year(taken), order=Order.desc)
         .orderby(Month(taken), order=Order.desc)
         .run(as_dict=True)
+    )
+
+
+@frappe.whitelist()
+def scan_pending():
+    from photos.smart import things
+
+    waiting = Metadata.name.isnull()
+    if clip.available():
+        waiting = waiting | (fn.Coalesce(Metadata.embedded, 0) == 0)
+    if things.available():
+        waiting = waiting | (fn.Coalesce(Metadata.things_scanned, 0) == 0)
+    return (
+        media_base(shared=False, archived=None)
+        .where(waiting)
+        .where(Node.creation > frappe.utils.add_days(frappe.utils.now_datetime(), -1))
+        .select(fn.Count("*"))
+        .run()[0][0]
     )
 
 

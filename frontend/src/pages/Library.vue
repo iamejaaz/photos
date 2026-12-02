@@ -75,9 +75,10 @@
 </template>
 
 <script setup lang="ts">
-import type { Component } from 'vue'
+import { computed, type Component } from 'vue'
 import { usePageMeta } from 'frappe-ui'
 import LucideArchive from '~icons/lucide/archive'
+import LucideCloudCheck from '~icons/lucide/cloud-check'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideCopy from '~icons/lucide/copy'
 import LucideEyeOff from '~icons/lucide/eye-off'
@@ -87,7 +88,6 @@ import LucideHistory from '~icons/lucide/history'
 import LucideImages from '~icons/lucide/images'
 import LucidePlus from '~icons/lucide/plus'
 import LucideSettings from '~icons/lucide/settings'
-import LucideSmartphone from '~icons/lucide/smartphone'
 import LucideStar from '~icons/lucide/star'
 import LucideTrash2 from '~icons/lucide/trash-2'
 import LucideUsers from '~icons/lucide/users'
@@ -95,6 +95,7 @@ import LucideUsers from '~icons/lucide/users'
 import { appPageMeta } from '@/platform/page-meta'
 import ListRow from '../components/ListRow.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
+import { useBackupOn } from '../composables/useBackupOn'
 import { thumbnailUrl } from '../resources/media'
 import { albums, albumsLoaded, loadAlbums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
@@ -116,11 +117,16 @@ const shortcuts = [
   { label: __('Duplicates'), icon: LucideCopy, route: 'photos-duplicates', needsMedia: true },
 ]
 
-const actions: { label: string; icon: Component; route?: string; onClick?: () => void }[] = [
+const backingUp = useBackupOn()
+
+const actions = computed<{ label: string; icon: Component; route?: string; onClick?: () => void }[]>(() => [
   ...(native
     ? [
-        { label: __('Back up this phone'), icon: LucideCloudUpload, onClick: () => openSettings('backup') },
-        { label: __('Free up space'), icon: LucideSmartphone, onClick: () => openSettings('backup') },
+        {
+          label: backingUp.value ? __('Backup is on') : __('Back up this phone'),
+          icon: backingUp.value ? LucideCloudCheck : LucideCloudUpload,
+          onClick: () => openSettings('backup'),
+        },
       ]
     : []),
   { label: __('Share your library'), icon: LucideUsers, onClick: () => (libraryShare.open = true) },
@@ -130,7 +136,7 @@ const actions: { label: string; icon: Component; route?: string; onClick?: () =>
     onClick: () => openSettings('import'),
   },
   { label: __('Settings'), icon: LucideSettings, onClick: () => openSettings() },
-]
+])
 
 usePageMeta(() => appPageMeta(__('Library'), 'Photos'))
 </script>

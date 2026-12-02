@@ -4,7 +4,7 @@ import { addToAlbum } from '../resources/albums'
 import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
 import { uploadFile } from '../resources/drive'
 
-export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped'
+export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled'
 export interface UploadItem {
   name: string
   size: number
@@ -21,9 +21,11 @@ export const upload = reactive({
   items: [] as UploadItem[],
   open: false,
 })
-const uploadListeners = new Set<(fresh: boolean) => void>()
-export const notifyUploaded = (fresh = false) => uploadListeners.forEach((fn) => fn(fresh))
-export const onUploaded = (fn: (fresh: boolean) => void) => {
+type UploadListener = (fresh: boolean, names: string[]) => void
+const uploadListeners = new Set<UploadListener>()
+export const notifyUploaded = (fresh = false, names: string[] = []) =>
+  uploadListeners.forEach((fn) => fn(fresh, names))
+export const onUploaded = (fn: UploadListener) => {
   uploadListeners.add(fn)
   return () => uploadListeners.delete(fn)
 }
@@ -41,6 +43,7 @@ interface Batch {
 }
 const queue: Task[] = []
 const failedTasks: Task[] = []
+const uploadedNames: string[] = []
 const HASH_LIMIT = 200 * 1024 * 1024
 
 async function knownUploads(files: File[]) {
@@ -62,6 +65,7 @@ async function knownUploads(files: File[]) {
 let refreshed = 0
 let running = false
 let preparing = 0
+let cancels = 0
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   const media = files.filter((file) => /^(image|video)\//.test(file.type))
@@ -72,6 +76,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
+    uploadedNames.length = 0
   }
   upload.open = true
   preparing++
@@ -79,12 +84,14 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   const items = media.map((file) => reactive<UploadItem>({ name: file.name, size: file.size, status: 'waiting' }))
   upload.items.push(...items)
   upload.total += media.length
+  const started = cancels
   const existing = await knownUploads(media).catch(() => new Set<string>())
+  const stopped = started !== cancels
   const tasks = media
     .map((file, index) => ({ file, item: items[index], album }))
     .filter(({ item }, index) => {
-      if (!existing.has(String(index))) return true
-      item.status = 'skipped'
+      if (!stopped && !existing.has(String(index))) return true
+      item.status = stopped ? 'cancelled' : 'skipped'
       return false
     })
   upload.totalBytes += tasks.reduce((sum, { file }) => sum + file.size, 0)
@@ -102,7 +109,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
 async function run() {
   running = true
   upload.preparing = false
-  refreshed = Date.now()
+  refreshed = 0
   try {
     const folder = await getUploadFolder()
     let task: Task | undefined
@@ -114,6 +121,7 @@ async function run() {
         const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded))
         if (name) {
           batch.names.push(name)
+          uploadedNames.push(name)
           if (album) await addToAlbum(album, [name])
         }
         item.status = 'done'
@@ -126,7 +134,7 @@ async function run() {
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()
-        notifyUploaded(true)
+        notifyUploaded()
       }
     }
   } finally {
@@ -147,6 +155,15 @@ function fail(task: Task, error?: string) {
   failedTasks.push(task)
 }
 
+export function cancelUpload() {
+  cancels++
+  for (const task of queue.splice(0)) {
+    task.item.status = 'cancelled'
+    upload.totalBytes -= task.file.size
+    if (!--task.batch.left) task.batch.finish(task.batch.names)
+  }
+}
+
 export function retryFailed() {
   const tasks = failedTasks.splice(0)
   if (!tasks.length) return
@@ -164,7 +181,10 @@ export function retryFailed() {
 function finish() {
   upload.active = false
   upload.preparing = false
-  notifyUploaded(upload.items.some((item) => item.status === 'done'))
+  notifyUploaded(
+    upload.items.some((item) => item.status === 'done'),
+    [...uploadedNames],
+  )
 }
 
 export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif'

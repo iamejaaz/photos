@@ -27,7 +27,7 @@
     </template>
     <template #actions>
       <Button
-        v-if="album?.access?.write"
+        v-if="album?.access?.write && (handle.feed.rows.length || !handle.feed.loaded)"
         :variant="found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
@@ -46,7 +46,7 @@
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
-        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found"
+        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found && !single"
         variant="subtle"
         :loading="finding"
         @click="startFindMe"
@@ -68,7 +68,7 @@
         <template v-if="!phone">{{ __('Share') }}</template>
       </Button>
       <Button
-        v-if="album"
+        v-if="album && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Activity')"
@@ -78,7 +78,7 @@
         <template #icon><LucideMessageCircle class="size-4" /></template>
       </Button>
       <Button
-        v-if="handle.feed.rows.length"
+        v-if="handle.feed.rows.length && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Slideshow')"
@@ -136,6 +136,9 @@
     <div class="min-w-0 flex-1">
       <div v-if="album.count && !found" class="px-4 pt-3 text-base text-ink-gray-5 sm:px-5">
         {{ albumSpan }}
+        <span v-if="!album.access?.owner && album.owner_name" class="sm:hidden">
+          · {{ __('by {0}', [album.owner_name]) }}
+        </span>
       </div>
       <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
         <span class="flex-1 text-base font-medium text-ink-gray-8">
@@ -143,7 +146,7 @@
         </span>
         <Button v-if="foundByFace" variant="ghost" @click="takeSelfie">{{ __('Not you? Take a selfie') }}</Button>
         <Button v-if="album?.access?.download" variant="solid" @click="downloadFound">
-          {{ __('Download these') }}
+          {{ native ? __('Save these to phone') : __('Download these') }}
         </Button>
         <Button variant="subtle" @click="showAll">{{ __('Show all') }}</Button>
       </div>
@@ -180,12 +183,6 @@
     :album="album"
     @saved="(handle.reload(), refresh())"
   />
-  <AlbumLinkDialog
-    v-if="album?.access?.owner"
-    v-model="linkSettings"
-    :album="props.album"
-    @share="((linkSettings = false), (sharing = true))"
-  />
   <Dialog
     v-model:open="askingName"
     :title="__('Add your photos')"
@@ -202,7 +199,7 @@
     v-model:open="renaming"
     :title="__('Rename album')"
     size="sm"
-    :actions="[{ label: __('Save'), variant: 'solid', onClick: saveTitle }]"
+    :actions="[{ label: __('Save'), variant: 'solid', disabled: !title.trim(), onClick: saveTitle }]"
   >
     <TextInput v-model="title" autofocus @keydown.enter="saveTitle" />
   </Dialog>
@@ -216,11 +213,8 @@
   >
     <div class="flex flex-col gap-3">
       <div class="text-base text-ink-gray-6">
-        {{
-          trashPhotos
-            ? __('People you shared it with lose access. Photos you added move to trash.')
-            : __('People you shared it with lose access. The photos stay in your library.')
-        }}
+        <template v-if="album?.shared">{{ __('People you shared it with lose access.') }}</template>
+        {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
       </div>
       <Checkbox v-model="trashPhotos" :label="__('Also move the photos to trash')" />
     </div>
@@ -229,7 +223,7 @@
 
 <script setup lang="ts">
 import { errorText } from '../resources/drive'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
@@ -250,7 +244,6 @@ import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideDownload from '~icons/lucide/download'
 import LucideEllipsis from '~icons/lucide/ellipsis'
 import LucideImagePlus from '~icons/lucide/image-plus'
-import LucideLink from '~icons/lucide/link'
 import LucideLogOut from '~icons/lucide/log-out'
 import LucideMessageCircle from '~icons/lucide/message-circle'
 import LucidePencil from '~icons/lucide/pencil'
@@ -266,9 +259,9 @@ import { readString, writeString } from '@/utils/localStorage'
 import {
   ALBUM_PHOTOS,
   type Album,
+  addToAlbum,
   albumGate,
   collectUpload,
-  deleteAlbum,
   findMe,
   getAlbum,
   getAlbumFiles,
@@ -284,7 +277,6 @@ import ActionSheet, { type SheetOption } from '../components/ActionSheet.vue'
 import ActivityPanel from '../components/ActivityPanel.vue'
 import SelfieCamera from '../components/SelfieCamera.vue'
 import AddPhotosDialog from '../components/AddPhotosDialog.vue'
-import AlbumLinkDialog from '../components/AlbumLinkDialog.vue'
 import AutoPeopleDialog from '../components/AutoPeopleDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
@@ -293,13 +285,14 @@ import ShareAlbumDialog from '../components/ShareAlbumDialog.vue'
 import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
-import { loadAlbums } from '../data/albums'
+import { deleteAlbumWithUndo, loadAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
 import { itemCount } from '../utils'
 
 const props = defineProps<{ album: string }>()
+const native = Boolean(import.meta.env.VITE_NATIVE)
 const router = useRouter()
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 
@@ -335,6 +328,16 @@ const albumSpan = computed(() => {
   const range = from && to && from !== to ? __('{0} to {1}', [from, to]) : to || from
   return range ? `${itemCount(album.value.count)} · ${range}` : itemCount(album.value.count)
 })
+
+const single = computed(() => Boolean(album.value?.is_link && album.value.count === 1))
+const stopSingle = watch(
+  () => single.value && handle.feed.rows.length === 1 && handle.feed.rows[0].name,
+  (name) => {
+    if (!name) return
+    openLightbox(handle, name)
+    stopSingle()
+  },
+)
 
 const camera = ref(false)
 const touchScreen = useMediaQuery('(pointer: coarse)')
@@ -443,7 +446,7 @@ const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
   const items: SheetOption[] = []
-  if (phone.value) {
+  if (phone.value && !single.value) {
     items.push({
       label: __('Activity'),
       icon: LucideMessageCircle,
@@ -453,7 +456,11 @@ const menu = computed(() => {
       items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
   if (album.value?.count && access.download)
-    items.push({ label: __('Download album'), icon: LucideDownload, onClick: downloadAll })
+    items.push({
+      label: native ? __('Save album to phone') : __('Download album'),
+      icon: LucideDownload,
+      onClick: downloadAll,
+    })
   if (access.write)
     items.push({
       label: __('Rename'),
@@ -468,12 +475,6 @@ const menu = computed(() => {
       label: __('Auto-add people'),
       icon: LucideUsersRound,
       onClick: () => (autoPeople.value = true),
-    })
-  if (access.owner)
-    items.push({
-      label: __('Link settings'),
-      icon: LucideLink,
-      onClick: () => (linkSettings.value = true),
     })
   if (access.owner)
     items.push({ label: __('Delete album'), icon: LucideTrash2, onClick: () => (deleting.value = true) })
@@ -491,7 +492,6 @@ const gate = ref<'locked' | 'expired' | 'missing' | null>(null)
 const password = ref('')
 const passwordError = ref('')
 const unlocking = ref(false)
-const linkSettings = ref(false)
 const autoPeople = ref(false)
 const askingName = ref(false)
 const guestName = ref(readString('photos-guest-name'))
@@ -546,18 +546,27 @@ function slideshow() {
   openLightbox(handle, handle.feed.rows[0].name, true)
 }
 
+const saving = ref(false)
+
 async function saveTitle() {
-  if (!title.value.trim()) return
-  await renameAlbum(props.album, title.value)
+  if (!title.value.trim() || saving.value) return
+  saving.value = true
+  try {
+    await renameAlbum(props.album, title.value)
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not rename the album. Try again.'))
+  } finally {
+    saving.value = false
+  }
   renaming.value = false
   await refresh()
   loadAlbums()
 }
 
-async function remove() {
-  await deleteAlbum(props.album, trashPhotos.value)
-  await loadAlbums()
-  toast.success(trashPhotos.value ? __('Album deleted and photos moved to trash') : __('Album deleted'))
+function remove() {
+  if (!album.value) return
+  deleteAlbumWithUndo(album.value, trashPhotos.value)
+  deleting.value = false
   router.push({ name: 'photos-albums' })
 }
 
@@ -576,8 +585,22 @@ async function removeItems(files: string[]) {
   }
   handle.remove(files)
   clearSelection()
-  toast.success(__('Removed from album'))
+  toast.success(files.length === 1 ? __('Removed from album') : __('{0} items removed from album', [files.length]), {
+    duration: 8000,
+    action: { label: __('Undo'), onClick: () => putBack(files) },
+  })
   refresh()
+}
+
+async function putBack(files: string[]) {
+  try {
+    await addToAlbum(props.album, files)
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not undo. Try again.'))
+  }
+  await handle.refresh()
+  refresh()
+  toast.success(files.length === 1 ? __('Put back in the album') : __('{0} items put back in the album', [files.length]))
 }
 
 async function useAsCover(file: string) {

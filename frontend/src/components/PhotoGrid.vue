@@ -37,6 +37,7 @@
             >
               <SelectCheck :selected="isGroupSelected(group)" />
             </button>
+            <LoadingIndicator v-if="group.key === UNREAD" class="mr-1.5 size-3.5 text-ink-gray-5" />
             <span class="text-sm font-medium text-ink-gray-7">{{ group.label }}</span>
           </div>
           <div
@@ -108,10 +109,15 @@
                 >
                   {{ badge(tile.photo) }}
                 </span>
-                <LucideStar
-                  v-if="tile.photo.is_favourite"
-                  class="absolute bottom-2 left-2 size-4 fill-white text-white drop-shadow"
-                />
+                <div class="absolute bottom-2 left-2 flex items-center gap-1.5 text-white drop-shadow">
+                  <LucideStar v-if="tile.photo.is_favourite" class="size-4 fill-white" />
+                  <LucideSlidersHorizontal
+                    v-if="tile.photo.edited_from"
+                    class="size-4"
+                    role="img"
+                    :aria-label="__('Edited')"
+                  />
+                </div>
               </div>
               <div
                 class="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/40 to-transparent transition-opacity"
@@ -183,12 +189,13 @@ import {
 import { useResizeObserver } from '@vueuse/core'
 import { Button, LoadingIndicator, shellScrollContainer } from 'frappe-ui'
 import LucidePlay from '~icons/lucide/play'
+import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'
 
 import { type Photo, isVideo } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import SelectCheck from './SelectCheck.vue'
-import { dayGroups } from '../utils'
+import { UNREAD, dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
