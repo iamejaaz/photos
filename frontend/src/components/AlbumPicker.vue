@@ -1,5 +1,5 @@
 <template>
-  <Dialog v-model:open="albumPicker.open" :title="heading" size="sm">
+  <Dialog v-model:open="albumPicker.open" :title="heading" size="sm" :position="phone ? 'top' : 'center'">
     <div class="-mx-2 flex max-h-80 flex-col overflow-y-auto">
       <NewAlbumForm
         v-model="title"
@@ -42,6 +42,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useMediaQuery } from '@vueuse/core'
 import { Dialog, LoadingIndicator, toast } from 'frappe-ui'
 
 import { addToAlbum, createAlbum } from '../resources/albums'
@@ -54,6 +55,7 @@ import NewAlbumForm from './NewAlbumForm.vue'
 
 const router = useRouter()
 const title = ref('')
+const phone = useMediaQuery('(max-width: 639px)')
 const targets = computed(() =>
   albumPicker.create ? [] : [...albums.value, ...sharedAlbums.value.filter((album) => album.access?.write)],
 )
