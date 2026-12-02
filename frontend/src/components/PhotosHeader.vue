@@ -218,6 +218,7 @@ import {
   trash,
 } from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
+import { rememberSearch } from '../data/search'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
 import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
@@ -512,7 +513,10 @@ async function deleteSelected() {
 }
 
 function search() {
-  if (query.value.trim()) router.push({ name: 'photos-search', query: { q: query.value.trim() } })
+  const term = query.value.trim()
+  if (!term) return
+  rememberSearch(term)
+  router.push({ name: 'photos-search', query: { q: term } })
 }
 
 const pickFiles = () => pickAndUpload(props.album?.name)
