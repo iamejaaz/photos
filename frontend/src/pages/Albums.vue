@@ -171,13 +171,8 @@
       }}
     </div>
   </Dialog>
-  <Dialog
-    v-model:open="creating"
-    :title="__('New album')"
-    size="sm"
-    :actions="[{ label: __('Create'), variant: 'solid', disabled: !title.trim(), onClick: create }]"
-  >
-    <TextInput v-model="title" :placeholder="__('Album title')" autofocus @keydown.enter="create" />
+  <Dialog v-model:open="creating" :title="__('New album')" size="sm">
+    <NewAlbumForm v-model="title" :busy="saving" autofocus @create="create" />
   </Dialog>
 </template>
 
@@ -185,7 +180,7 @@
 import { computed, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRoute, useRouter } from 'vue-router'
-import { Button, Dialog, Dropdown, LoadingIndicator, TextInput, toast, usePageMeta } from 'frappe-ui'
+import { Button, Dialog, Dropdown, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
 import LucideArrowUpDown from '~icons/lucide/arrow-up-down'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucideGlobe from '~icons/lucide/globe'
@@ -199,6 +194,7 @@ import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '
 import { thumbnailUrl } from '../resources/media'
 import { errorText } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
+import NewAlbumForm from '../components/NewAlbumForm.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { albums, albumsStatus, loadAlbums, sharedAlbums, sharedLibraries } from '../data/albums'
 import { markSharingSeen } from '../data/prefs'
