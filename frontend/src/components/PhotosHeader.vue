@@ -323,7 +323,7 @@ const actions = computed<Action[]>(() => {
   const favourite: Action = {
     label: __('Favourite'),
     icon: LucideStar,
-    run: () => toggleFavourite(selected()),
+    run: () => toggleFavourite(selected(), undefined, true),
   }
   const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
   const movie: Action = {

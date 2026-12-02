@@ -12,15 +12,33 @@ import { lightbox, openLightbox } from './viewer'
 import { selection } from './selection'
 import { notifyUploaded } from './uploads'
 
-export async function toggleFavourite(photos: Photo[], value?: boolean) {
+export async function toggleFavourite(photos: Photo[], value?: boolean, announce = false) {
   const target = value ?? !photos.every((photo) => photo.is_favourite)
-  const names = photos.map((photo) => photo.name)
+  const changed = photos.filter((photo) => Boolean(photo.is_favourite) !== target)
+  const names = changed.map((photo) => photo.name)
   if (!(await attempt(() => setFavourite(names, target), __('Could not update favourites. Try again.'))))
     return false
-  photos.forEach((photo) => (photo.is_favourite = target ? photo.name : null))
-  if (!target && !lightbox.open && activeFeed.value?.feed.method === 'favourites') {
-    activeFeed.value.remove(photos.map((photo) => photo.name))
-  }
+  changed.forEach((photo) => (photo.is_favourite = target ? photo.name : null))
+  const feed = activeFeed.value
+  const listed = !lightbox.open && feed?.feed.method === 'favourites'
+  if (!target && listed) feed?.remove(names)
+  if (!announce) return
+  const added = (count: number) => countLabel('Added to favourites', '{0} items added to favourites', count)
+  const removed = (count: number) =>
+    countLabel('Removed from favourites', '{0} items removed from favourites', count)
+  toast.success((target ? added : removed)(names.length), {
+    id: UNDO_TOAST,
+    duration: 8000,
+    action: {
+      label: __('Undo'),
+      onClick: async () => {
+        toast.dismiss(UNDO_TOAST)
+        if ((await toggleFavourite(changed, !target)) === false) return
+        if (listed) feed?.refresh()
+        toast.success((target ? removed : added)(names.length))
+      },
+    },
+  })
 }
 function dropFromFeed(names: string[]) {
   activeFeed.value?.remove(names)
