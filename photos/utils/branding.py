@@ -1,6 +1,7 @@
 from urllib.parse import parse_qs, urlparse
 
 import frappe
+from frappe.apps import get_default_path
 
 AUTHORIZE_PATH = "/api/method/frappe.integrations.oauth2.authorize"
 
@@ -9,7 +10,7 @@ def brand_login_page(context):
     if getattr(frappe.local, "path", None) != "login":
         return
     redirect_to = frappe.form_dict.get("redirect-to")
-    ours = _for_photos(redirect_to) if redirect_to else frappe.get_system_settings("default_app") == "photos"
+    ours = _for_photos(redirect_to) if redirect_to else get_default_path() == "/photos"
     if ours:
         return {
             "logo": "/assets/photos/images/login-logo.svg",
