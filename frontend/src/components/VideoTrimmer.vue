@@ -1,8 +1,13 @@
 <template>
   <Teleport to="body">
-    <div v-if="photo" class="fixed inset-0 z-[60] flex flex-col bg-black text-white">
+    <div v-if="photo" ref="root" class="fixed inset-0 z-[60] flex flex-col bg-black text-white">
       <div class="flex items-center justify-between p-3">
-        <button class="trim-button" :aria-label="__('Cancel')" @click="emit('close')">
+        <button
+          class="trim-button disabled:opacity-40"
+          :aria-label="__('Cancel')"
+          :disabled="saving"
+          @click="requestClose"
+        >
           <LucideX class="size-5" />
         </button>
         <button
@@ -159,13 +164,23 @@
           </button>
         </div>
       </div>
+      <Dialog
+        v-model:open="confirmDiscard"
+        :title="__('Discard edits?')"
+        :message="__('Your changes to this video will be lost.')"
+        size="sm"
+        :actions="[
+          { label: __('Keep editing'), onClick: () => (confirmDiscard = false) },
+          { label: __('Discard'), variant: 'solid', theme: 'red', onClick: discard },
+        ]"
+      />
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { LoadingIndicator, toast } from 'frappe-ui'
+import { Dialog, LoadingIndicator, providePortalTarget, toast, useKeyboardShortcut } from 'frappe-ui'
 import LucideChevronLeft from '~icons/lucide/chevron-left'
 import LucideChevronRight from '~icons/lucide/chevron-right'
 import LucidePause from '~icons/lucide/pause'
@@ -198,6 +213,9 @@ const MIN_LENGTH = 0.5
 const MIN_PART = 0.3
 const FRAME_COUNT = 8
 
+const root = ref<HTMLElement>()
+providePortalTarget(root)
+const confirmDiscard = ref(false)
 const video = ref<HTMLVideoElement>()
 const savingFrame = ref(false)
 const track = ref<HTMLElement>()
@@ -258,10 +276,25 @@ const canRemove = computed(() => {
   return length.value - inside >= MIN_LENGTH
 })
 
-useBackClose(
-  () => Boolean(props.photo),
-  () => emit('close'),
-)
+function requestClose() {
+  if (saving.value) return
+  if (changed.value || history.value.length) confirmDiscard.value = true
+  else emit('close')
+}
+
+function discard() {
+  confirmDiscard.value = false
+  emit('close')
+}
+
+useBackClose(() => Boolean(props.photo), requestClose)
+useKeyboardShortcut({
+  combo: 'Escape',
+  description: __('Close the trimmer'),
+  group: __('Viewer'),
+  enabled: () => Boolean(props.photo),
+  handler: requestClose,
+})
 
 watch(
   () => props.photo?.name,
@@ -269,6 +302,7 @@ watch(
     duration.value = 0
     current.value = 0
     playing.value = false
+    confirmDiscard.value = false
     muted.value = false
     cuts.value = []
     removed.value = new Set()
