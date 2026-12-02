@@ -33,6 +33,10 @@ body {
   margin: 0;
 }
 
+.dialog-scroll-container:not(.pointer-events-none) {
+  pointer-events: auto;
+}
+
 html.native {
   --inset-top: env(safe-area-inset-top, 0px);
   --inset-right: env(safe-area-inset-right, 0px);
