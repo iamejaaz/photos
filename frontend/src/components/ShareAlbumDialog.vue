@@ -35,6 +35,19 @@
               </span>
             </div>
           </template>
+          <template #item-link="{ item }">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <span
+                class="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6"
+              >
+                <LucideGlobe class="size-4" />
+              </span>
+              <span class="min-w-0">
+                <span class="block truncate text-ink-gray-8">{{ item.label }}</span>
+                <span class="block text-p-sm text-ink-gray-5">{{ item.description }}</span>
+              </span>
+            </div>
+          </template>
         </Combobox>
         <Select
           v-if="roles.length > 1"
@@ -235,6 +248,7 @@ const searchPeople = async (text: string) =>
 const query = ref('')
 const found = ref<Person[]>([])
 const searching = ref(false)
+const searched = ref('')
 let request = 0
 
 async function search(text: string) {
@@ -242,7 +256,10 @@ async function search(text: string) {
   searching.value = true
   try {
     const rows = await searchPeople(text)
-    if (id === request && query.value.trim().length >= MIN_QUERY) found.value = rows
+    if (id === request && query.value.trim().length >= MIN_QUERY) {
+      found.value = rows
+      searched.value = text
+    }
   } catch {
     if (id === request) found.value = []
   } finally {
@@ -261,11 +278,32 @@ watch(
     searching.value = false
   },
 )
-const emptyText = computed(() =>
-  query.value.trim().length < MIN_QUERY ? __('Type a name or email to find people') : __('No one found'),
-)
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+const noAccount = computed(() => {
+  const text = query.value.trim()
+  return EMAIL.test(text) && searched.value === text && !found.value.length ? text : ''
+})
+const emptyText = computed(() => {
+  if (query.value.trim().length < MIN_QUERY) return __('Type a name or email to find people')
+  if (noAccount.value)
+    return __('{0} has no account here. They need to sign up before you can share with them.', [noAccount.value])
+  return __('No one found')
+})
 
 const options = computed(() => {
+  if (noAccount.value && !props.library)
+    return [
+      {
+        type: 'custom' as const,
+        key: 'link',
+        slot: 'link',
+        label: __('{0} has no account here', [noAccount.value]),
+        description: role(PUBLIC)
+          ? __('Copy the link below and send it to them.')
+          : __('Turn on Anyone with the link and send them the link.'),
+        onClick: shareByLink,
+      },
+    ]
   const taken = new Set([list.value?.owner?.id, ...people.value.map((person) => person.principal)])
   return found.value
     .map((person) => ({
@@ -289,6 +327,11 @@ const options = computed(() => {
       onClick: () => add(person.principal, person.kind === 'user'),
     }))
 })
+
+async function shareByLink() {
+  query.value = ''
+  if (!role(PUBLIC)) await setGeneral(PUBLIC, true)
+}
 
 async function add(principal: string, user: boolean) {
   query.value = ''
