@@ -1,6 +1,7 @@
 <template>
   <div
     v-if="availableUpdate && !dismissed"
+    ref="banner"
     class="fixed inset-x-3 bottom-24 z-30 flex items-center gap-3 rounded-8 bg-surface-base p-3 shadow-xl ring-1 ring-black/5"
     role="note"
   >
@@ -34,10 +35,13 @@ import LucideX from '~icons/lucide/x'
 import { readString, writeString } from '@/utils/localStorage'
 import photosLogo from '../assets/photos.svg'
 import { availableUpdate, checkForUpdate, installUpdate, updateProgress } from '../data/appUpdate'
+import { useBottomBar } from '../data/bottomBar'
 
 const SKIPPED = 'photos-update-skipped'
 
 const skipped = ref(readString(SKIPPED, ''))
+const banner = ref<HTMLElement>()
+useBottomBar(banner)
 const dismissed = computed(() => skipped.value === String(availableUpdate.value?.version_code))
 
 checkForUpdate()
