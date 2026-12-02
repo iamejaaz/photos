@@ -174,6 +174,7 @@ import { markEdited } from '../resources/edit'
 import { addToAlbum } from '../resources/albums'
 import { uploadFile } from '../resources/drive'
 import { useBackClose } from '../composables/useBackClose'
+import { applyFilter } from '../data/canvasFilter'
 
 const props = defineProps<{ photo: Photo | null; folder?: string | null; album?: string | null }>()
 const emit = defineEmits<{ close: []; saved: [name: string] }>()
@@ -297,7 +298,6 @@ function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean, fi
   whole.width = Math.round(full.width * scale)
   whole.height = Math.round(full.height * scale)
   const wctx = whole.getContext('2d')!
-  wctx.filter = cssFilter(filter)
   wctx.translate(whole.width / 2, whole.height / 2)
   wctx.rotate((state.rotation * Math.PI) / 180)
   if (state.flip) wctx.scale(-1, 1)
@@ -324,6 +324,7 @@ function render(target: HTMLCanvasElement, maxSide: number, cropped: boolean, fi
       target.width,
       target.height,
     )
+  applyFilter(target, cssFilter(filter))
 }
 
 function setRatio(ratio: number) {
