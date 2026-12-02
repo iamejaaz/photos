@@ -14,6 +14,7 @@ export type PhotosShellPlugin = {
   captureScreen(): Promise<{ dataUrl: string }>
   setLandscape(options: { landscape: boolean }): Promise<void>
   setDarkWindow(options: { dark: boolean }): Promise<void>
+  setTheme(options: { mode: 'light' | 'dark' | 'automatic' }): Promise<void>
   installUpdate(options: { url: string }): Promise<{ needsPermission?: boolean }>
   movieProgress(options: MovieProgress): Promise<void>
   addListener(

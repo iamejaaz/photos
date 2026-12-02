@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -16,7 +17,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
-import android.util.TypedValue;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.Window;
@@ -24,6 +24,8 @@ import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -270,9 +272,34 @@ public class PhotosShellPlugin extends Plugin {
     }
 
     static void paintWindow(Activity activity) {
-        TypedValue themed = new TypedValue();
-        activity.getTheme().resolveAttribute(android.R.attr.windowBackground, themed, true);
-        activity.getWindow().getDecorView().setBackgroundColor(darkWindow ? Color.BLACK : themed.data);
+        boolean night = night(activity);
+        Window window = activity.getWindow();
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(window, window.getDecorView());
+        bars.setAppearanceLightStatusBars(!night && !darkWindow);
+        bars.setAppearanceLightNavigationBars(!night && !darkWindow);
+        int surface = ContextCompat.getColor(activity, night ? R.color.app_surface_dark : R.color.app_surface_light);
+        window.getDecorView().setBackgroundColor(darkWindow ? Color.BLACK : surface);
+    }
+
+    private static final String PREFS = "shell";
+    private static final String THEME = "theme";
+
+    private static boolean night(Activity activity) {
+        String theme = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(THEME, "automatic");
+        if ("dark".equals(theme)) return true;
+        if ("light".equals(theme)) return false;
+        int mode = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    @PluginMethod
+    public void setTheme(PluginCall call) {
+        String mode = call.getString("mode", "automatic");
+        getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(THEME, mode).apply();
+        getActivity().runOnUiThread(() -> {
+            paintWindow(getActivity());
+            call.resolve();
+        });
     }
 
     @PluginMethod

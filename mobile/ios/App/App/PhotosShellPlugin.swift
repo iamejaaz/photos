@@ -17,6 +17,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "confirmScreenLock", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureScreen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setLandscape", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "movieProgress", returnType: CAPPluginReturnPromise),
     ]
 
@@ -103,6 +104,24 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
                     UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: AppDelegate.orientations)
                 )
             }
+            call.resolve()
+        }
+    }
+
+    private static let themeKey = "theme"
+
+    static var interfaceStyle: UIUserInterfaceStyle {
+        switch UserDefaults.standard.string(forKey: themeKey) {
+        case "dark": return .dark
+        case "light": return .light
+        default: return .unspecified
+        }
+    }
+
+    @objc func setTheme(_ call: CAPPluginCall) {
+        UserDefaults.standard.set(call.getString("mode"), forKey: Self.themeKey)
+        DispatchQueue.main.async {
+            self.bridge?.viewController?.view.window?.overrideUserInterfaceStyle = Self.interfaceStyle
             call.resolve()
         }
     }
