@@ -35,7 +35,7 @@
               </button>
             </Tooltip>
             <button
-              v-if="inDrive"
+              v-if="inDrive && photo.write"
               class="flex lightbox-button lightbox-label max-sm:hidden"
               @click="openShare([photo.name])"
             >
@@ -43,7 +43,7 @@
               <span class="text-sm">{{ __('Share') }}</span>
             </button>
             <button
-              v-if="inDrive"
+              v-if="inDrive && photo.write"
               class="flex lightbox-button lightbox-label max-sm:hidden"
               @click="editing = true"
             >
@@ -245,11 +245,11 @@
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
         >
-          <button v-if="inDrive" class="viewer-action" @click="openShare([photo.name])">
+          <button v-if="inDrive && photo.write" class="viewer-action" @click="openShare([photo.name])">
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive" class="viewer-action" @click="editing = true">
+          <button v-if="inDrive && photo.write" class="viewer-action" @click="editing = true">
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>

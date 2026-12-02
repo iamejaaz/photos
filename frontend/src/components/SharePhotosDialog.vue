@@ -77,6 +77,7 @@ async function createLink() {
       .catch(() => {})
   } catch (error) {
     toast.error(errorText(error) || __('Could not create the link'))
+    if ((error as { exc_type?: string }).exc_type === 'PermissionError') sharePhotos.open = false
   } finally {
     creating.value = false
   }
