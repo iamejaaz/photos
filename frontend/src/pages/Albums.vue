@@ -27,6 +27,7 @@
             class="size-10 shrink-0 rounded-4 object-cover"
             alt=""
           />
+          <div v-else class="size-10 shrink-0 rounded-4 bg-surface-gray-2" />
           <div class="min-w-0">
             <div class="truncate text-base text-ink-gray-8">{{ link.title }}</div>
             <div class="text-sm text-ink-gray-5">

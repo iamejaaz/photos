@@ -12,7 +12,7 @@ from frappe.utils.password import delete_all_passwords_for, get_decrypted_passwo
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import PAGE_SIZE, Hidden, media_query
+from photos.api.photos import ACTIVE, PAGE_SIZE, Hidden, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
@@ -204,6 +204,7 @@ def visible_files(album, order=Order.asc):
         .on(Node.name == AlbumItem.file)
         .select(AlbumItem.file)
         .where(AlbumItem.album == album)
+        .where(Node.state == ACTIVE)
         .where(Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)))
         .orderby(AlbumItem.creation, order=order)
         .run(pluck=True)
@@ -308,12 +309,13 @@ def _summaries(names):
             join `tabDrive Node` node on node.name = item.file
             left join `tabPhoto Metadata` meta on meta.file = item.file
             where item.album in %(names)s
+                and node.state = %(active)s
                 and not exists (
                     select 1 from `tabPhoto Hidden` hidden where hidden.file = node.name and hidden.user = node.owner
                 )
             group by item.album
             """,
-            {"names": names or [""]},
+            {"names": names or [""], "active": ACTIVE},
         )
     }
     for row in rows:
