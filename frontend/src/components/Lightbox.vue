@@ -51,6 +51,14 @@
               <span class="text-sm">{{ isVideo(photo) ? __('Trim') : __('Edit') }}</span>
             </button>
             <button
+              v-if="!inDrive && photo.download !== 0"
+              class="flex lightbox-button lightbox-label max-sm:hidden"
+              @click="download([photo])"
+            >
+              <LucideDownload class="size-5" />
+              <span class="text-sm">{{ downloadLabel() }}</span>
+            </button>
+            <button
               class="flex lightbox-button lightbox-label max-sm:hidden"
               :class="{ 'bg-white/15': lightbox.showInfo }"
               @click="lightbox.showInfo = !lightbox.showInfo"
