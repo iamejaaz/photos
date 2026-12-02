@@ -2,16 +2,15 @@
   <PhotosHeader hide-upload>
     <template #title>
       <router-link
-        :to="{ name: 'photos-folders' }"
+        :to="{ name: library ? 'photos-sharing' : 'photos-folders' }"
         class="text-lg font-semibold text-ink-gray-5 hover:text-ink-gray-8"
+        :class="{ 'max-sm:hidden': library }"
       >
-        {{ __('Folders') }}
+        {{ library ? __('Sharing') : __('Folders') }}
       </router-link>
-      <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4" />
-      <h1 class="truncate text-lg font-semibold text-ink-gray-9">
-        {{ folder?.title || (titleFailed ? __('Folder') : '') }}
-      </h1>
-      <span v-if="folder" class="hidden truncate text-sm text-ink-gray-5 sm:inline">{{
+      <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4" :class="{ 'max-sm:hidden': library }" />
+      <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ heading }}</h1>
+      <span v-if="folder && !library" class="hidden truncate text-sm text-ink-gray-5 sm:inline">{{
         folder.owner_name
       }}</span>
     </template>
@@ -84,6 +83,11 @@ getFolders()
   .catch(() => (titleFailed.value = true))
 const folder = computed(() => folders.value.find((row) => row.name === props.folder))
 const library = computed(() => sharedLibraries.value.find((row) => row.name === props.folder))
+const heading = computed(() =>
+  library.value
+    ? __("{0}'s library", [library.value.owner_name])
+    : folder.value?.title || (titleFailed.value ? __('Folder') : ''),
+)
 loadAlbums().catch(() => {})
 
 const phone = useMediaQuery('(max-width: 639px)')
@@ -124,5 +128,5 @@ async function leave() {
   router.push({ name: 'photos-sharing' })
 }
 
-usePageMeta(() => appPageMeta(folder.value?.title || (titleFailed.value ? __('Folder') : undefined), 'Photos'))
+usePageMeta(() => appPageMeta(heading.value || undefined, 'Photos'))
 </script>
