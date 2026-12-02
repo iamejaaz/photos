@@ -225,6 +225,21 @@
       <Checkbox v-if="album?.count" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
     </div>
   </Dialog>
+  <Dialog
+    v-model:open="leaving"
+    :title="__('Leave this album?')"
+    size="sm"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (leaving = false) },
+      { label: __('Leave'), variant: 'solid', theme: 'red', onClick: leave },
+    ]"
+  >
+    <div class="text-base text-ink-gray-6">
+      {{
+        __('{0} leaves your Sharing page. Only {1} can add you back.', [album?.title, album?.owner_name])
+      }}
+    </div>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
@@ -291,7 +306,7 @@ import ShareAlbumDialog from '../components/ShareAlbumDialog.vue'
 import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
-import { deleteAlbumWithUndo, loadAlbums } from '../data/albums'
+import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -309,6 +324,7 @@ const sharing = ref(false)
 const adding = ref(false)
 const renaming = ref(false)
 const deleting = ref(false)
+const leaving = ref(false)
 const trashPhotos = ref(false)
 const title = ref('')
 const showActivity = ref(false)
@@ -484,7 +500,8 @@ const menu = computed(() => {
     })
   if (access.owner)
     items.push({ label: __('Delete album'), icon: LucideTrash2, onClick: () => (deleting.value = true) })
-  else if (loggedIn.value) items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: leave })
+  else if (sharedAlbums.value.some((row) => row.name === props.album && row.direct))
+    items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: () => (leaving.value = true) })
   return items
 })
 
@@ -577,7 +594,12 @@ function remove() {
 }
 
 async function leave() {
-  await leaveAlbum(props.album)
+  try {
+    await leaveAlbum(props.album)
+  } catch (error) {
+    return toast.error(errorText(error) || __('Could not leave the album. Try again.'))
+  }
+  leaving.value = false
   await loadAlbums()
   toast.success(__('You left {0}', [album.value?.title ?? '']))
   router.push({ name: 'photos-sharing' })
