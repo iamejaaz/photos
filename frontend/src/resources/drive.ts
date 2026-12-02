@@ -147,10 +147,11 @@ export const errorMessage = async (response: Response) => (await readError(respo
 const OLDER_SITE = /Failed to get method for command|has no attribute|Method not found/
 
 const NETWORK_FAILURE = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/
+export const CHUNK_FAILURE = /dynamically imported module|Importing a module script failed/
 
 export const errorText = (error: unknown) => {
   const text = (error as { messages?: string[] }).messages?.find(Boolean) || (error as Error)?.message
-  if (text && NETWORK_FAILURE.test(text)) return __("You're offline. Connect to the internet and try again.")
+  if (text && (NETWORK_FAILURE.test(text) || CHUNK_FAILURE.test(text))) return __("You're offline. Connect to the internet and try again.")
   return text && OLDER_SITE.test(text)
     ? __('Your site needs a newer version of Photos for this. Ask your administrator to update it.')
     : text
