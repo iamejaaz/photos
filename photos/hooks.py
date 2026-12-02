@@ -7,7 +7,7 @@ app_license = "agpl-3.0"
 
 required_apps = ["suite"]
 
-home_page = "photos"
+get_website_user_home_page = "photos.utils.branding.home_page"
 
 add_to_apps_screen = [
     {
