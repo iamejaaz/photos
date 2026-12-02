@@ -267,7 +267,7 @@
           </button>
           <button v-if="!inDrive && photo.download !== 0" class="viewer-action" @click="download([photo])">
             <LucideDownload class="size-5" />
-            {{ __('Download') }}
+            {{ downloadLabel() }}
           </button>
           <button v-if="inHidden && photo.write" class="viewer-action" @click="hide([photo.name], false)">
             <LucideEye class="size-5" />
