@@ -41,11 +41,11 @@
       </div>
     </div>
   </section>
-  <section v-if="shared && libraries.length" class="px-3 pt-4 sm:px-5">
+  <section v-if="shared && sharedLibraries.length" class="px-3 pt-4 sm:px-5">
     <h2 class="mb-3 text-base font-semibold text-ink-gray-8">{{ __('Libraries shared with you') }}</h2>
     <div class="flex flex-wrap gap-3">
       <router-link
-        v-for="library in libraries"
+        v-for="library in sharedLibraries"
         :key="library.name"
         :to="{ name: 'photos-folder', params: { folder: library.name } }"
         class="flex items-center gap-3 rounded-6 border p-2 pr-4 hover:bg-surface-gray-1"
@@ -58,7 +58,10 @@
         />
         <div>
           <div class="text-base font-medium text-ink-gray-8">{{ library.owner_name }}</div>
-          <div class="text-sm text-ink-gray-5">{{ itemCount(library.count) }}</div>
+          <div class="text-sm text-ink-gray-5">
+            {{ itemCount(library.count) }}
+            <template v-if="library.in_timeline"> · {{ __('In your timeline') }}</template>
+          </div>
         </div>
       </router-link>
     </div>
@@ -190,12 +193,11 @@ import LucideUsers from '~icons/lucide/users'
 import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
-import { type Folder, getFolders, getLibraryFolder } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import { errorText } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
-import { albums, albumsStatus, loadAlbums, sharedAlbums } from '../data/albums'
+import { albums, albumsStatus, loadAlbums, sharedAlbums, sharedLibraries } from '../data/albums'
 import { markSharingSeen } from '../data/prefs'
 import { itemCount } from '../utils'
 
@@ -262,7 +264,6 @@ function subtitle(section: string, album: Album) {
   if (album.general === 'site') return __('Everyone on this site')
   return album.people === 1 ? __('Shared with 1 person') : __('Shared with {0} people', [album.people])
 }
-const libraries = ref<Folder[]>([])
 const links = ref<Album[]>([])
 if (props.shared) getShareLinks().then((rows) => (links.value = rows))
 
@@ -281,11 +282,6 @@ async function stopLink() {
   stopping.value = null
   links.value = links.value.filter((link) => link.name !== album)
   toast.success(__('Link stopped'))
-}
-if (props.shared) {
-  Promise.all([getFolders(), getLibraryFolder()]).then(([folders, mine]) => {
-    libraries.value = folders.filter((folder) => folder.title === 'Photos' && folder.name !== mine.name)
-  })
 }
 const retrying = ref(false)
 const load = () =>

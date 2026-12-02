@@ -72,7 +72,9 @@ def media_query(order=None, **kwargs):
     )
 
 
-def media_base(state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False):
+def media_base(
+    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False
+):
     query = (
         frappe.qb.from_(Node)
         .join(Container)
@@ -87,7 +89,7 @@ def media_base(state=ACTIVE, check_permission=True, shared=True, archived=False,
         .where(Metadata.live_of.isnull())
     )
     if check_permission:
-        query = query.where(_scope(shared))
+        query = query.where(_scope(shared, libraries))
     archived_files = frappe.qb.from_(Archive).select(Archive.file).where(Archive.user == frappe.session.user)
     if archived is not None:
         query = query.where(Node.name.isin(archived_files) if archived else Node.name.notin(archived_files))
@@ -101,12 +103,15 @@ def _is_media():
     return Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
 
 
-def _scope(shared=True):
+def _scope(shared=True, libraries=False):
     criterion = Node.root == (drive.personal_root(create=False) or "")
     if not shared:
         return criterion
     granted, denied = [], []
+    shown = None if libraries else timeline_libraries()
     for row in _shared_grants():
+        if shown is not None and _is_library(row) and row.name not in shown:
+            continue
         if row.kind == "file":
             term = Node.name == row.name
         elif row.kind == "root":
@@ -119,6 +124,16 @@ def _scope(shared=True):
     if denied:
         criterion = criterion & ~Criterion.any(denied)
     return criterion
+
+
+def _is_library(row):
+    return row.kind == "folder" and row.title == drive.LIBRARY_FOLDER and row.parent_node == row.root
+
+
+def timeline_libraries():
+    from photos.api.preferences import get_preferences
+
+    return set(get_preferences()["timeline_libraries"])
 
 
 def _shared_grants():
@@ -134,7 +149,18 @@ def _shared_grants():
         frappe.qb.from_(Grant)
         .join(Node)
         .on(Node.name == Grant.node)
-        .select(Node.name, Node.kind, Node.root, Node.path, Grant.role)
+        .select(
+            Node.name,
+            Node.kind,
+            Node.root,
+            Node.path,
+            Node.title,
+            Node.parent_node,
+            Node.owner,
+            Grant.role,
+            Grant.principal,
+            Grant.creation.as_("shared_on"),
+        )
         .where(Grant.principal.isin(principals))
         .where(Grant.expires_on.isnull() | (Grant.expires_on > frappe.utils.now_datetime()))
         .where(Node.state == ACTIVE)
@@ -276,6 +302,7 @@ def _visible(rows, root):
         own = bool(root) and row.pop("root") == root
         if not own and not drive.can(row.name):
             continue
+        row.own = int(own)
         row.read = 1
         row.write = int(own or drive.can(row.name, drive.EDIT))
         visible.append(row)
@@ -315,7 +342,7 @@ def recently_added(start: int = 0, limit: int | None = None):
 @frappe.whitelist()
 def folders():
     rows = (
-        media_base(archived=None)
+        media_base(archived=None, libraries=True)
         .select(Node.parent_node.as_("folder"), fn.Count(Node.name).as_("count"), fn.Max(taken).as_("latest"))
         .groupby(Node.parent_node)
         .orderby(fn.Max(taken), order=Order.desc)
@@ -328,7 +355,7 @@ def folders():
             continue
         folder = frappe.db.get_value(drive.NODE, row.folder, ["title", "owner"], as_dict=True)
         cover = (
-            media_query(archived=None)
+            media_query(archived=None, libraries=True)
             .where(Node.parent_node == row.folder)
             .orderby(Node.name, order=Order.desc)
             .limit(1)
@@ -352,7 +379,65 @@ def folders():
 def folder_photos(folder: str, start: int = 0, limit: int | None = None):
     if not can_access(folder, "read"):
         frappe.throw("You don't have access.", frappe.PermissionError)
-    return page(media_query(archived=None).where(Node.parent_node == folder), start, limit)
+    return page(media_query(archived=None, libraries=True).where(Node.parent_node == folder), start, limit)
+
+
+@frappe.whitelist()
+def shared_libraries():
+    from photos.api.albums import SHARING_SEEN
+
+    user = frappe.session.user
+    shown = timeline_libraries()
+    seen = frappe.defaults.get_user_default(SHARING_SEEN, user)
+    result = {}
+    for row in _shared_grants():
+        if not _is_library(row) or row.role < drive.READ or not can_access(row.name, "read"):
+            continue
+        files = media_base(archived=None, libraries=True).where(Node.parent_node == row.name)
+        cover = files.select(Node.name).orderby(taken, order=Order.desc).limit(1).run()
+        library = result.setdefault(
+            row.name,
+            {
+                "name": row.name,
+                "owner": row.owner,
+                "owner_name": frappe.utils.get_fullname(row.owner),
+                "count": files.select(fn.Count(Node.name)).run()[0][0],
+                "cover": cover[0][0] if cover else None,
+                "in_timeline": row.name in shown,
+                "can_leave": False,
+                "unseen": False,
+            },
+        )
+        library["can_leave"] = library["can_leave"] or row.principal == user
+        library["unseen"] = library["unseen"] or not seen or row.shared_on > frappe.utils.get_datetime(seen)
+    return list(result.values())
+
+
+@frappe.whitelist(methods=["POST"])
+def show_library_in_timeline(folder: str, show: bool = True):
+    if not any(row.name == folder and _is_library(row) for row in _shared_grants()):
+        frappe.throw("You don't have access.", frappe.PermissionError)
+    _set_timeline_library(folder, frappe.parse_json(show) if isinstance(show, str) else show)
+
+
+def _set_timeline_library(folder, show):
+    from photos.api.preferences import _save, get_preferences
+
+    values = get_preferences()
+    shown = [name for name in values["timeline_libraries"] if name != folder]
+    if show:
+        shown.append(folder)
+    _save(values | {"timeline_libraries": shown})
+
+
+@frappe.whitelist(methods=["POST"])
+def leave_library(folder: str):
+    user = frappe.session.user
+    if not any(row.name == folder and _is_library(row) and row.principal == user for row in _shared_grants()):
+        return
+    with drive.as_user("Administrator"):
+        drive.revoke(folder, user)
+    _set_timeline_library(folder, False)
 
 
 @frappe.whitelist()
@@ -750,7 +835,8 @@ def get_details(name: str, album: str | None = None):
     original = frappe.db.get_value("Photo Metadata", name, "edited_from")
     if original and frappe.db.get_value(drive.NODE, original, "state") == ACTIVE and can_read(original, None):
         file.original = (
-            page(media_query(archived=None).where(Node.name == original), 0, 1)["rows"] or [None]
+            page(media_query(archived=None, libraries=True).where(Node.name == original), 0, 1)["rows"]
+            or [None]
         )[0]
     return file
 
@@ -845,5 +931,5 @@ def photo_row(name: str):
 
     if not can_read(name, None):
         frappe.throw("You don't have access.", frappe.PermissionError)
-    rows = page(media_query(archived=None).where(Node.name == name), 0, 1)["rows"]
+    rows = page(media_query(archived=None, libraries=True).where(Node.name == name), 0, 1)["rows"]
     return rows[0] if rows else None

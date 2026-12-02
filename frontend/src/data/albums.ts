@@ -8,16 +8,19 @@ import {
   getSharedAlbums,
 } from '../resources/albums'
 import { errorText } from '../resources/drive'
+import { type SharedLibrary, getSharedLibraries } from '../resources/photos'
 
 export const albums = ref<Album[]>([])
 export const sharedAlbums = ref<Album[]>([])
+export const sharedLibraries = ref<SharedLibrary[]>([])
 export const albumsStatus = ref<'loading' | 'ready' | 'failed'>('loading')
 export const albumsLoaded = computed(() => albumsStatus.value === 'ready')
 export async function loadAlbums() {
   try {
-    const [own, shared] = await Promise.all([getAlbums(), getSharedAlbums()])
+    const [own, shared, libraries] = await Promise.all([getAlbums(), getSharedAlbums(), getSharedLibraries().catch(() => [])])
     albums.value = own.filter((album) => !deleting.has(album.name))
     sharedAlbums.value = shared
+    sharedLibraries.value = libraries
     albumsStatus.value = 'ready'
   } catch (error) {
     if (albumsStatus.value !== 'ready') albumsStatus.value = 'failed'

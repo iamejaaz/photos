@@ -2,7 +2,13 @@ import json
 
 import frappe
 
-DEFAULTS = {"memories": True, "memory_hidden_people": [], "memory_removed": [], "me": None}
+DEFAULTS = {
+    "memories": True,
+    "memory_hidden_people": [],
+    "memory_removed": [],
+    "me": None,
+    "timeline_libraries": [],
+}
 REMOVED_LIMIT = 2000
 
 

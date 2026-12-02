@@ -21,6 +21,9 @@ export interface Photo {
   likes?: number
   liked?: boolean
   write?: number
+  own?: number
+  owner_full_name?: string | null
+  owner_image?: string | null
   album?: string
   added?: string
   trashed_on?: string
@@ -76,6 +79,20 @@ export interface Folder {
   cover: string | null
 }
 export const getFolders = () => call(`${PHOTOS}.folders`) as Promise<Folder[]>
+export interface SharedLibrary {
+  name: string
+  owner: string
+  owner_name: string
+  count: number
+  cover: string | null
+  in_timeline: boolean
+  can_leave: boolean
+  unseen: boolean
+}
+export const getSharedLibraries = () => call(`${PHOTOS}.shared_libraries`) as Promise<SharedLibrary[]>
+export const showLibraryInTimeline = (folder: string, show: boolean) =>
+  call(`${PHOTOS}.show_library_in_timeline`, { folder, show })
+export const leaveLibrary = (folder: string) => call(`${PHOTOS}.leave_library`, { folder })
 export const getExplore = () =>
   call(`${PHOTOS}.explore`) as Promise<{
     places: Place[]

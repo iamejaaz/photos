@@ -119,6 +119,13 @@
                   v-if="!badge?.(tile.photo)"
                   class="absolute bottom-2 left-2 flex items-center gap-1.5 text-white drop-shadow"
                 >
+                  <Avatar
+                    v-if="tile.photo.own === 0"
+                    size="xs"
+                    :image="tile.photo.owner_image ?? undefined"
+                    :label="tile.photo.owner_full_name || tile.photo.owner"
+                    :title="__('From {0}', [tile.photo.owner_full_name || tile.photo.owner])"
+                  />
                   <LucideStar v-if="tile.photo.is_favourite" class="size-4 fill-white" />
                   <LucideSlidersHorizontal
                     v-if="tile.photo.edited_from"
@@ -197,7 +204,7 @@ import {
   watch,
 } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
-import { Button, LoadingIndicator, shellScrollContainer, useKeyboardShortcut } from 'frappe-ui'
+import { Avatar, Button, LoadingIndicator, shellScrollContainer, useKeyboardShortcut } from 'frappe-ui'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'

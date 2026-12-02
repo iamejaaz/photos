@@ -2,14 +2,14 @@ import { computed, ref, watch } from 'vue'
 import { readString, writeString } from '@/utils/localStorage'
 import { markSharingSeen as saveSharingSeen } from '../resources/albums'
 import { hasMedia } from '../resources/photos'
-import { sharedAlbums } from './albums'
+import { sharedAlbums, sharedLibraries } from './albums'
 import { onUploaded } from './uploads'
 
-export const hasNewShares = computed(() => sharedAlbums.value.some((album) => album.unseen))
+export const hasNewShares = computed(() => [...sharedAlbums.value, ...sharedLibraries.value].some((row) => row.unseen))
 export async function markSharingSeen() {
   if (!hasNewShares.value) return
   await saveSharingSeen()
-  sharedAlbums.value.forEach((album) => (album.unseen = false))
+  ;[...sharedAlbums.value, ...sharedLibraries.value].forEach((row) => (row.unseen = false))
 }
 export const zoom = ref(Number(readString('photos-zoom', '1')) || 1)
 watch(zoom, (value) => writeString('photos-zoom', String(value)))
