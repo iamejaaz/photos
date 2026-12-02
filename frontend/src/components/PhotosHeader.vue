@@ -2,7 +2,7 @@
   <PageHeader v-if="active" class="relative">
     <div v-if="selection.size" class="flex w-full items-center justify-between gap-2">
       <div class="flex items-center gap-2">
-        <Button variant="ghost" :size="phone ? 'lg' : 'sm'" :aria-label="__('Clear selection')" @click="clearSelection">
+        <Button variant="ghost" :size="phone ? 'lg' : 'md'" :aria-label="__('Clear selection')" @click="clearSelection">
           <template #icon><LucideX :class="phone ? 'size-5' : 'size-4'" /></template>
         </Button>
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
@@ -12,6 +12,7 @@
           <Button
             v-if="labelled"
             variant="ghost"
+            size="md"
             :loading="busy === action.label"
             :disabled="busy !== null"
             @click="run(action)"
@@ -22,6 +23,7 @@
           <Button
             v-else
             variant="ghost"
+            size="md"
             :aria-label="action.label"
             :loading="busy === action.label"
             :disabled="busy !== null"
@@ -33,6 +35,7 @@
         <Dropdown v-if="moreActions.length" :options="moreActions">
           <Button
             variant="ghost"
+            size="md"
             :aria-label="__('More')"
             :loading="busy !== null && moreActions.some((each) => each.label === busy)"
             :disabled="busy !== null"
@@ -463,7 +466,7 @@ const actions = computed<Action[]>(() => {
       more: true,
       run: () => hide(writable()),
     },
-    { label: __('Archive'), icon: LucideArchive, run: (names) => archive(names) },
+    { label: __('Archive'), icon: LucideArchive, more: true, run: (names) => archive(names) },
     toTrash,
   ]
 })
