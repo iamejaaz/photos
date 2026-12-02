@@ -13,17 +13,17 @@
       <PhotoGrid
         :handle="handle"
         month-headers
-        :empty-icon="upload.active ? LucideUpload : LucideImages"
-        :empty-title="upload.active ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
+        :empty-icon="adding ? LucideUpload : LucideImages"
+        :empty-title="adding ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
         :empty-text="
-          upload.active
+          adding
             ? __('They show up here as each one finishes.')
             : __(
                 'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
               )
         "
       >
-        <template v-if="!upload.active" #empty-action>
+        <template v-if="!adding" #empty-action>
           <div class="mt-2 flex flex-col items-center gap-3">
             <div :class="native ? 'flex w-80 max-w-full flex-col gap-2' : 'flex flex-wrap justify-center gap-2'">
               <template v-if="backup?.enabled">
@@ -94,7 +94,17 @@ const nextSteps = useTemplateRef('nextSteps')
 const addingTitle = computed(() =>
   upload.items.length === 1 ? __('Adding 1 item') : __('Adding {0} items', [upload.items.length]),
 )
-onBeforeUnmount(onUploaded(() => handle.refresh()))
+const adding = ref(upload.active)
+watch(
+  () => upload.active,
+  (active) => active && (adding.value = true),
+)
+onBeforeUnmount(
+  onUploaded(async () => {
+    await handle.refresh()
+    adding.value = upload.active
+  }),
+)
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
 const RECHECK_MS = 3000
