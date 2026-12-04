@@ -30,7 +30,7 @@
     <template #actions>
       <Dropdown :options="menu">
         <Button variant="ghost" :aria-label="__('Person options')">
-          <template #icon><LucideEllipsis class="size-4" /></template>
+          <template #icon><LucideEllipsis class="size-5 sm:size-4" /></template>
         </Button>
       </Dropdown>
     </template>
