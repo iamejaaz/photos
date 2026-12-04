@@ -98,7 +98,7 @@
         <template v-if="!hideUpload">
           <Button
             class="sm:hidden"
-            variant="subtle"
+            variant="ghost"
             :size="phone ? 'lg' : 'sm'"
             :aria-label="__('Upload')"
             @click="pickFiles"
