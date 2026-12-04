@@ -28,21 +28,21 @@
     <template #actions>
       <Button
         v-if="album?.access?.write && (handle.feed.rows.length || !handle.feed.loaded)"
-        :variant="found || !handle.feed.rows.length ? 'subtle' : 'solid'"
+        :variant="phone ? 'ghost' : found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
       >
-        <template #[iconSlot]><LucideImagePlus class="size-4" /></template>
+        <template #[iconSlot]><LucideImagePlus class="size-5 sm:size-4" /></template>
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
         v-if="album?.access?.upload && !album.access.write"
-        :variant="found ? 'subtle' : 'solid'"
+        :variant="phone ? 'ghost' : found ? 'subtle' : 'solid'"
         :loading="contributing"
         :aria-label="__('Add photos')"
         @click="contribute"
       >
-        <template #[iconSlot]><LucideImagePlus class="size-4" /></template>
+        <template #[iconSlot]><LucideImagePlus class="size-5 sm:size-4" /></template>
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
@@ -67,8 +67,13 @@
         <template #prefix><LucideDownload class="size-4" /></template>
         {{ __('Download album') }}
       </Button>
-      <Button v-if="album?.access?.share" variant="subtle" :aria-label="__('Share')" @click="sharing = true">
-        <template #[iconSlot]><LucideShare2 class="size-4" /></template>
+      <Button
+        v-if="album?.access?.share"
+        :variant="phone ? 'ghost' : 'subtle'"
+        :aria-label="__('Share')"
+        @click="sharing = true"
+      >
+        <template #[iconSlot]><LucideShare2 class="size-5 sm:size-4" /></template>
         <template v-if="!phone">{{ __('Share') }}</template>
       </Button>
       <Button
@@ -91,7 +96,7 @@
         <template #icon><LucidePlay class="size-4" /></template>
       </Button>
       <Button v-if="menu.length && phone" variant="ghost" :aria-label="__('Album options')" @click="menuOpen = true">
-        <template #icon><LucideEllipsis class="size-4" /></template>
+        <template #icon><LucideEllipsis class="size-5" /></template>
       </Button>
       <Dropdown v-else-if="menu.length" :options="menu">
         <Button variant="ghost" :aria-label="__('Album options')">

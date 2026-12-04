@@ -3,7 +3,7 @@
     <template #actions>
       <Dropdown v-if="list.length > 1" :options="sortOptions">
         <Button variant="ghost">
-          <template #prefix><LucideArrowUpDown class="size-4" /></template>
+          <template #prefix><LucideArrowUpDown class="size-5 sm:size-4" /></template>
           <span class="hidden sm:inline">{{ sortLabel }}</span>
         </Button>
       </Dropdown>
