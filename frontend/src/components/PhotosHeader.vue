@@ -152,7 +152,7 @@
       >
         <LoadingIndicator v-if="sheetActions.some((each) => each.label === busy)" class="size-6" />
         <LucideEllipsis v-else class="size-6 text-ink-gray-7" />
-        {{ __('More') }}
+        <span class="line-clamp-2 w-full text-center leading-tight">{{ __('More') }}</span>
       </button>
     </div>
     <ActionSheet
@@ -492,11 +492,14 @@ const PHONE_LABELS: Record<string, string> = {
   [__('Create movie')]: __('Movie'),
   [__('Use as album cover')]: __('Cover'),
   [__('Save to your photos')]: __('Save'),
+  [__('Save to phone')]: __('Download'),
 }
-const PHONE_FIRST = [__('Share'), __('Add to album'), downloadLabel(), __('Move to trash')]
+const PHONE_FIRST = [__('Share'), downloadLabel(), __('Move to trash')]
+const PHONE_SHEET = __('Add to album')
 const phoneOrder = computed(() =>
   [...actions.value].sort((a, b) => {
-    const rank = (action: Action) => (PHONE_FIRST.indexOf(action.label) + 1 || 99) + (action.more ? 100 : 0)
+    const rank = (action: Action) =>
+      action.label === PHONE_SHEET ? 100 : (PHONE_FIRST.indexOf(action.label) + 1 || 99) + (action.more ? 100 : 0)
     return rank(a) - rank(b)
   }),
 )
