@@ -494,7 +494,7 @@ const PHONE_LABELS: Record<string, string> = {
   [__('Save to your photos')]: __('Save'),
   [__('Save to phone')]: __('Download'),
 }
-const PHONE_FIRST = [__('Share'), downloadLabel(), __('Move to trash')]
+const PHONE_FIRST = [__('Share'), downloadLabel(), __('Favourite'), __('Move to trash')]
 const PHONE_SHEET = __('Add to album')
 const phoneOrder = computed(() =>
   [...actions.value].sort((a, b) => {
