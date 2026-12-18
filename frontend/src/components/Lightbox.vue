@@ -34,72 +34,90 @@
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
-            <button
-              v-if="inDrive && photo.write"
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              @click="openShare([photo.name])"
-            >
-              <LucideShare2 class="size-5" />
-              <span class="text-sm">{{ __('Share') }}</span>
-            </button>
-            <button
-              v-if="inDrive && photo.write"
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              @click="editing = true"
-            >
-              <LucideSlidersHorizontal class="size-5" />
-              <span class="text-sm">{{ isVideo(photo) ? __('Trim') : __('Edit') }}</span>
-            </button>
-            <button
-              v-if="!inDrive && photo.download !== 0"
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              @click="download([photo])"
-            >
-              <LucideDownload class="size-5" />
-              <span class="text-sm">{{ downloadLabel() }}</span>
-            </button>
-            <button
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              :class="{ 'bg-white/15': lightbox.showInfo }"
-              @click="lightbox.showInfo = !lightbox.showInfo"
-            >
-              <LucideInfo class="size-5" />
-              <span class="text-sm">{{ __('Info') }}</span>
-            </button>
-            <button
-              v-if="inHidden && photo.write"
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              @click="hide([photo.name], false)"
-            >
-              <LucideEye class="size-5" />
-              <span class="text-sm">{{ __('Unhide') }}</span>
-            </button>
+            <Tooltip v-if="inDrive && photo.write" :text="__('Share')">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                @click="openShare([photo.name])"
+                :aria-label="__('Share')"
+              >
+                <LucideShare2 class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip v-if="inDrive && photo.write" :text="isVideo(photo) ? __('Trim') : __('Edit')">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                @click="editing = true"
+                :aria-label="isVideo(photo) ? __('Trim') : __('Edit')"
+              >
+                <LucideSlidersHorizontal class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip v-if="!inDrive && photo.download !== 0" :text="downloadLabel()">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                @click="download([photo])"
+                :aria-label="downloadLabel()"
+              >
+                <LucideDownload class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip :text="__('Info')">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                :class="{ 'bg-white/15': lightbox.showInfo }"
+                @click="lightbox.showInfo = !lightbox.showInfo"
+                :aria-label="__('Info')"
+              >
+                <LucideInfo class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip v-if="inHidden && photo.write" :text="__('Unhide')">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                @click="hide([photo.name], false)"
+                :aria-label="__('Unhide')"
+              >
+                <LucideEye class="size-5" />
+              </button>
+            </Tooltip>
             <template v-if="trashed && photo.write">
-              <button class="flex lightbox-button lightbox-label max-sm:hidden" @click="restore([photo.name])">
-                <LucideRotateCcw class="size-5" />
-                <span class="text-sm">{{ __('Restore') }}</span>
-              </button>
-              <button class="flex lightbox-button lightbox-label max-sm:hidden" @click="confirmForever = true">
-                <LucideTrash2 class="size-5" />
-                <span class="text-sm">{{ __('Delete forever') }}</span>
-              </button>
+              <Tooltip :text="__('Restore')">
+                <button
+                  class="flex lightbox-button max-sm:hidden"
+                  @click="restore([photo.name])"
+                  :aria-label="__('Restore')"
+                >
+                  <LucideRotateCcw class="size-5" />
+                </button>
+              </Tooltip>
+              <Tooltip :text="__('Delete forever')">
+                <button
+                  class="flex lightbox-button max-sm:hidden"
+                  @click="confirmForever = true"
+                  :aria-label="__('Delete forever')"
+                >
+                  <LucideTrash2 class="size-5" />
+                </button>
+              </Tooltip>
             </template>
-            <button
-              v-else-if="albumEdit"
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              @click="albumEdit.remove([photo.name])"
-            >
-              <LucideImageMinus class="size-5" />
-              <span class="text-sm">{{ __('Remove from album') }}</span>
-            </button>
-            <button
-              v-else-if="photo.write"
-              class="flex lightbox-button lightbox-label max-sm:hidden"
-              @click="removeCurrent"
-            >
-              <LucideTrash2 class="size-5" />
-              <span class="text-sm">{{ __('Move to trash') }}</span>
-            </button>
+            <Tooltip v-else-if="albumEdit" :text="__('Remove from album')">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                @click="albumEdit.remove([photo.name])"
+                :aria-label="__('Remove from album')"
+              >
+                <LucideImageMinus class="size-5" />
+              </button>
+            </Tooltip>
+            <Tooltip v-else-if="photo.write" :text="__('Trash')">
+              <button
+                class="flex lightbox-button max-sm:hidden"
+                @click="removeCurrent"
+                :aria-label="__('Trash')"
+              >
+                <LucideTrash2 class="size-5" />
+              </button>
+            </Tooltip>
             <Dropdown :options="moreActions">
               <button class="flex lightbox-button max-sm:hidden" :aria-label="__('More')">
                 <LucideEllipsisVertical class="size-5" />
@@ -1256,9 +1274,6 @@ onBeforeUnmount(() => {
     padding: 0.5rem 0.75rem;
     font-size: 0.8125rem;
   }
-}
-.lightbox-label {
-  @apply w-auto gap-1.5 whitespace-nowrap px-3;
 }
 .lightbox-button > *,
 .viewer-action {
