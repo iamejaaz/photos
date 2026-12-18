@@ -27,11 +27,12 @@
             </Tooltip>
             <Tooltip v-if="inDrive" :text="photo.is_favourite ? __('Remove from favourites') : __('Favourite')">
               <button
-                class="flex lightbox-button"
+                class="flex lightbox-button lightbox-label"
                 :aria-label="photo.is_favourite ? __('Remove from favourites') : __('Favourite')"
                 @click="toggleFavourite([photo])"
               >
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
+                <span class="text-sm max-sm:hidden">{{ __('Favourite') }}</span>
               </button>
             </Tooltip>
             <button
@@ -98,7 +99,7 @@
               @click="removeCurrent"
             >
               <LucideTrash2 class="size-5" />
-              <span class="text-sm">{{ __('Move to trash') }}</span>
+              <span class="text-sm">{{ __('Trash') }}</span>
             </button>
             <Dropdown :options="moreActions">
               <button class="flex lightbox-button max-sm:hidden" :aria-label="__('More')">
