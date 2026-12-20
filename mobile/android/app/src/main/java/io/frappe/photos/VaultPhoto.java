@@ -82,6 +82,53 @@ final class VaultPhoto {
         }
     }
 
+    static final class InvalidBackup extends IOException {
+        InvalidBackup(String reason) { super(reason); }
+        InvalidBackup(Exception cause) { super(cause); }
+    }
+
+    static void verify(InputStream input, byte[] key, String title, long size) throws IOException {
+        DataInputStream in = new DataInputStream(input);
+        if (size <= 0 || in.readInt() != 0x50484532) throw new InvalidBackup("Invalid backup header");
+        int length = in.readInt();
+        if (length <= 152 || length > 524288) throw new InvalidBackup("Invalid backup preview");
+        byte[] identity = new byte[64];
+        in.readFully(identity);
+        String id = new String(identity, StandardCharsets.US_ASCII);
+        if (!(id + ".penc").equals(title)) throw new InvalidBackup("Incorrect backup identity");
+        byte[] fileKey = null;
+        try {
+            fileKey = open(in, key, "key:" + id, 60);
+            byte[] preview = open(in, fileKey, "preview:" + id, length - 124);
+            JSONObject data = new JSONObject(new String(preview, StandardCharsets.UTF_8));
+            if (data.getLong("size") != size) throw new InvalidBackup("Incorrect backup size");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long index = 0;
+            for (long left = size; left > 0; left -= 4L << 20) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("Backup interrupted");
+                int count = (int) Math.min(left, 4L << 20);
+                digest.update(open(in, fileKey, "chunk:" + id + ":" + index++ + ":" + size, count + 28));
+            }
+            if (in.read() != -1 || !title.equals(filename(key, hex(digest.digest()))))
+                throw new InvalidBackup("Incorrect backup contents");
+        } catch (GeneralSecurityException | JSONException e) {
+            throw new InvalidBackup(e);
+        } finally {
+            if (fileKey != null) java.util.Arrays.fill(fileKey, (byte) 0);
+        }
+    }
+
+    private static byte[] open(DataInputStream in, byte[] key, String context, int length)
+            throws IOException, GeneralSecurityException {
+        byte[] packet = new byte[length];
+        in.readFully(packet);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
+            new javax.crypto.spec.GCMParameterSpec(128, packet, 0, 12));
+        cipher.updateAAD(("PHE2:" + context).getBytes(StandardCharsets.UTF_8));
+        return cipher.doFinal(packet, 12, length - 12);
+    }
+
     private static Cipher packet(byte[] key, String kind, String filename, DataOutputStream out)
             throws GeneralSecurityException, IOException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

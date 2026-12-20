@@ -216,6 +216,10 @@ def purge(nodes: Iterable[str]) -> dict:
     active = frappe.get_all(NODE, filters={"name": ["in", nodes or [""]], "state": "Active"}, pluck="name")
     if active:
         trash(active)
+    return purge_trashed(nodes)
+
+
+def purge_trashed(nodes: list[str]) -> dict:
     return _chunked(lambda chunk: _routes().node_batch_purge(nodes=chunk), nodes)
 
 

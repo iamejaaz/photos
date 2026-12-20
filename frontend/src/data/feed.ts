@@ -17,7 +17,7 @@ export interface Feed {
 }
 export function createFeed(
   method: string,
-  params: Record<string, unknown> = {},
+  params: Record<string, unknown> = {}
 ) {
   const feed = reactive<Feed>({
     method,
@@ -32,12 +32,21 @@ export function createFeed(
 
   let pending: Promise<void> | null = null;
   let generation = 0;
+  let controller = new AbortController();
+
+  function cancel() {
+    generation++;
+    controller.abort();
+    controller = new AbortController();
+    pending = null;
+    feed.loading = false;
+  }
 
   function loadMore(limit?: number) {
     if (pending) return pending;
     if (!feed.hasNext) return Promise.resolve();
     const request = fetchMore(limit, generation).finally(
-      () => pending === request && (pending = null),
+      () => pending === request && (pending = null)
     );
     pending = request;
     return request;
@@ -46,11 +55,15 @@ export function createFeed(
   async function fetchMore(limit: number | undefined, started: number) {
     feed.loading = true;
     try {
-      const page = await fetchPage(feed.method, {
-        ...feed.params,
-        start: feed.nextStart,
-        ...(limit ? { limit } : {}),
-      });
+      const page = await fetchPage(
+        feed.method,
+        {
+          ...feed.params,
+          start: feed.nextStart,
+          ...(limit ? { limit } : {}),
+        },
+        controller.signal
+      );
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
       if (!feed.nextStart) feed.total = page.total;
@@ -71,8 +84,7 @@ export function createFeed(
   }
 
   async function reload() {
-    generation++;
-    pending = null;
+    cancel();
     feed.rows = [];
     feed.nextStart = 0;
     feed.hasNext = true;
@@ -80,15 +92,19 @@ export function createFeed(
   }
 
   async function refresh() {
-    if (!feed.loaded) return reload();
-    const started = ++generation;
-    pending = null;
+    if (!feed.loaded || feed.params.search) return reload();
+    cancel();
+    const started = generation;
     try {
-      const page = await fetchPage(feed.method, {
-        ...feed.params,
-        start: 0,
-        limit: Math.max(feed.rows.length, PAGE_SIZE),
-      });
+      const page = await fetchPage(
+        feed.method,
+        {
+          ...feed.params,
+          start: 0,
+          limit: Math.max(feed.rows.length, PAGE_SIZE),
+        },
+        controller.signal
+      );
       if (started !== generation) return;
       feed.rows = page.rows;
       feed.total = page.total;
@@ -112,7 +128,7 @@ export function createFeed(
     feed.rows = feed.rows.filter((row) => !gone.has(row.name));
   }
 
-  return { feed, loadMore, retryMore, reload, refresh, remove };
+  return { feed, loadMore, retryMore, reload, refresh, remove, cancel };
 }
 export function createStaticFeed(rows: Photo[]) {
   const handle = createFeed("static");

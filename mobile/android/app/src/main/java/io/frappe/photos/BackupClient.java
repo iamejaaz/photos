@@ -145,14 +145,41 @@ final class BackupClient {
         return answer;
     }
 
-    void upload(String parent, String name, long size, ChunkSource source) throws IOException {
+    boolean verified(String title, long originalSize) throws IOException {
+        JSONObject query = new JSONObject();
+        put(query, "title", title);
+        JSONArray files = call("POST", "/api/method/photos.api.vault.library", query.toString(), JSON).optJSONArray("message");
+        if (files == null) throw new IOException("Invalid backup lookup");
+        if (files.length() == 0) return false;
+        JSONObject file = files.optJSONObject(0);
+        if (files.length() != 1 || file == null || !title.equals(file.optString("title")) || file.optString("name").isEmpty())
+            throw new Rejected("Ambiguous encrypted backup");
+        ensureFresh();
+        String path = "/api/method/photos.api.vault.original?node=" + encode(file.optString("name"));
+        HttpURLConnection connection = authenticated("GET", path);
+        try {
+            if (connection.getResponseCode() == 403) throw new Rejected("Unlock hidden photos to verify this backup");
+            if (connection.getResponseCode() != 200) throw new IOException("Cannot read existing backup");
+            try (InputStream stream = connection.getInputStream()) {
+                VaultPhoto.verify(stream, android.util.Base64.decode(vaultKey, android.util.Base64.NO_WRAP), title, originalSize);
+            } catch (VaultPhoto.InvalidBackup | java.io.EOFException e) {
+                throw new Rejected("Cannot verify existing backup. Local file retained.");
+            }
+            checkAccount();
+            return true;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    void upload(String parent, String name, long size, long originalSize, ChunkSource source) throws IOException {
         if (!name.matches("[a-f0-9]{64}\\.penc") || size <= 0) throw new Rejected("Invalid encrypted file");
         retrying(tried -> {
-            if (tried > 0 && missing(new JSONArray().put(name)).length() == 0) return null;
+            if (tried > 0 && verified(name, originalSize)) return null;
             try {
                 return uploadOnce(parent, name, size, source);
             } catch (Conflict e) {
-                if (missing(new JSONArray().put(name)).length() == 0) return null;
+                if (verified(name, originalSize)) return null;
                 throw e;
             }
         });
@@ -271,7 +298,7 @@ final class BackupClient {
         try { return new JSONObject(response.body.isEmpty() ? "{}" : response.body); } catch (JSONException e) { throw new IOException(e); }
     }
 
-    private Response send(String method, String path, Object body, String contentType) throws IOException {
+    private HttpURLConnection authenticated(String method, String path) throws IOException {
         HttpURLConnection connection = SecureTransport.open(site + path);
         connection.setRequestMethod(method);
         connection.setConnectTimeout(20_000);
@@ -280,6 +307,11 @@ final class BackupClient {
             checkAccount();
             connection.setRequestProperty("Authorization", "Bearer " + store.accessToken());
         }
+        return connection;
+    }
+
+    private Response send(String method, String path, Object body, String contentType) throws IOException {
+        HttpURLConnection connection = authenticated(method, path);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Connection", "close");
         if (body != null) {

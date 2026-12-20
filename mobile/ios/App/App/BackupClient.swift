@@ -55,6 +55,24 @@ final class PhotosTransport: NSObject, URLSessionTaskDelegate {
     }
 }
 
+private final class BackupDownload: NSObject, URLSessionDownloadDelegate {
+    let limit: Int64
+
+    init(limit: Int64) { self.limit = limit }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > limit || totalBytesExpectedToWrite > limit {
+            downloadTask.cancel()
+        }
+    }
+}
+
 final class BackupClient {
     private static let chunkSize = 16 * 1024 * 1024
     private static let drive = "/api/suite/drive/"
@@ -105,11 +123,46 @@ final class BackupClient {
         return Set(missing)
     }
 
-    func upload(folder: String, name: String, file: URL) async throws {
-        do {
-            try await sendMedia(folder: folder, name: name, file: file)
-        } catch BackupError.conflict {
-            if try await missing([name]).contains(name) { throw BackupError.rejected("File name conflict") }
+    func confirm(folder: String, name: String, size: Int, upload: URL?) async throws {
+        if let upload {
+            do {
+                try await sendMedia(folder: folder, name: name, file: upload)
+                return
+            } catch BackupError.conflict {
+                try Task.checkCancellation()
+            }
+        }
+        guard let key = vault, active else { throw BackupError.signedOut }
+        let result = try await call("/api/method/photos.api.vault.library", json: ["title": name])
+        guard let rows = result["message"] as? [[String: Any]], rows.count == 1,
+              rows[0]["title"] as? String == name, let node = rows[0]["name"] as? String,
+              node.range(of: "^[a-zA-Z0-9_-]{1,140}$", options: .regularExpression) != nil,
+              let url = URL(string: site + "/api/method/photos.api.vault.original?node=" + node)
+        else { throw BackupError.rejected("Cannot identify a unique backup") }
+        try await ensureFresh()
+        for attempt in 0...1 {
+            let token = store.accessToken
+            guard active, PhotosTransport.validToken(token) else { throw BackupError.signedOut }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            let delegate = BackupDownload(limit: VaultPhoto.maximumLength(size))
+            let (file, response) = try await session.download(for: request, delegate: delegate)
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard active else { throw BackupError.signedOut }
+            guard let http = response as? HTTPURLResponse, http.url == url else { throw BackupError.failed("Unexpected backup response") }
+            if http.statusCode == 401 && attempt == 0 {
+                try await refresh()
+                continue
+            }
+            guard http.statusCode == 200 else { throw BackupError.failed("Could not read backup") }
+            do {
+                try VaultPhoto.verify(file, title: name, size: size, key: key)
+            } catch {
+                guard active else { throw BackupError.signedOut }
+                throw BackupError.rejected("Existing backup could not be verified")
+            }
+            return
         }
     }
 

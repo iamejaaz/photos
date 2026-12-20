@@ -120,6 +120,32 @@ async function sendFile(
   return node.name
 }
 
+export async function verifyUpload(file: File, title: string, signal?: AbortSignal) {
+  const key = currentKey()
+  const invalid = new Error(__('Could not verify the stored copy. Keep your original and retry.'))
+  if (signal?.aborted || (await encryptedName(key, file)) !== title) throw invalid
+  const rows = await vaultCall<{ name: string; title: string }[]>('library', { title })
+  if (!Array.isArray(rows) || key !== currentKey() || signal?.aborted) throw invalid
+  if (!rows.length) return undefined
+  if (rows.length !== 1 || rows[0].title !== title) throw invalid
+  const response = await privateFetch(
+    '/api/method/photos.api.vault.original?node=' + encodeURIComponent(rows[0].name),
+    { signal }
+  )
+  if (!response.ok) throw invalid
+  const plain = await decryptBlob(key, title, await response.blob()).catch(() => {
+    throw invalid
+  })
+  if (
+    plain.size !== file.size ||
+    (await encryptedName(key, new File([plain], 'check'))) !== title ||
+    key !== currentKey() ||
+    signal?.aborted
+  )
+    throw invalid
+  return rows[0].name
+}
+
 export async function uploadFile(
   file: File,
   parent: string,
@@ -141,21 +167,11 @@ export async function uploadFile(
       return name
     } catch (error) {
       if (signal?.aborted || key !== currentKey()) throw error
-      const rows = await vaultCall<{ name: string; title: string }[]>('library', { title: encrypted.name })
-      if (rows.length !== 1 || rows[0].title !== encrypted.name) throw error
-      const response = await privateFetch(
-        '/api/method/photos.api.vault.original?node=' + encodeURIComponent(rows[0].name),
-        { signal }
-      )
-      if (!response.ok) throw error
-      const plain = await decryptBlob(key, encrypted.name, await response.blob())
-      if (
-        plain.size !== file.size ||
-        (await encryptedName(key, new File([plain], 'check'))) !== encrypted.name ||
-        key !== currentKey()
-      )
+      const verified = await verifyUpload(file, encrypted.name, signal).catch(() => {
         throw error
-      return rows[0].name
+      })
+      if (!verified) throw error
+      return verified
     }
   } catch (error) {
     if (error instanceof TypeError) throw new Error(__('Upload failed. Try again.'))

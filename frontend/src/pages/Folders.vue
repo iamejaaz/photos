@@ -59,7 +59,7 @@ const retrying = ref(false)
 async function load() {
   retrying.value = status.value === 'failed'
   try {
-    folders.value = await getFolders()
+    folders.value = await getFolders(true)
     status.value = 'ready'
   } catch {
     status.value = 'failed'

@@ -3,7 +3,7 @@ import { toast } from 'frappe-ui'
 import { currentKey, requestUnlock, vaultCall } from '../vault/session'
 import { encryptedName, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
-import { uploadFile } from '../resources/drive'
+import { uploadFile, verifyUpload } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
@@ -38,6 +38,7 @@ export const onUploaded = (fn: UploadListener) => {
 }
 const REFRESH_MS = 2000
 interface Task {
+  candidate?: string
   file: File
   item: UploadItem
   batch: Batch
@@ -53,7 +54,8 @@ const cancelledTasks: Task[] = []
 const uploadedNames: string[] = []
 async function knownUploads(files: File[]) {
   const key = currentKey()
-  const known = new Set<string>()
+  const known = new Map<number, string>()
+  const seen = new Set<string>()
   for (let start = 0; start < files.length; start += 500) {
     const names: string[] = []
     for (const file of files.slice(start, start + 500)) names.push(await encryptedName(key, file))
@@ -61,7 +63,8 @@ async function knownUploads(files: File[]) {
     if (!Array.isArray(result) || result.some((name) => !names.includes(name))) throw new Error(__('Invalid backup response'))
     const missing = new Set(result)
     names.forEach((name, index) => {
-      if (!missing.delete(name)) known.add(String(start + index))
+      if (seen.has(name) || !missing.has(name)) known.set(start + index, name)
+      seen.add(name)
     })
   }
   return known
@@ -112,15 +115,9 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   )
   upload.total += media.length
   const started = cancels
-  const existing = await knownUploads(media).catch(() => new Set<string>())
+  const existing = await knownUploads(media).catch(() => new Map<number, string>())
   const stopped = started !== cancels
-  const fresh = media
-    .map((file, index) => ({ file, item: items[index] }))
-    .filter(({ item }, index) => {
-      if (!existing.has(String(index))) return true
-      item.status = 'skipped'
-      return false
-    })
+  const fresh = media.map((file, index) => ({ file, item: items[index], candidate: existing.get(index) }))
   const tasks = stopped ? [] : fresh
   if (stopped)
     for (const task of fresh) {
@@ -152,14 +149,17 @@ async function run() {
       const { signal } = (controller = new AbortController())
       item.status = 'uploading'
       try {
-        folder ??= await getUploadFolder()
-        const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
-        if (name) {
+        if (task.candidate && (await verifyUpload(file, task.candidate, signal))) {
+          item.status = 'skipped'
+          upload.totalBytes -= file.size
+        } else {
+          folder ??= await getUploadFolder()
+          const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
           batch.names.push(name)
           uploadedNames.push(name)
+          item.status = 'done'
+          upload.bytes = before + file.size
         }
-        item.status = 'done'
-        upload.bytes = before + file.size
       } catch (error) {
         upload.bytes = before
         if (!signal.aborted && !navigator.onLine) {
@@ -171,7 +171,7 @@ async function run() {
         if (signal.aborted) cancel(task)
         else fail(task, (error as Error).message)
       }
-      if (!signal.aborted || item.status === 'done') upload.done++
+      if (item.status === 'done' || (!signal.aborted && item.status !== 'skipped')) upload.done++
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()

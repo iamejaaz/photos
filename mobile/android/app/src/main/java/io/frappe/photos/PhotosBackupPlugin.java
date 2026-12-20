@@ -222,7 +222,35 @@ public class PhotosBackupPlugin extends Plugin {
             return;
         }
         BackupScheduler.schedule(getContext());
+        offerRecovery(call.getString("site", ""), call.getString("user", ""));
         call.resolve();
+    }
+
+    private void offerRecovery(String site, String user) {
+        File root = new File(getContext().getFilesDir(), "shared");
+        java.util.List<File> files = SharedItems.queued(root);
+        if (files.isEmpty()) return;
+        String approved = site + " " + user;
+        android.app.Activity activity = getActivity();
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            new android.app.AlertDialog.Builder(activity)
+                .setTitle(R.string.recover_shares)
+                .setMessage(activity.getString(R.string.recover_shares_message, files.size(), user, site))
+                .setNegativeButton(R.string.recover_later, null)
+                .setPositiveButton(R.string.recover_upload, (dialog, which) -> io.execute(() -> {
+                    int moved;
+                    synchronized (BackupStore.class) {
+                        BackupStore store = new BackupStore(activity);
+                        if (!store.signedIn() || store.vaultKey().isEmpty()) return;
+                        moved = SharedItems.claim(root, files, approved, store.account());
+                    }
+                    if (moved > 0) BackupScheduler.schedule(activity);
+                    if (moved < files.size()) activity.runOnUiThread(() ->
+                        android.widget.Toast.makeText(activity, R.string.recover_failed, android.widget.Toast.LENGTH_LONG).show());
+                })).show();
+        });
     }
 
     @PluginMethod

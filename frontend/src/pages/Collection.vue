@@ -47,6 +47,7 @@ import type { Photo } from '../resources/photos'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { errorText } from '../resources/drive'
+import { unlocked } from '../vault/session'
 import { createFeed } from '../data/feed'
 
 const props = defineProps<{ kind: 'favourites' | 'archive' | 'trash' }>()
@@ -100,13 +101,16 @@ async function emptyTrash() {
   confirmEmpty.value = false
   emptying.value = true
   try {
-    const { count, queued } = (await call('photos.api.photos.empty_trash')) as {
+    const { count, queued, remaining } = (await call('photos.api.photos.empty_trash', {
+      encrypted: Number(unlocked.value),
+    })) as {
+      remaining?: number
       count: number
       queued: boolean
     }
     if (queued) return toast.info(__('Emptying trash. {0} items are being deleted forever.', [count]))
-    handle.feed.rows.splice(0)
-    handle.feed.hasNext = false
+    await handle.reload()
+    if (remaining) return toast.warning(__('Some items could not be deleted. Check the refreshed trash.'))
     toast.success(count === 1 ? __('Deleted 1 item forever') : __('Deleted {0} items forever', [count]))
   } catch (error) {
     toast.error(errorText(error) || __('Could not empty trash'))

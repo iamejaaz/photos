@@ -4,7 +4,14 @@ import { currentKey, unlocked } from './session'
 import { base64, decryptBlob, decryptPreview, type Preview } from './crypto'
 import { privateFetch } from './transport'
 
-type Entry = { title: string; meta?: Preview; digest?: string; packetSize?: number; url?: string }
+type Entry = {
+  scope?: AbortSignal
+  title: string
+  meta?: Preview
+  digest?: string
+  packetSize?: number
+  url?: string
+}
 const entries = new Map<string, Entry>()
 const originals = new Set<Entry>()
 const pending = new Map<Entry, Promise<string>>()
@@ -47,19 +54,29 @@ async function read(kind: 'preview' | 'original', name: string, signal: AbortSig
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
-export async function hydrate(rows: Photo[]) {
+export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted'>>(
+  rows: T[],
+  request?: AbortSignal,
+  keep?: (row: T) => boolean
+) {
   const files = rows.filter((row) => row.encrypted)
   if (!files.length) return rows
   const key = currentKey()
-  const signal = controller.signal
+  const session = controller.signal
+  const pending = new AbortController()
+  const abort = () => pending.abort()
+  const signal = pending.signal
+  if (request?.aborted) throw new DOMException('Cancelled', 'AbortError')
+  request?.addEventListener('abort', abort)
+  session.addEventListener('abort', abort)
+  const retained = new Map<string, Entry>()
   const worker = async () => {
     while (files.length) {
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const row = files.shift()!
       let entry = entries.get(row.name)
       if (entry?.title !== row.file_name) {
-        if (entry) release(entry)
         entry = { title: row.file_name }
-        entries.set(row.name, entry)
       }
       try {
         if (!entry.meta) {
@@ -82,16 +99,45 @@ export async function hydrate(rows: Photo[]) {
           metadata: 'encrypted',
         })
       } catch {
-        if (signal.aborted) throw new Error(__('Photos locked'))
+        if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
         Object.assign(row, {
           file_name: __('Cannot verify photo. Refresh to retry.'),
           metadata: 'unavailable',
         })
       }
+      if (!keep || keep(row)) retained.set(row.name, entry)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker))
-  if (signal.aborted || currentKey() !== key) throw new Error(__('Photos locked'))
+  try {
+    await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker))
+    if (signal.aborted || currentKey() !== key) throw new DOMException('Cancelled', 'AbortError')
+  } finally {
+    request?.removeEventListener('abort', abort)
+    session.removeEventListener('abort', abort)
+  }
+  const scoped: string[] = []
+  for (const [name, entry] of retained) {
+    const existing = entries.get(name)
+    if (keep && existing?.title === entry.title && existing.meta && !existing.scope) continue
+    if (existing && existing !== entry) release(existing)
+    entry.scope = keep ? request : undefined
+    if (entry.scope) scoped.push(name)
+    entries.set(name, entry)
+  }
+  if (scoped.length)
+    request?.addEventListener(
+      'abort',
+      () => {
+        for (const name of scoped) {
+          const entry = entries.get(name)
+          if (entry && entry.scope === request) {
+            release(entry)
+            entries.delete(name)
+          }
+        }
+      },
+      { once: true }
+    )
   return rows
 }
 

@@ -77,10 +77,10 @@
       >
         <LucideUpload class="size-8 text-ink-gray-6" />
         <div class="text-lg font-medium text-ink-gray-8">
-          {{ __('Drop to add photos') }}
+          {{ __('Drop to add photos and videos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ __('New photos are encrypted on this device. Videos are not supported yet.') }}
+          {{ __('Your device encrypts photos and videos before uploading them.') }}
         </div>
       </div>
     </div>

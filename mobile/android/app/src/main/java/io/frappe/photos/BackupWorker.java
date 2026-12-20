@@ -117,13 +117,13 @@ public class BackupWorker extends Worker {
                 continue;
             }
             String filename = VaultPhoto.filename(key, sha256(new FileInputStream(file)));
-            if (client.missing(new JSONArray().put(filename)).length() > 0) {
-                try {
+            try {
+                if (!client.verified(filename, file.length())) {
                     uploadPhoto(folder, filename, () -> new FileInputStream(file), name, mime, file.length(), file.lastModified());
-                } catch (BackupClient.Rejected e) {
-                    skipped = name + ": " + e.getMessage();
-                    continue;
                 }
+            } catch (BackupClient.Rejected e) {
+                skipped = name + ": " + e.getMessage();
+                continue;
             }
             client.checkAccount();
             file.delete();
@@ -143,7 +143,7 @@ public class BackupWorker extends Worker {
             } catch (IOException | RuntimeException e) {
                 throw new BackupClient.Rejected("Could not encrypt this media file");
             }
-            client.upload(folder, filename, file.length(), (offset, length) -> readFile(file, offset, length));
+            client.upload(folder, filename, file.length(), size, (offset, length) -> readFile(file, offset, length));
         } finally {
             file.delete();
         }
@@ -195,25 +195,25 @@ public class BackupWorker extends Worker {
                     if (hash == null) continue;
                     uploads.add(() -> {
                         if (isStopped() || fatal.get() != null) return null;
-                        if (wanted.contains(hash)) {
-                            try {
+                        try {
+                            if (wanted.contains(hash) || !client.verified(hash, item.size)) {
                                 uploadPhoto(folder, hash, () -> {
                                     InputStream stream = getApplicationContext().getContentResolver().openInputStream(item.uri);
                                     if (stream == null) throw new IOException("Could not read photo");
                                     return stream;
                                 }, item.name, item.mime, item.size, item.modified);
                                 dropsInRow.set(0);
-                            } catch (BackupClient.Rejected e) {
-                                skipped = item.name + ": " + e.getMessage();
-                                return null;
-                            } catch (BackupClient.Dropped e) {
-                                if (BackupClient.siteDown(e) || dropsInRow.incrementAndGet() >= MAX_DROPS_IN_ROW) fatal.compareAndSet(null, e);
-                                else skipped = e.getMessage();
-                                return null;
-                            } catch (IOException e) {
-                                fatal.compareAndSet(null, e);
-                                return null;
                             }
+                        } catch (BackupClient.Rejected e) {
+                            skipped = item.name + ": " + e.getMessage();
+                            return null;
+                        } catch (BackupClient.Dropped e) {
+                            if (BackupClient.siteDown(e) || dropsInRow.incrementAndGet() >= MAX_DROPS_IN_ROW) fatal.compareAndSet(null, e);
+                            else skipped = e.getMessage();
+                            return null;
+                        } catch (IOException e) {
+                            fatal.compareAndSet(null, e);
+                            return null;
                         }
                         synchronized (BackupStore.class) {
                             client.checkAccount();

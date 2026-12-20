@@ -340,9 +340,14 @@ def timeline(
     place: str | None = None,
     thing: str | None = None,
     encrypted: int = 0,
+    local_search: int = 0,
 ):
     filtered = search or camera or place or thing
-    query = _apply_search(media_query(archived=None if filtered else False, encrypted=cint(encrypted) and not filtered), search)
+    query = media_query(
+        archived=None if filtered or cint(local_search) else False,
+        encrypted=cint(encrypted) and not filtered,
+    )
+    query = _apply_search(query, search)
     if camera:
         query = query.where(Metadata.camera == camera)
     if place:
@@ -363,9 +368,10 @@ def recently_added(start: int = 0, limit: int | None = None, encrypted: int = 0)
 
 
 @frappe.whitelist()
-def folders():
+def folders(encrypted: int = 0):
+    options = {"archived": None, "libraries": True, "encrypted": cint(encrypted)}
     rows = (
-        media_base(archived=None, libraries=True)
+        media_base(**options)
         .select(Node.parent_node.as_("folder"), fn.Count(Node.name).as_("count"), fn.Max(taken).as_("latest"))
         .groupby(Node.parent_node)
         .orderby(fn.Max(taken), order=Order.desc)
@@ -378,11 +384,11 @@ def folders():
             continue
         folder = frappe.db.get_value(drive.NODE, row.folder, ["title", "owner"], as_dict=True)
         cover = (
-            media_query(archived=None, libraries=True)
+            media_query(**options)
             .where(Node.parent_node == row.folder)
             .orderby(Node.name, order=Order.desc)
             .limit(1)
-            .select(Node.name)
+            .select(Node.name, Node.title)
             .run(as_dict=True)
         )
         result.append(
@@ -393,6 +399,7 @@ def folders():
                 "owner_name": frappe.utils.get_fullname(folder.owner),
                 "count": row.count,
                 "cover": cover[0].name if cover else None,
+                "encrypted_title": cover[0].title if cover and cover[0].mime_type == "application/octet-stream" else None,
             }
         )
     return result
@@ -476,13 +483,25 @@ def archived(start: int = 0, limit: int | None = None, encrypted: int = 0):
 EMPTY_TRASH_INLINE = 100
 
 
+def _trash_scope(encrypted, include_hidden):
+    return {
+        "encrypted": cint(encrypted),
+        "state": TRASHED,
+        "shared": False,
+        "archived": None,
+        "hidden": None if include_hidden else False,
+    }
+
+
+def _trash_names(encrypted, include_hidden=False):
+    return media_base(**_trash_scope(encrypted, include_hidden)).select(Node.name).run(pluck=True)
+
+
 @frappe.whitelist()
 def trash(start: int = 0, limit: int | None = None, encrypted: int = 0):
     from photos.api.hidden import _unlocked
 
-    query = media_query(
-        encrypted=cint(encrypted), state=TRASHED, shared=False, archived=None, hidden=None if _unlocked() else False
-    ).select(Node.trashed_at.as_("trashed_on"))
+    query = media_query(**_trash_scope(encrypted, _unlocked())).select(Node.trashed_at.as_("trashed_on"))
     return page(query, start, limit)
 
 
@@ -506,34 +525,43 @@ def library_media(user, state=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def empty_trash():
-    names = library_media(frappe.session.user, TRASHED)
-    queued = len(names) > EMPTY_TRASH_INLINE
-    if queued:
+def empty_trash(encrypted: int = 0):
+    from photos.api.hidden import _unlocked
+
+    # Background workers have their own session. Snapshot the request's authorized scope.
+    include_hidden = _unlocked()
+    names = _trash_names(encrypted, include_hidden)
+    if len(names) > EMPTY_TRASH_INLINE:
         frappe.enqueue(
             "photos.api.photos.delete_trashed",
             queue="long",
             timeout=60 * 60,
             names=names,
             user=frappe.session.user,
+            encrypted=cint(encrypted),
+            include_hidden=include_hidden,
         )
-    else:
-        delete_trashed(names, frappe.session.user)
-    return {"count": len(names), "queued": queued}
+        return {"count": len(names), "queued": True}
+    count = delete_trashed(names, frappe.session.user, encrypted, include_hidden)
+    return {"count": count, "queued": False, "remaining": len(names) - count}
 
 
-def delete_trashed(names, user):
+def delete_trashed(names, user, encrypted=0, include_hidden=False):
     from photos.utils.cleanup import forget_blobs, forget_rows
 
     if frappe.session.user != user:
         frappe.set_user(user)
-    library = set(library_media(user))
-    names = sorted(set(names) & set(library_media(user, TRASHED)))
-    companions = frappe.get_all("Photo Metadata", filters={"name": ["in", names or [""]]}, pluck="live_video")
-    purged = drive.purge(names + [name for name in companions if name in library])["ok"]
+    names = sorted(set(names) & set(_trash_names(encrypted, include_hidden)))
+    purged = drive.purge_trashed(names)["ok"]
+    count = len(purged)
+    companions = frappe.get_all("Photo Metadata", filters={"name": ["in", purged or [""]]}, pluck="live_video")
+    if any(companions):
+        library = set(library_media(user))
+        purged.extend(drive.purge([name for name in companions if name in library])["ok"])
     forget_rows(purged)
     frappe.db.after_commit.add(lambda: forget_blobs(purged))
-    frappe.publish_realtime("photos-trash-emptied", {"count": len(names)}, user=user, after_commit=True)
+    frappe.publish_realtime("photos-trash-emptied", {"count": count}, user=user, after_commit=True)
+    return count
 
 
 @frappe.whitelist(methods=["POST"])
@@ -581,8 +609,8 @@ def scan_pending():
 
 
 @frappe.whitelist()
-def has_media():
-    return bool(media_base(archived=None, hidden=None).select(Node.name).limit(1).run())
+def has_media(encrypted: int = 0):
+    return bool(media_base(archived=None, hidden=None, encrypted=cint(encrypted)).select(Node.name).limit(1).run())
 
 
 @frappe.whitelist()

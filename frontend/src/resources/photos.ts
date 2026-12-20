@@ -1,6 +1,6 @@
 import { hydrate } from '../vault/media'
 import { unlocked } from '../vault/session'
-import { call } from 'frappe-ui'
+import { call, frappeRequest } from 'frappe-ui'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
@@ -71,7 +71,7 @@ const personal = new Set([
   'folder_photos',
   'photos.api.hidden.hidden_photos',
 ])
-export async function fetchPage(method: string, params: Record<string, unknown>): Promise<Page> {
+export async function fetchPage(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Page> {
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
@@ -81,18 +81,24 @@ export async function fetchPage(method: string, params: Record<string, unknown>)
           .trim()
           .toLowerCase()
       : ''
-  if (query) delete args.search
+  if (query) {
+    delete args.search
+    args.local_search = 1
+  }
   if (include) args.encrypted = 1
+  const matches = (row: Photo) => {
+    const type = isVideo(row) ? 'videos' : 'photos'
+    return [row.file_name, row.taken, row.camera, row.mime_type, type].some((field) =>
+      field?.toLowerCase().includes(query)
+    )
+  }
   for (;;) {
-    const page = (await call(target, args)) as Page
-    if (include) await hydrate(page.rows)
+    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+    const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
+    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+    if (include) await hydrate(page.rows, signal, query ? matches : undefined)
     if (!query) return page
-    page.rows = page.rows.filter((row) => {
-      const type = isVideo(row) ? 'videos' : 'photos'
-      return [row.file_name, row.taken, row.camera, row.mime_type, type].some((field) =>
-        field?.toLowerCase().includes(query)
-      )
-    })
+    page.rows = page.rows.filter(matches)
     delete page.total
     if (page.rows.length || !page.has_next) return page
     if (page.next_start <= Number(args.start || 0)) throw new Error(__('Invalid pagination'))
@@ -111,7 +117,8 @@ export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memori
 export const getPlaces = () => call(`${PHOTOS}.places`) as Promise<Place[]>
 export const getMonths = () =>
   call(`${PHOTOS}.months`, { encrypted: Number(unlocked.value) }) as Promise<MonthCount[]>
-export const hasMedia = () => call(`${PHOTOS}.has_media`) as Promise<boolean>
+export const hasMedia = () =>
+  call(`${PHOTOS}.has_media`, { encrypted: Number(unlocked.value) }) as Promise<boolean>
 export const getScanPending = () => call(`${PHOTOS}.scan_pending`) as Promise<number>
 export interface Folder {
   name: string
@@ -120,8 +127,17 @@ export interface Folder {
   owner_name: string
   count: number
   cover: string | null
+  encrypted_title?: string | null
 }
-export const getFolders = () => call(`${PHOTOS}.folders`) as Promise<Folder[]>
+export async function getFolders(loadCovers = false) {
+  const folders = (await call(`${PHOTOS}.folders`, { encrypted: Number(unlocked.value) })) as Folder[]
+  if (loadCovers) {
+    await hydrate(folders.flatMap(({ cover, encrypted_title }) =>
+      cover && encrypted_title ? [{ name: cover, file_name: encrypted_title, encrypted: 1 }] : []
+    ))
+  }
+  return folders
+}
 export interface SharedLibrary {
   name: string
   owner: string

@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+import mimetypes
 import re
 
 import frappe
@@ -177,18 +178,29 @@ def guard_upload():
     parent = fields.get("parent_node")
     if not isinstance(parent, str) or not parent:
         return
+    title = fields.get("filename")
+    if not isinstance(title, str):
+        return
+    encrypted = title.lower().endswith(".penc")
+    mime = fields.get("mime")
+    inferred = mimetypes.guess_file_type(title)[0] or ""
+    if not encrypted and not any(
+        value.lower().startswith(("image/", "video/")) for value in (mime, inferred) if isinstance(value, str)
+    ):
+        return
     row = frappe.db.get_value(drive.NODE, parent, ["title", "parent_node", "root", "owner"], as_dict=True)
     if not row or row.title != drive.LIBRARY_FOLDER or row.parent_node != row.root:
         return
     if drive.personal_root(row.owner, create=False) != row.root:
         return
-    title = fields.get("filename")
+    enrolled = frappe.db.exists("Photo Vault", {"user": row.owner})
+    if not enrolled and not encrypted:
+        return
     if (
         row.owner != _user()
-        or not isinstance(title, str)
         or not TITLE.fullmatch(title)
         or fields.get("mime") != "application/octet-stream"
         or fields.get("replaces")
-        or not frappe.db.exists("Photo Vault", {"user": row.owner})
+        or not enrolled
     ):
         frappe.throw("Use an updated Photos client to upload encrypted media.", frappe.PermissionError)

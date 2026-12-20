@@ -51,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { refDebounced, useIntervalFn, useMediaQuery } from '@vueuse/core'
 import { Button, TextInput, usePageMeta } from 'frappe-ui'
@@ -96,17 +96,26 @@ const count = computed(() => {
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
 const pending = ref(0)
+let scanRequest = 0
 async function checkPending() {
+  const request = ++scanRequest
   const before = pending.value
-  pending.value = await getScanPending().catch(() => 0)
+  const count = await getScanPending().catch(() => 0)
+  if (request !== scanRequest) return
+  pending.value = count
   if (pending.value < before && hasQuery.value) handle.refresh()
 }
 const poll = useIntervalFn(checkPending, 10000, { immediate: false })
 watch(pending, (value) => (value ? poll.resume() : poll.pause()))
 checkPending()
+onBeforeUnmount(() => {
+  scanRequest++
+  handle.cancel()
+})
 watch(params, (value) => {
   handle.feed.params = value
   if (hasQuery.value) handle.reload()
+  else handle.cancel()
   checkPending()
 })
 watch(() => route.query.q, q => { query.value = String(q || '') })

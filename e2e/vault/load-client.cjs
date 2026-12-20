@@ -1,0 +1,19 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+
+module.exports = function load(file, imports) {
+  const src = fs.readFileSync(path.join(__dirname, '../../frontend/src', file + '.ts'), 'utf8')
+  const { outputText } = ts.transpileModule(src.replaceAll('import.meta.env.VITE_NATIVE', 'false'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  })
+  const result = {}
+  new Function('exports', 'require', '__', 'window', 'navigator', outputText)(
+    result,
+    (id) => imports[id],
+    (x) => x,
+    {},
+    { onLine: true }
+  )
+  return result
+}

@@ -15,7 +15,11 @@ import java.util.UUID;
 
 final class SharedItems {
     static File folder(Context context, String account) {
-        File folder = new File(context.getFilesDir(), "shared/" + UUID.nameUUIDFromBytes(account.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return accountFolder(new File(context.getFilesDir(), "shared"), account);
+    }
+
+    private static File accountFolder(File root, String account) {
+        File folder = new File(root, UUID.nameUUIDFromBytes(account.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
         folder.mkdirs();
         return folder;
     }
@@ -43,10 +47,27 @@ final class SharedItems {
     }
 
     static List<File> list(Context context, String account) {
-        File[] files = folder(context, account).listFiles();
+        return queued(folder(context, account));
+    }
+
+    static List<File> queued(File folder) {
+        File[] files = folder.listFiles();
         List<File> result = new ArrayList<>();
-        if (files != null) for (File file : files) if (!file.getName().endsWith(".part")) result.add(file);
+        if (files != null) for (File file : files)
+            if (file.isFile() && !file.getName().endsWith(".part")) result.add(file);
         return result;
+    }
+
+    static int claim(File root, List<File> files, String approved, String active) {
+        if (approved.isEmpty() || !approved.equals(active)) return 0;
+        File folder = accountFolder(root, approved);
+        int moved = 0;
+        for (File file : files) {
+            if (!root.equals(file.getParentFile()) || !file.isFile() || file.getName().endsWith(".part")) continue;
+            File destination = new File(folder, file.getName());
+            if (!destination.exists() && file.renameTo(destination)) moved++;
+        }
+        return moved;
     }
 
     static boolean pending(Context context) { return !list(context, new BackupStore(context).account()).isEmpty(); }

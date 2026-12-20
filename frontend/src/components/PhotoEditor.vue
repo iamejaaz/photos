@@ -449,9 +449,10 @@ async function save() {
       lastModified: new Date(props.photo.taken).getTime(),
     })
     if (!(await requestUnlock())) return
-    await uploadFile(file, await getUploadFolder(), () => {})
+    const name = await uploadFile(file, await getUploadFolder(), () => {})
     toast.success(__('Saved to Photos'))
     emit('close')
+    emit('saved', name)
   } catch {
     toast.error(__("Couldn't save the copy. Try again."))
   } finally {

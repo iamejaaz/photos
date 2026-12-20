@@ -143,6 +143,9 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                     guard client.active else { return }
                     if asset.mediaType == .video && !store.includeVideos { continue }
                     do {
+                        guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+                            throw BackupError.rejected("Cannot check source size")
+                        }
                         if wanted.contains(title) {
                             let target = staging.appendingPathComponent(UUID().uuidString)
                             defer { try? manager.removeItem(at: target) }
@@ -152,8 +155,10 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                                     width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
                             }
                             try manager.removeItem(at: file)
-                            try await client.upload(folder: folder, name: title, file: target)
+                            try await client.confirm(folder: folder, name: title, size: size, upload: target)
                             wanted.remove(title)
+                        } else {
+                            try await client.confirm(folder: folder, name: title, size: size, upload: nil)
                         }
                         try client.ifActive {
                             store.markDone(key(asset), hash: title)
@@ -258,6 +263,43 @@ enum VaultPhoto {
             throw BackupError.rejected("Cannot encrypt media")
         }
         return packet
+    }
+
+    static func maximumLength(_ size: Int) -> Int64 {
+        Int64(size + 8 + 524288 + 28 * ((size + block - 1) / block))
+    }
+
+    static func verify(_ file: URL, title: String, size: Int, key: SymmetricKey) throws {
+        let failure = BackupError.rejected("Invalid encrypted backup")
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        func read(_ count: Int) throws -> Data {
+            guard let bytes = try handle.read(upToCount: count), bytes.count == count else { throw failure }
+            return bytes
+        }
+        func open(_ packet: Data, _ key: SymmetricKey, _ context: String) throws -> Data {
+            try AES.GCM.open(AES.GCM.SealedBox(combined: packet), using: key, authenticating: Data(("PHE2:" + context).utf8))
+        }
+        try Task.checkCancellation()
+        let id = String(title.dropLast(5))
+        guard size > 0, try read(4) == Data("PHE2".utf8) else { throw failure }
+        let length = try read(4).reduce(0) { $0 * 256 + Int($1) }
+        guard (152...524288).contains(length), try read(64) == Data(id.utf8) else { throw failure }
+        let fileKey = try SymmetricKey(data: open(read(60), key, "key:" + id))
+        let preview = try open(read(length - 124), fileKey, "preview:" + id)
+        guard let metadata = try JSONSerialization.jsonObject(with: preview) as? [String: Any],
+              metadata["size"] as? Int == size else { throw failure }
+        var hash = SHA256()
+        for offset in stride(from: 0, to: size, by: block) {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let packet = try read(min(block, size - offset) + 28)
+                let plain = try open(packet, fileKey, "chunk:\(id):\(offset / block):\(size)")
+                hash.update(data: plain)
+            }
+        }
+        let checksum = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        guard try handle.read(upToCount: 1)?.isEmpty != false, Self.title(checksum, key) == title else { throw failure }
     }
 
     private static func thumbnail(_ file: URL, video: Bool) throws -> String {
