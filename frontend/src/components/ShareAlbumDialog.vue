@@ -152,12 +152,13 @@ import { api, client } from '@/api'
 import { GENERAL, PUBLIC, type GrantList, groupName, groupPrincipal, nodeGrants } from '@/apps/drive/client/grants'
 import { DRIVE_ROLES } from '@/apps/drive/client/types'
 import { type Album, albumLink } from '../resources/albums'
+import { enrolled } from '../vault/session'
 import { errorText } from '../resources/drive'
 import { loadAlbums } from '../data/albums'
 import AlbumLinkSettings from './AlbumLinkSettings.vue'
 import ShareLink from './ShareLink.vue'
 
-const props = defineProps<{ album: Pick<Album, 'node' | 'name' | 'title' | 'access'>; library?: boolean }>()
+const props = defineProps<{ album: Pick<Album, 'node' | 'name' | 'title' | 'access' | 'allow_plaintext_upload'>; library?: boolean }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ changed: [] }>()
 
@@ -171,8 +172,13 @@ const ROLES = [
   },
 ]
 const MANAGE = { value: DRIVE_ROLES.manage, label: __('Can manage'), description: __('Also share the album') }
-const roles = props.library ? ROLES.slice(0, 1) : ROLES
-const rolesFor = (role: number) => [...new Set([...roles, ...[...ROLES, MANAGE].filter((each) => each.value === role)])]
+const roles = computed(() => {
+  if (props.library) return ROLES.slice(0, 1)
+  if (enrolled.value !== false || props.album.allow_plaintext_upload === false)
+    return ROLES.filter((entry) => entry.value !== DRIVE_ROLES.upload)
+  return ROLES
+})
+const rolesFor = (role: number) => [...new Set([...roles.value, ...[...ROLES, MANAGE].filter((each) => each.value === role)])]
 const shown = (role: number) =>
   [DRIVE_ROLES.manage, DRIVE_ROLES.edit, DRIVE_ROLES.upload].find((step) => role >= step) ?? DRIVE_ROLES.read
 

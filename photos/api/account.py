@@ -63,51 +63,74 @@ def after_account_deletion(doc, method=None):
             email=doc.email,
             queue="long",
             timeout=4 * 60 * 60,
-            job_id=f"photos-purge::{doc.name}",
+            job_id=f"photos-account-purge::{doc.name}",
             deduplicate=True,
             enqueue_after_commit=True,
         )
 
 
 def purge_library(user, email=None):
+    from photos.api.photos import library_media
+    from photos.api.vault import _files
+
+    erasing = email is not None
+    if erasing and not frappe.db.exists(
+        DELETION_REQUEST, {"name": user, "status": "Deleted", "email": email}
+    ):
+        frappe.throw(_("Account deletion has not been confirmed."), frappe.PermissionError)
     previous = frappe.session.user
     frappe.set_user(user)
     try:
-        files = _media_files(user)
+        root = drive.personal_root(user, create=False)
+        if erasing and not root:
+            # Suite archives the personal root when Frappe disables the account.
+            root = frappe.db.get_value(
+                "Drive Root", {"kind": "Personal", "user": user, "state": "Archived"}, "name"
+            )
+            if not root:
+                frappe.throw(_("Cannot locate the deleted account's Drive. Recovery keys retained."))
+        files = library_media(user, root=root)
+        if erasing:
+            protected = _files(("Active", "Trashed"), registered_only=True, root=root)
+            files.extend(protected.select("name").run(pluck=True))
         failed = set()
         for start in range(0, len(files), drive.BATCH_SIZE):
-            result = drive.purge(files[start : start + drive.BATCH_SIZE])
-            for row in result["failed"]:
-                frappe.log_error(f"Photos could not delete {row['node']}")
-                failed.add(row["node"])
-            for name in result["ok"]:
+            batch = files[start : start + drive.BATCH_SIZE]
+            deleted = set(drive.purge(batch)["ok"]).intersection(batch)
+            failed.update(set(batch) - deleted)
+            for name in deleted:
                 for path in derived_path(name, "").parent.glob(f"{name}.*"):
                     path.unlink(missing_ok=True)
+            _forget_deleted(list(deleted))
             frappe.db.commit()
-        _delete_records(user, [name for name in files if name not in failed], email)
+        if erasing:
+            # Keep the envelope for previous builds' readable but unregistered files as well.
+            remaining = _files(("Active", "Trashed"), root=root)
+            failed.update(remaining.select("name").run(pluck=True))
+        if not failed:
+            _delete_records(user, email)
+            if erasing:
+                frappe.db.delete("Photo Vault", {"user": user})
+        if failed:
+            frappe.log_error(f"Photos could not delete {len(failed)} library items")
         frappe.db.commit()
     finally:
         frappe.set_user(previous)
     frappe.publish_realtime("photos_library_deleted", {"failed": len(failed)}, user=user, after_commit=True)
 
 
-def _media_files(user):
-    from photos.api.photos import library_media
+def _forget_deleted(files):
+    if not files:
+        return
+    for doctype in ("Photo Face", "Photo Metadata", "Photo Album Item", "Photo Archive", "Photo Hidden"):
+        frappe.db.delete(doctype, {"file": ["in", files]})
 
-    return library_media(user)
 
-
-def _delete_records(user, files, email=None):
+def _delete_records(user, email=None):
     for album in frappe.get_all("Photo Album", filters={"owner": user}, pluck="name"):
         frappe.delete_doc("Photo Album", album, ignore_permissions=True, force=True)
     for doctype in ("Photo Person", "Photo Album Activity", "Photo Import"):
         frappe.db.delete(doctype, {"owner": user})
-    for doctype in ("Photo Archive", "Photo Hidden"):
-        frappe.db.delete(doctype, {"user": user})
-    for start in range(0, len(files), 500):
-        batch = files[start : start + 500]
-        for doctype in ("Photo Face", "Photo Metadata", "Photo Album Item", "Photo Archive", "Photo Hidden"):
-            frappe.db.delete(doctype, {"file": ["in", batch]})
     for key in USER_DEFAULTS:
         for parent in {user, email or user}:
             frappe.defaults.clear_user_default(key, parent)

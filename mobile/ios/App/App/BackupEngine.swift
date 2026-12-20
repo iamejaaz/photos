@@ -106,6 +106,13 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private func run() async {
         let client = BackupClient(store: store)
         guard let vault = client.vault, client.active else { return }
+        defer {
+            if Task.isCancelled {
+                try? client.ifActive(evenIfCancelled: true) {
+                    store.finished("Backup interrupted. Resume to finish pending items.")
+                }
+            }
+        }
         var skipped: String?
         do {
             let manager = FileManager.default
@@ -176,10 +183,6 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             if client.active { store.finished("Backup paused. Check your connection and available space.") }
         }
         schedule()
-    }
-
-    func freeable() async throws -> (assets: [PHAsset], bytes: Int64) {
-        ([], 0)
     }
 
     private func primaryResource(_ asset: PHAsset) -> (PHAssetResource, String)? {
@@ -287,8 +290,7 @@ enum VaultPhoto {
         guard (152...524288).contains(length), try read(64) == Data(id.utf8) else { throw failure }
         let fileKey = try SymmetricKey(data: open(read(60), key, "key:" + id))
         let preview = try open(read(length - 124), fileKey, "preview:" + id)
-        guard let metadata = try JSONSerialization.jsonObject(with: preview) as? [String: Any],
-              metadata["size"] as? Int == size else { throw failure }
+        guard validPreview(preview, size: size) else { throw failure }
         var hash = SHA256()
         for offset in stride(from: 0, to: size, by: block) {
             try Task.checkCancellation()
@@ -300,6 +302,26 @@ enum VaultPhoto {
         }
         let checksum = hash.finalize().map { String(format: "%02x", $0) }.joined()
         guard try handle.read(upToCount: 1)?.isEmpty != false, Self.title(checksum, key) == title else { throw failure }
+    }
+
+    private struct Preview: Decodable {
+        let name, mime, thumb: String
+        let size, width, height, date: Int
+        let duration: Double
+    }
+
+    static func validPreview(_ data: Data, size: Int) -> Bool {
+        let maxInteger = 9_007_199_254_740_991
+        guard String(data: data, encoding: .utf8) != nil,
+              let p = try? JSONDecoder().decode(Preview.self, from: data),
+              !p.name.isEmpty, p.name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\\0")) == nil,
+              formats.contains(p.mime), (1...maxInteger).contains(p.size), p.size == size,
+              (1...maxInteger).contains(p.width), (1...maxInteger).contains(p.height),
+              (-maxInteger...maxInteger).contains(p.date), p.duration.isFinite,
+              p.mime.hasPrefix("video/") ? p.duration > 0 : p.duration == 0,
+              p.thumb.hasPrefix("/9j/"), let jpeg = Data(base64Encoded: p.thumb),
+              jpeg.suffix(2) == Data([0xff, 0xd9]), jpeg.base64EncodedString() == p.thumb else { return false }
+        return true
     }
 
     private static func thumbnail(_ file: URL, video: Bool) throws -> String {
@@ -348,6 +370,9 @@ enum VaultPhoto {
             "size": size, "thumb": try thumbnail(file, video: video),
             "width": width, "height": height, "duration": video ? duration : 0,
         ])
+        guard size <= 9_007_199_254_740_991, validPreview(metadata, size: Int(size)) else {
+            throw BackupError.rejected("Invalid preview metadata")
+        }
         let id = String(title.dropLast(5))
         let fileKey = SymmetricKey(size: .bits256)
         var preview = Data(id.utf8)

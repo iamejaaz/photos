@@ -72,18 +72,18 @@
         <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
           <LucideImages class="size-6 text-ink-gray-6" />
         </div>
-        <div class="text-lg font-medium text-ink-gray-8">{{ __('No photos in your library yet') }}</div>
+        <div class="text-lg font-medium text-ink-gray-8">{{ __('No unencrypted photos available') }}</div>
         <div class="max-w-sm text-base text-ink-gray-5">
-          {{ __('Upload photos and they are added to this album.') }}
+          {{ __('Encrypted photos cannot be added to albums yet.') }}
         </div>
       </div>
     </div>
     <template #actions>
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-3">
-          <Button @click="uploadFromComputer">
+          <Button v-if="album.allow_plaintext_upload && enrolled === false" @click="uploadFromComputer">
             <template #prefix><LucideUpload class="size-4" /></template>
-            {{ __('Upload') }}
+            {{ __('Upload unencrypted') }}
           </Button>
           <span class="text-base text-ink-gray-6">{{ __('{0} selected', [picked.size]) }}</span>
         </div>
@@ -103,6 +103,7 @@ import LucideImages from '~icons/lucide/images'
 import LucideUpload from '~icons/lucide/upload'
 
 import { type Album, addToAlbum, getAlbumFiles } from '../resources/albums'
+import { enrolled } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
 import { createFeed } from '../data/feed'
 import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
@@ -114,7 +115,7 @@ const props = defineProps<{ album: Album }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ added: [] }>()
 
-const handle = createFeed('timeline')
+const handle = createFeed('photos.api.albums.album_candidates')
 const groups = computed(() => dayGroups(handle.feed.rows, 'taken', true))
 const phone = useMediaQuery('(max-width: 639px)')
 const columns = computed(() => (phone.value ? 4 : 6))
@@ -168,7 +169,8 @@ function uploadFromComputer() {
 async function save() {
   saving.value = true
   try {
-    await addToAlbum(props.album.name, [...picked])
+    const added = await addToAlbum(props.album.name, [...picked])
+    if (!added) return toast.warning(__('No photos were added. Check your sharing permissions.'))
     toast.success(__('Added to {0}', [props.album.title]))
     open.value = false
     emit('added')

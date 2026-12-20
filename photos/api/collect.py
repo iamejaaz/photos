@@ -5,7 +5,7 @@ from pathlib import Path
 import frappe
 from frappe.rate_limiter import rate_limit
 from photos import drive
-from photos.api.albums import ALBUM, _broadcast, album_access
+from photos.api.albums import ALBUM, _allow_plaintext_upload, _broadcast, album_access
 
 MAX_SIZE = 100 * 1024 * 1024
 GUEST_DAILY_LIMIT = 500
@@ -19,6 +19,9 @@ VIDEO = {".mp4", ".mov", ".m4v"}
 def upload(album: str, name: str | None = None):
     if not album_access(album)["upload"]:
         frappe.throw("You can't add photos to this album.", frappe.PermissionError)
+    owner = frappe.db.get_value(ALBUM, album, "owner")
+    if not _allow_plaintext_upload(owner):
+        frappe.throw("Encrypted album uploads are unavailable.", frappe.PermissionError)
     upload = frappe.request.files.get("file")
     if not upload or not upload.filename:
         frappe.throw("Pick a photo or video.")
@@ -38,7 +41,6 @@ def upload(album: str, name: str | None = None):
         frappe.throw("Tell us your name first.")
     if guest and _guest_uploads_today(album) >= GUEST_DAILY_LIMIT:
         frappe.throw("This album has had too many uploads today. Try again tomorrow.")
-    owner = frappe.db.get_value(ALBUM, album, "owner")
     if guest:
         try:
             stored = _store(content, Path(upload.filename).name, album, owner)

@@ -1,9 +1,26 @@
 import { privateFetch } from './transport'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import { photosBackup } from '../native/backup'
 import { exportMaster, type VaultKey } from './crypto'
+
+// Locked accounts still require encrypted uploads. Unknown status must fail closed.
+const enrollment = ref<{ site: string; user: string; enabled: boolean } | null>(null)
+export const enrolled = computed(() => {
+  const state = enrollment.value
+  return state && state.site === siteOrigin() && state.user === getSessionUser() ? state.enabled : null
+})
+
+export async function checkEnrollment() {
+  try {
+    await vaultCall('status')
+    return enrolled.value
+  } catch {
+    enrollment.value = null
+    return null
+  }
+}
 
 export const visible = ref(false)
 export const unlocked = ref(false)
@@ -12,6 +29,7 @@ let active: { user: string; site: string; key: VaultKey } | null = null
 let waiting: ((ok: boolean) => void)[] = []
 
 export async function vaultCall<T>(method: string, data: object = {}): Promise<T> {
+  const site = siteOrigin()
   const response = await privateFetch('/api/method/photos.api.vault.' + method, {
     method: 'POST',
     cache: 'no-store',
@@ -21,6 +39,12 @@ export async function vaultCall<T>(method: string, data: object = {}): Promise<T
   if (!response.ok) throw new Error(__('Could not reach Photos. Try again.'))
   const { message } = await response.json()
   if (message === undefined) throw new Error(__('Unexpected response from Photos'))
+  if (method === 'status') {
+    if (!message?.user || message.user !== getSessionUser() || site !== siteOrigin() ||
+        (message.envelope !== null && !message.envelope)) throw new Error(__('Invalid encryption status'))
+    if (message.envelope || !enrolled.value)
+      enrollment.value = { site, user: message.user, enabled: !!message.envelope }
+  }
   return message
 }
 
@@ -59,6 +83,7 @@ export async function unlockBackup() {
 
 export function activate(key: VaultKey, user: string) {
   if (user !== getSessionUser()) throw new Error(__('Account changed. Reload Photos.'))
+  enrollment.value = { site: siteOrigin(), user, enabled: true }
   active = { user, site: siteOrigin(), key }
   unlocked.value = true
 }

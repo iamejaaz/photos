@@ -278,7 +278,6 @@ export async function encryptMedia(
   return new File(parts, name, { type: 'application/octet-stream' })
 }
 
-export const encryptPhoto = encryptMedia
 
 async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer) {
   if (packet.byteLength < 28 || packet.byteLength > maxPreview) throw new Error('Invalid preview')

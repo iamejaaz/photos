@@ -32,26 +32,6 @@ class TestPhotoVault(TestCase):
             with self.assertRaises(frappe.ValidationError):
                 vault._packet(io.BytesIO(data))
 
-    def test_dedup_scoped_to_active_personal_files(self):
-        a, b = "a" * 64 + ".penc", "b" * 64 + ".penc"
-        with (
-            patch.object(vault, "_user", return_value="owner@example.com"),
-            patch.object(vault.drive, "personal_root", return_value="personal"),
-            patch.object(frappe, "get_all", return_value=[a]) as lookup,
-        ):
-            self.assertEqual(vault.missing([a, b, b]), [b])
-            self.assertEqual(
-                lookup.call_args.kwargs["filters"],
-                {
-                    "root": "personal",
-                    "state": "Active",
-                    "owner": "owner@example.com",
-                    "mime": "application/octet-stream",
-                    "kind": "file",
-                    "title": ["in", [a, b, b]],
-                },
-            )
-
     def test_refuse_cross_account_key_creation(self):
         with patch.object(vault, "_user", return_value="owner@example.com"):
             with self.assertRaises(frappe.PermissionError):
@@ -66,39 +46,21 @@ class TestPhotoVault(TestCase):
             with self.assertRaises(frappe.ValidationError):
                 vault._packet(io.BytesIO(b"PHE2" + length.to_bytes(4, "big") + data))
 
-    def test_access_checked_before_blob_reads(self):
-        from unittest.mock import Mock
-
-        db = Mock()
-        with (
-            patch.object(vault, "_user", return_value="owner@example.com"),
-            patch.object(vault.drive, "personal_root", return_value="personal"),
-            patch.object(frappe, "db", db),
-            patch.object(vault.storage, "read_file") as read,
-        ):
-            db.exists.return_value = False
-            with self.assertRaises(frappe.PermissionError):
-                vault._read("other")
-            filters = db.exists.call_args.args[1]
-            self.assertEqual(filters["owner"], "owner@example.com")
-            self.assertEqual(filters["root"], "personal")
-            self.assertEqual(filters["name"], "other")
-            db.exists.return_value = True
-            hidden = Mock()
-            hidden._require_unlocked.side_effect = frappe.PermissionError
-            with patch.dict("sys.modules", {"photos.api.hidden": hidden}):
-                with self.assertRaises(frappe.PermissionError):
-                    vault._read("hidden")
-            read.assert_not_called()
-
     def test_server_generated_plaintext_blocked(self):
         from types import SimpleNamespace
 
         request = SimpleNamespace(method="POST", files={})
-        with patch.object(frappe, "local", SimpleNamespace(request=request)):
+        with (
+            patch.object(frappe, "local", SimpleNamespace(request=request)),
+            patch.object(frappe, "session", SimpleNamespace(user="owner@example.com")),
+            patch.object(vault, "enrolled") as enrolled,
+        ):
             for prefix in ("/api/method/", "/api/v2/method/"):
                 for method in vault.PLAINTEXT_METHODS:
                     request.path = prefix + method
+                    enrolled.return_value = False
+                    vault.guard_upload()
+                    enrolled.return_value = True
                     with self.assertRaises(frappe.PermissionError), patch.object(
                         frappe, "throw", side_effect=frappe.PermissionError
                     ):

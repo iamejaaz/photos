@@ -44,7 +44,20 @@ const READS = new Set([
   'suite.api.account.get_logged_in_user',
 ])
 
-const methodOf = (url: string) => new URL(url).pathname.match(/^\/api\/method\/(.+)$/)?.[1] ?? ''
+function cacheable(url: string, body: string) {
+  const { pathname, searchParams } = new URL(url)
+  const method = pathname.match(/^\/api\/method\/(.+)$/)?.[1] ?? ''
+  if (!READS.has(method)) return false
+  if (method !== 'photos.api.photos.timeline') return true
+  // Search pages may include OCR and person labels for local filtering.
+  if (searchParams.has('search') || searchParams.has('local_search')) return false
+  try {
+    const params = body ? JSON.parse(body) : {}
+    return !params.search && !params.local_search
+  } catch {
+    return false
+  }
+}
 
 const keyFor = async (url: string, body: string, user: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([user, body])))
@@ -56,7 +69,7 @@ const store = () => (typeof caches === 'undefined' ? Promise.reject() : caches.o
 
 export async function readThrough(url: string, body: string, send: () => Promise<Response>) {
   const user = scope
-  const read = !!user && READS.has(methodOf(url))
+  const read = !!user && cacheable(url, body)
   const saved = async () =>
     read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
   let response: Response

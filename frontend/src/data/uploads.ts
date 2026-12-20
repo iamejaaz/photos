@@ -1,9 +1,10 @@
 import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
-import { currentKey, requestUnlock, vaultCall } from '../vault/session'
+import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../resources/albums'
+import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
 import { encryptedName, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
-import { uploadFile, verifyUpload } from '../resources/drive'
+import { uploadFile, uploadUnencryptedAlbumFile, verifyUpload } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
@@ -38,6 +39,9 @@ export const onUploaded = (fn: UploadListener) => {
 }
 const REFRESH_MS = 2000
 interface Task {
+  album?: string
+  account?: string
+  uploadedNode?: string
   candidate?: string
   file: File
   item: UploadItem
@@ -91,12 +95,15 @@ const online = () =>
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   if (album) {
-    toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
-    return []
+    if (enrolled.value !== false) {
+      toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
+      return []
+    }
+    if (!window.confirm(__('Album uploads are unencrypted and readable on the server. Continue?'))) return []
   }
   const media = files.filter((file) => supportedMime(file.type))
   if (media.length !== files.length) toast.warning(__('Unsupported files were not uploaded.'))
-  if (!media.length || !(await requestUnlock())) return []
+  if (!media.length || (!album && !(await requestUnlock()))) return []
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
@@ -115,9 +122,10 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   )
   upload.total += media.length
   const started = cancels
-  const existing = await knownUploads(media).catch(() => new Map<number, string>())
+  const existing = album ? undefined : await knownUploads(media).catch(() => new Map<number, string>())
   const stopped = started !== cancels
-  const fresh = media.map((file, index) => ({ file, item: items[index], candidate: existing.get(index) }))
+  const account = album ? albumAccount() : undefined
+  const fresh = media.map((file, index) => ({ file, item: items[index], album, account, candidate: existing?.get(index) }))
   const tasks = stopped ? [] : fresh
   if (stopped)
     for (const task of fresh) {
@@ -154,7 +162,22 @@ async function run() {
           upload.totalBytes -= file.size
         } else {
           folder ??= await getUploadFolder()
-          const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
+          const progress = (loaded: number) => (upload.bytes = before + loaded)
+          let name: string
+          if (task.album) {
+            if (task.account !== albumAccount()) throw new Error(__('Account changed'))
+            await requireAlbumUpload(task.album, 'write')
+            // A failed album insert must not resend an already stored original on retry.
+            task.uploadedNode ??= await uploadUnencryptedAlbumFile(file, folder, progress, signal)
+            name = task.uploadedNode
+            if (task.account !== albumAccount()) throw new Error(__('Account changed'))
+            const added = await addToAlbum(task.album, [name])
+            if (!added && !(await getAlbumFiles(task.album)).includes(name))
+              throw new Error(__('Could not add photo to album.'))
+            if (task.account !== albumAccount()) throw new Error(__('Account changed'))
+          } else {
+            name = await uploadFile(file, folder, progress, signal)
+          }
           batch.names.push(name)
           uploadedNames.push(name)
           item.status = 'done'

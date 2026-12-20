@@ -10,7 +10,7 @@
       v-model="query"
       autocapitalize="off"
       autocorrect="off"
-      :placeholder="__('Search file names, dates and types on this device')"
+      :placeholder="enrolled === false ? __('Search people, places, things, dates') : __('Search file names, dates and types on this device')"
       enterkeyhint="search"
       @keydown.esc="query = ''"
     >
@@ -21,7 +21,7 @@
   <p v-if="query.trim().length === 1" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{ __('Type one more letter to search.') }}
   </p>
-  <SearchSuggestions v-if="!filtered && !query" :filter="query.trim()" :compact="hasQuery" />
+  <SearchSuggestions v-if="!filtered && (!query || enrolled === false)" :filter="query.trim()" :compact="hasQuery" />
   <p v-if="hasQuery && pending" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{
       pending === 1
@@ -29,19 +29,24 @@
         : __('Still looking at {0} photos, more results may show up.', [pending])
     }}
   </p>
+  <div v-if="hasQuery && handle.feed.searchPaused" class="flex justify-center p-4">
+    <Button :loading="handle.feed.loading" @click="handle.retryMore()">{{ __('Search older photos') }}</Button>
+  </div>
   <PhotoGrid
     v-if="hasQuery"
     :handle="handle"
     dense
     :empty-icon="LucideSearchX"
-    :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
+    :empty-title="handle.feed.searchPaused ? __('No matches yet') : libraryEmpty ? __('Nothing to search yet') : __('No results')"
     :empty-text="
-      libraryEmpty
+      handle.feed.searchPaused
+        ? __('Continue searching to check older items on this device.')
+        : libraryEmpty
         ? __('Photos and videos you add can be searched here.')
         : __('Try a file name, a year or a file type.')
     "
   >
-    <template v-if="libraryEmpty" #empty-action>
+    <template v-if="libraryEmpty && !handle.feed.searchPaused" #empty-action>
       <Button variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
         <template #prefix><LucideUpload class="size-4" /></template>
         {{ __('Upload photos') }}
@@ -64,6 +69,7 @@ import ClearSearch from '../components/ClearSearch.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import SearchSuggestions from '../components/SearchSuggestions.vue'
+import { enrolled } from '../vault/session'
 import { createFeed } from '../data/feed'
 
 import { pickAndUpload } from '../data/uploads'
@@ -92,7 +98,7 @@ getMonths()
 const count = computed(() => {
   const { rows, hasNext, total } = handle.feed
   if (!hasQuery.value || !rows.length) return ''
-  if (!hasNext) return itemCount(rows.length)
+  if (!hasNext && !handle.feed.searchPaused) return itemCount(rows.length)
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
 const pending = ref(0)

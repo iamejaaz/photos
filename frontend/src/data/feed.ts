@@ -10,6 +10,7 @@ export interface Feed {
   rows: Photo[];
   nextStart: number;
   hasNext: boolean;
+  searchPaused?: boolean;
   total?: number;
   loading: boolean;
   loaded: boolean;
@@ -70,6 +71,7 @@ export function createFeed(
       feed.rows.push(...page.rows.filter((row) => !known.has(row.name)));
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
+      feed.searchPaused = page.search_paused;
       feed.error = null;
     } catch (error) {
       if (started !== generation) return;
@@ -88,6 +90,7 @@ export function createFeed(
     feed.rows = [];
     feed.nextStart = 0;
     feed.hasNext = true;
+    feed.searchPaused = false;
     await loadMore();
   }
 
@@ -110,6 +113,7 @@ export function createFeed(
       feed.total = page.total;
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
+      feed.searchPaused = page.search_paused;
       feed.error = null;
     } catch {
       return;

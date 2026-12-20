@@ -85,8 +85,10 @@ final class BackupClient {
     let vault: SymmetricKey?
     private let generation: UUID
 
-    var active: Bool {
-        !Task.isCancelled && vault != nil && store.signedIn && store.enabled && store.site == site && store.user == user && store.generation == generation && PhotosTransport.validSite(site)
+    var active: Bool { !Task.isCancelled && currentAccount }
+
+    private var currentAccount: Bool {
+        vault != nil && store.signedIn && store.enabled && store.site == site && store.user == user && store.generation == generation && PhotosTransport.validSite(site)
     }
 
     init(store: BackupStore) {
@@ -102,10 +104,10 @@ final class BackupClient {
 
     deinit { session.invalidateAndCancel() }
 
-    func ifActive(_ body: () -> Void) throws {
+    func ifActive(evenIfCancelled: Bool = false, _ body: () -> Void) throws {
         store.accountLock.lock()
         defer { store.accountLock.unlock() }
-        guard active else { throw BackupError.signedOut }
+        guard currentAccount, evenIfCancelled || !Task.isCancelled else { throw BackupError.signedOut }
         body()
     }
 
@@ -154,6 +156,9 @@ final class BackupClient {
             if http.statusCode == 401 && attempt == 0 {
                 try await refresh()
                 continue
+            }
+            if http.statusCode == 403 {
+                throw BackupError.rejected("Access denied. Unlock hidden photos to verify this item.")
             }
             guard http.statusCode == 200 else { throw BackupError.failed("Could not read backup") }
             do {

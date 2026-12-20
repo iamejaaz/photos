@@ -43,7 +43,7 @@
                 <LucideShare2 class="size-5" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && photo.write && !photo.encrypted && !isVideo(photo)" :text="isVideo(photo) ? __('Trim') : __('Edit')">
+            <Tooltip v-if="inDrive && photo.write && !photo.encrypted && (!isVideo(photo) || enrolled === false)" :text="isVideo(photo) ? __('Trim') : __('Edit')">
               <button
                 class="flex lightbox-button max-sm:hidden"
                 @click="editing = true"
@@ -276,7 +276,7 @@
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive && photo.write && !photo.encrypted && !isVideo(photo)" class="viewer-action" @click="editing = true">
+          <button v-if="inDrive && photo.write && !photo.encrypted && (!isVideo(photo) || enrolled === false)" class="viewer-action" @click="editing = true">
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>
@@ -515,7 +515,7 @@
       </Transition>
     </div>
     <VideoTrimmer
-      :photo="editing && photo && isVideo(photo) ? photo : null"
+      :photo="editing && enrolled === false && photo && !photo.encrypted && isVideo(photo) ? photo : null"
       :album="writableAlbum"
       @close="editing = false"
     />
@@ -598,6 +598,7 @@ import LucideX from '~icons/lucide/x'
 
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
+import { enrolled } from '../vault/session'
 import { prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'

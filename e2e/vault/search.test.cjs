@@ -3,9 +3,9 @@ const test = require('node:test')
 const vue = require('vue')
 const load = require('./load-client.cjs')
 
-function fixture(request, read) {
+function fixture(request, read, unlocked = true, enrolled = true) {
   const key = {}
-  const session = { unlocked: vue.ref(true), currentKey: () => key }
+  const session = { unlocked: vue.ref(unlocked), checkEnrollment: async () => enrolled, currentKey: () => key }
   const media = load('vault/media', {
     vue,
     './session': session,
@@ -22,8 +22,8 @@ function fixture(request, read) {
       decryptPreview: async (_, title, bytes) => ({
         name: new TextDecoder().decode(bytes),
         thumb: title,
-        date: 1,
-        mime: 'image/jpeg',
+        date: Date.UTC(2025, 9, 3),
+        mime: title.startsWith('video') ? 'video/mp4' : 'image/jpeg',
       }),
     },
   })
@@ -106,4 +106,88 @@ test('search discards non-matches, releases hits on cancellation and preserves t
   handle.cancel()
   assert.equal(localSource('hit', true), undefined)
   assert.match(localSource('hit-timeline', true), /hit-timeline.penc$/)
+})
+
+test('only confirmed legacy accounts use full server search', async () => {
+  for (const enrolled of [true, null, false]) {
+    const requests = []
+    const { handle } = fixture(async ({ params }) => {
+      requests.push(params)
+      return { rows: [], has_next: false }
+    }, undefined, false, enrolled)
+    handle.feed.params.search = 'Ada in Paris October 2025'
+    await handle.reload()
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].search, enrolled === false ? handle.feed.params.search : undefined)
+    assert.equal(requests[0].local_search, enrolled === false ? undefined : 1)
+    assert.equal(requests[0].encrypted, undefined)
+  }
+})
+
+test('private search combines media type, year, month and dates with local and legacy fields', async () => {
+  const requests = []
+  const { handle } = fixture(async ({ params }) => {
+    requests.push(params)
+    const result = page(['video-sunset', 'photo-sunset'])
+    result.search_ranges = { 'last year': ['2025-01-01', '2025-12-31'] }
+    result.rows.push({
+      name: 'legacy', file_name: 'trip.mp4', mime_type: 'video/mp4', taken: '2025-10-08',
+      place: 'Paris', search_terms: ['Ada Lovelace', 'sunset', 'Eiffel Tower', 'receipt'],
+    })
+    return result
+  })
+  for (const [search, expected] of [
+    ['videos 2025', ['video-sunset', 'legacy']],
+    ['sunset oct last year', ['video-sunset', 'photo-sunset', 'legacy']],
+    ['Ada Lovelace in Paris receipt', ['legacy']],
+    ['videos 2024', []],
+  ]) {
+    handle.feed.params.search = search
+    await handle.reload()
+    assert.deepEqual(handle.feed.rows.map((r) => r.name), expected)
+    assert.ok(handle.feed.rows.every((r) => !r.search_terms))
+    assert.equal(requests.at(-1).search, undefined)
+    assert.equal(requests.at(-1).encrypted, 1)
+  }
+})
+
+test('an empty private search pauses after 120 rows and resumes at the next page', async () => {
+  const starts = []
+  const { handle } = fixture(async ({ params }) => {
+    starts.push(params.start)
+    return params.start ? page(['later']) : page(Array.from({ length: 120 }, (_, i) => 'miss' + i), 120)
+  })
+  handle.feed.params.search = 'later'
+  await handle.reload()
+  assert.ok(handle.feed.searchPaused)
+  await handle.loadMore()
+  assert.deepEqual(starts, [0])
+  await handle.retryMore()
+  assert.deepEqual(starts, [0, 120])
+  assert.equal(handle.feed.rows[0].name, 'later')
+  assert.ok(!handle.feed.searchPaused)
+})
+
+test('native offline storage skips search URLs and bodies but retains ordinary timeline pages', async (t) => {
+  const { setOfflineUser, readThrough } = load('native/offline', { vue })
+  setOfflineUser('fixture@example.com')
+  const previous = global.caches
+  t.after(() => {
+    if (previous === undefined) delete global.caches
+    else global.caches = previous
+  })
+  let opened = 0
+  global.caches = { open: async () => {
+    opened++
+    return { put() {} }
+  } }
+  const timeline = 'https://fixture.invalid/api/method/photos.api.photos.timeline'
+  const send = async () => new Response('{}')
+  await readThrough(timeline, '{"local_search":1}', send)
+  await readThrough(timeline, '{"search":"Ada"}', send)
+  await readThrough(timeline + '?search=Ada', '', send)
+  await readThrough(timeline + '?local_search=1', '', send)
+  assert.equal(opened, 0)
+  await readThrough(timeline, '{"start":0}', send)
+  assert.equal(opened, 1)
 })

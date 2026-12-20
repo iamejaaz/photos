@@ -254,16 +254,6 @@ public class PhotosBackupPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void findFreeable(PluginCall call) {
-        call.reject("Freeing space is unavailable for encrypted backups");
-    }
-
-    @PluginMethod
-    public void freeUpSpace(PluginCall call) {
-        call.reject("Freeing space is unavailable for encrypted backups");
-    }
-
-    @PluginMethod
     public void saveVaultPhoto(PluginCall call) {
         String name = new File(call.getString("name", "photo.jpg")).getName();
         String mime = call.getString("mime", "image/jpeg");

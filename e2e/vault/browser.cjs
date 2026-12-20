@@ -55,7 +55,7 @@ async function test() {
           'uploadAfter',
           async () => {
             await api.encryptedName(key, copy)
-            return api.encryptPhoto(key, copy)
+            return api.encryptMedia(key, copy)
           },
           i
         )
@@ -136,7 +136,7 @@ async function test() {
         await fails(() => api.decryptOriginal(key, p.name, buf.buffer.slice(0, -1)))
         await api.decryptPreview(key, 'other.penc', prev.buffer)
         await fails(() => api.decryptPreview(key, 'e'.repeat(64) + '.penc', prev.buffer))
-        await fails(() => api.encryptPhoto(key, new File(['test'], 'test.mp4', { type: 'video/mp4' })))
+        await fails(() => api.encryptMedia(key, new File(['test'], 'test.mp4', { type: 'video/mp4' })))
         const bad = buf.slice()
         bad[bad.length - 1] ^= 1
         await fails(() => api.decryptOriginal(key, p.name, bad.buffer))

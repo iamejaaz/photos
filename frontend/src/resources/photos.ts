@@ -1,10 +1,12 @@
 import { hydrate } from '../vault/media'
-import { unlocked } from '../vault/session'
+import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
   encrypted?: number
+  place?: string | null
+  search_terms?: string[]
   name: string
   file_name: string
   folder: string
@@ -40,6 +42,8 @@ export interface Page {
   rows: Photo[]
   has_next: boolean
   next_start: number
+  search_ranges?: Record<string, [string, string]>
+  search_paused?: boolean
   total?: number
 }
 export interface Memory {
@@ -71,6 +75,44 @@ const personal = new Set([
   'folder_photos',
   'photos.api.hidden.hidden_photos',
 ])
+const months = 'january february march april may june july august september october november december'.split(' ')
+const stopWords = new Set('a an and at by for from in my near of on or our some the to with'.split(' '))
+
+// Match the timeline's token and date syntax without sending private text to the server.
+function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
+  const dates: [string, string][] = []
+  const single = !/\s/.test(query)
+  let text = query
+  for (const [phrase, range] of Object.entries(ranges)) {
+    if (!/^[a-z ]+$/.test(phrase)) continue
+    const pattern = new RegExp(`\\b${phrase}\\b`, 'g')
+    if (pattern.test(text)) {
+      dates.push(range)
+      text = text.replace(pattern, ' ')
+    }
+  }
+  const tests: ((row: Photo) => boolean)[] = []
+  const words = []
+  for (const token of text.split(/\s+/).filter(Boolean)) {
+    const month = token.length >= 3 ? months.findIndex((name) => name.startsWith(token)) : -1
+    if (/^(19|20)\d\d$/.test(token)) tests.push((row) => row.taken?.slice(0, 4) === token)
+    else if (month >= 0) tests.push((row) => Number(row.taken?.slice(5, 7)) === month + 1)
+    else if (/^videos?$/.test(token)) tests.push(isVideo)
+    else if (/^(photos?|images?)$/.test(token)) {
+      if (single) tests.push((row) => !!row.mime_type?.startsWith('image/'))
+    } else words.push(token)
+  }
+  const terms = words.filter((word) => !stopWords.has(word))
+  if (!terms.length && !dates.length && !tests.length) terms.push(...words)
+  return (row: Photo) => {
+    if (row.metadata === 'unavailable' || !tests.every((test) => test(row))) return false
+    const day = row.taken?.slice(0, 10)
+    if (!dates.every(([first, last]) => day && day >= first && day <= last)) return false
+    const fields = [row.file_name, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || [])]
+    return terms.every((term) => fields.some((field) => field?.toLowerCase().includes(term)))
+  }
+}
+
 export async function fetchPage(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Page> {
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
@@ -81,27 +123,33 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
           .trim()
           .toLowerCase()
       : ''
-  if (query) {
+  // Only a confirmed legacy account may send free text to server search.
+  const local = query && (include || (await checkEnrollment()) !== false)
+  if (local) {
     delete args.search
     args.local_search = 1
+    args.limit = Math.min(Number(args.limit) || 120, 120)
   }
   if (include) args.encrypted = 1
-  const matches = (row: Photo) => {
-    const type = isVideo(row) ? 'videos' : 'photos'
-    return [row.file_name, row.taken, row.camera, row.mime_type, type].some((field) =>
-      field?.toLowerCase().includes(query)
-    )
-  }
+  let scanned = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-    if (include) await hydrate(page.rows, signal, query ? matches : undefined)
-    if (!query) return page
+    const matches = local ? localMatcher(query, page.search_ranges) : undefined
+    if (include) await hydrate(page.rows, signal, matches)
+    if (!matches) return page
+    scanned += page.rows.length
     page.rows = page.rows.filter(matches)
+    for (const row of page.rows) delete row.search_terms
     delete page.total
     if (page.rows.length || !page.has_next) return page
     if (page.next_start <= Number(args.start || 0)) throw new Error(__('Invalid pagination'))
+    if (scanned >= 120) {
+      page.search_paused = true
+      page.has_next = false
+      return page
+    }
     args.start = page.next_start
   }
 }

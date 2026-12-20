@@ -19,14 +19,11 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "signOut", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveToDevice", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareFiles", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "findFreeable", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "freeUpSpace", returnType: CAPPluginReturnPromise),
     ]
 
     private let downloads = PhotosTransport.makeSession()
     private let store = BackupStore.shared
     private let engine = BackupEngine.shared
-    private var freeable: (assets: [PHAsset], bytes: Int64) = ([], 0)
 
     override public func load() {
         engine.onStatus = { [weak self] in
@@ -235,31 +232,6 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                 self?.notifyListeners("shareProgress", data: ["index": index, "total": total, "percent": percent])
             }
             task.resume()
-        }
-    }
-
-    @objc func findFreeable(_ call: CAPPluginCall) {
-        guard store.signedIn, engine.permission == "granted" || engine.permission == "partial" else {
-            return call.reject("Backup is not set up on this phone")
-        }
-        Task {
-            do {
-                freeable = try await engine.freeable()
-                call.resolve(["count": freeable.assets.count, "bytes": Int(freeable.bytes)])
-            } catch {
-                call.reject(error.localizedDescription)
-            }
-        }
-    }
-
-    @objc func freeUpSpace(_ call: CAPPluginCall) {
-        let assets = freeable.assets, bytes = freeable.bytes
-        guard !assets.isEmpty else { return call.resolve(["count": 0, "bytes": 0]) }
-        PHPhotoLibrary.shared().performChanges({
-            PHAssetChangeRequest.deleteAssets(assets as NSArray)
-        }) { success, _ in
-            if success { self.freeable = ([], 0) }
-            call.resolve(["count": success ? assets.count : 0, "bytes": success ? Int(bytes) : 0])
         }
     }
 

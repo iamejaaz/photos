@@ -80,7 +80,7 @@
           {{ __('Drop to add photos and videos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ __('Your device encrypts photos and videos before uploading them.') }}
+          {{ albumDrop ? __('Album uploads are unencrypted.') : __('Your device encrypts photos and videos before uploading them.') }}
         </div>
       </div>
     </div>
@@ -125,7 +125,7 @@ import LucideCompass from '~icons/lucide/compass'
 import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
-import { unlocked, visible as vaultVisible } from '../vault/session'
+import { enrolled, unlocked, visible as vaultVisible } from '../vault/session'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
@@ -310,18 +310,20 @@ watch(
   { immediate: true },
 )
 
+const albumDrop = computed(() => route.name === 'photos-album')
+const allowDrop = () => loggedIn.value && isDesktop.value && (!albumDrop.value || enrolled.value === false)
 const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
 
 useEventListener(window, 'dragover', (event: DragEvent) => {
   if (!carriesFiles(event)) return
   event.preventDefault()
-  if (loggedIn.value && isDesktop.value) dragging.value = true
+  if (allowDrop()) dragging.value = true
 })
 
 useEventListener(window, 'drop', (event: DragEvent) => {
   if (!carriesFiles(event)) return
   event.preventDefault()
-  if (loggedIn.value && isDesktop.value) onDrop(event)
+  if (allowDrop()) onDrop(event)
 })
 
 function onDrop(event: DragEvent) {

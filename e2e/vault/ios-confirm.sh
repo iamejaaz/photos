@@ -14,4 +14,4 @@ import ImageIO'
     cat "$here/ios-confirm.swift"
 } > Fixture.swift
 swiftc -parse-as-library -module-cache-path "$scratch/modules" Fixture.swift -o fixture
-./fixture
+./fixture "$here/../../mobile/android/app/src/androidTest/resources/phe2-previews.json"

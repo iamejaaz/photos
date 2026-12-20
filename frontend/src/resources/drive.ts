@@ -1,5 +1,5 @@
 import { privateFetch, sendSigned } from '../vault/transport'
-import { currentKey, vaultCall } from '../vault/session'
+import { enrolled, currentKey, vaultCall } from '../vault/session'
 import { decryptBlob, encryptedName, encryptMedia } from '../vault/crypto'
 
 const DRIVE = '/api/suite/drive'
@@ -118,6 +118,16 @@ async function sendFile(
     throw new Error(__('Could not verify the upload.'))
   onProgress(file.size)
   return node.name
+}
+
+export function uploadUnencryptedAlbumFile(
+  file: File,
+  parent: string,
+  onProgress: (loaded: number) => void,
+  signal?: AbortSignal
+) {
+  if (enrolled.value !== false) throw new Error(__('Album uploads require an unencrypted library.'))
+  return sendFile(file, parent, onProgress, signal)
 }
 
 export async function verifyUpload(file: File, title: string, signal?: AbortSignal) {

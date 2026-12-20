@@ -85,7 +85,7 @@ def media_base(
         .where(Node.kind == "file")
         .where(Node.is_template == 0)
         .where(Container.kind != "document")
-        .where(_is_media(encrypted))
+        .where(_is_media(encrypted, registered_only=state == TRASHED))
         .where(Metadata.live_of.isnull())
     )
     if check_permission:
@@ -99,18 +99,16 @@ def media_base(
     return query
 
 
-def _is_media(encrypted=False):
+def _is_media(encrypted=False, registered_only=False):
     media = Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
     if not encrypted:
         return media
-    from photos.api.vault import _user
+    from photos.api.vault import _user, encrypted_condition, readable_condition
 
-    return media | (
-        (Node.root == (drive.personal_root(_user(), create=False) or ""))
-        & (Node.owner == frappe.session.user)
-        & Node.title.like("%.penc")
-        & (Node.mime == "application/octet-stream")
-    )
+    user = _user()
+    root = drive.personal_root(user, create=False) or ""
+    protected = encrypted_condition(Node) if registered_only else readable_condition(Node, user, root)
+    return media | ((Node.root == root) & (Node.owner == user) & protected)
 
 
 def _scope(shared=True, libraries=False):
@@ -301,7 +299,7 @@ def page(query, start, limit, favourites_only=False):
         exhausted = len(batch) < need
         rows.extend(_visible(batch, root))
     for row in rows:
-        if row.get("mime_type") == "application/octet-stream" and row["file_name"].endswith(".penc"):
+        if row.get("mime_type") == "application/octet-stream":
             row["encrypted"] = 1
     protected = [row for row in rows if row.get("encrypted")]
     if protected:
@@ -356,6 +354,10 @@ def timeline(
         condition = _collections().get(thing)
         query = query.where(condition if condition is not None else Metadata.things.like(f"%{thing}%"))
     result = page(query, start, limit)
+    if cint(local_search):
+        from photos.api.search import add_search_fields
+
+        add_search_fields(result)
     if filtered and result["has_next"] and not cint(start):
         result["total"] = frappe.qb.from_(query).select(fn.Count("*")).run()[0][0]
     return result
@@ -505,8 +507,8 @@ def trash(start: int = 0, limit: int | None = None, encrypted: int = 0):
     return page(query, start, limit)
 
 
-def library_media(user, state=None):
-    root = drive.personal_root(user, create=False)
+def library_media(user, state=None, *, root=None):
+    root = root or drive.personal_root(user, create=False)
     if not root:
         return []
     query = (

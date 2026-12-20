@@ -5,6 +5,7 @@
       {{ __('This link expired on {0}. People who have it can no longer open the album.', [expiredOn]) }}
     </div>
     <SettingsRow
+      v-if="enrolled === false"
       :title="__('Let people add photos')"
       :description="__('Anyone with the link can upload. They are asked for their name.')"
     >
@@ -56,6 +57,7 @@ import { Button, DatePicker, Password, SettingsRow, Switch, toast } from 'frappe
 import LucideLink2Off from '~icons/lucide/link-2-off'
 import LucideX from '~icons/lucide/x'
 
+import { enrolled } from '../vault/session'
 import { errorText } from '../resources/drive'
 import { type LinkSettings, getLinkSettings, saveLinkSettings } from '../resources/albums'
 

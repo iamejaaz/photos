@@ -51,6 +51,7 @@ const label = computed(() => {
   if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
   if (waitingFor(value) === 'internet') return __('No internet')
   if (value.lastError) return __('Backup paused')
+  if (value.done < value.total) return __('{0} items waiting', [value.total - value.done])
   if (value.permission === 'partial') return __('Some photos backed up')
   return ''
 })
@@ -58,7 +59,7 @@ const icon = computed(() => {
   const value = status.value!
   if (value.running) return LucideCloudUpload
   if (waitingFor(value)) return LucideWifiOff
-  if (value.enabled && !value.lastError && value.permission === 'partial') return LucideCloudAlert
+  if (value.enabled && (value.done < value.total || value.lastError || value.permission === 'partial')) return LucideCloudAlert
   return LucideCloudOff
 })
 </script>

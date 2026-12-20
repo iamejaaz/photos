@@ -8,7 +8,7 @@ from suite.drive.framework import principals_for
 from suite.tests.utils import ensure_user
 
 from photos import drive
-from photos.api import hidden, photos, vault
+from photos.api import account, hidden, photos, vault
 
 
 class TestEncryptedLibrary(IntegrationTestCase):
@@ -20,9 +20,15 @@ class TestEncryptedLibrary(IntegrationTestCase):
         frappe.set_user(self.owner)
         self.folder = drive.library_folder()
         self.title = "a" * 64 + ".penc"
+        frappe.get_doc({"doctype": "Photo Vault", "user": self.owner, "envelope": "{}"}).insert(
+            ignore_permissions=True
+        )
         self.file = self.node(self.title, "application/octet-stream")
 
     def node(self, title, mime):
+        if vault.TITLE.fullmatch(title):
+            packet = b"PHE2" + (152).to_bytes(4, "big") + title[:64].encode() + bytes(88) + b"content"
+            return drive.store(self.folder, title, packet)
         name = create_empty_file(principals_for(self.owner), self.folder, title)
         frappe.db.set_value(drive.NODE, name, "mime", mime)
         return name
@@ -112,6 +118,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
             finally:
                 frappe.local.request = previous
 
+        frappe.db.delete("Photo Vault", {"user": self.owner})
         create("notes.pdf", "application/pdf")
         create("trip.jpg", "image/jpeg")
         with self.assertRaises(frappe.PermissionError):
@@ -128,3 +135,143 @@ class TestEncryptedLibrary(IntegrationTestCase):
                 create(filename, mime)
         with self.assertRaises(frappe.PermissionError):
             create(self.title, "application/octet-stream", replaces=self.file)
+
+    def test_local_search_metadata_scope(self):
+        legacy = self.node("trip.mp4", "video/mp4")
+        frappe.get_doc({
+            "doctype": "Photo Metadata",
+            "file": legacy,
+            "taken_on": "2025-10-08 12:00:00",
+            "labels": "sunset",
+            "text": "receipt",
+            "place": "Paris",
+        }).insert(ignore_permissions=True)
+        for name, concealed in [("Ada Lovelace", 0), ("Private", 1)]:
+            person = frappe.get_doc({
+                "doctype": "Photo Person", "person_name": name, "hidden": concealed
+            }).insert(ignore_permissions=True)
+            frappe.get_doc({
+                "doctype": "Photo Face", "file": legacy, "person": person.name, "not_a_face": 0
+            }).insert(ignore_permissions=True)
+        result = photos.timeline(local_search=1)
+        self.assertIn("last year", result["search_ranges"])
+        (row,) = result["rows"]
+        self.assertEqual(set(row.search_terms), {"sunset", "receipt", "Ada Lovelace"})
+        self.assertEqual(row.place, "Paris")
+        (matched,) = photos.timeline(search="videos 2025")["rows"]
+        self.assertEqual(matched.name, legacy)
+        self.assertNotIn("search_terms", matched)
+        hidden.set_hidden([legacy])
+        self.assertEqual(photos.timeline(local_search=1)["rows"], [])
+
+    def test_unrelated_drive_files_are_not_encrypted_photos(self):
+        other = drive.create_folder(drive.personal_root(), "Not Photos")
+        note = drive.store(other, "notes.penc", b"notes")
+        canonical = drive.store(other, "c" * 64 + ".penc", b"also not media")
+        renamed = drive.store(self.folder, "document.penc", b"ordinary")
+        drive.rename(renamed, "d" * 64 + ".penc")
+        self.assertEqual([row.name for row in vault.library()], [self.file])
+        self.assertEqual(vault.missing([self.title, "c" * 64 + ".penc"]), ["c" * 64 + ".penc"])
+        for name in [note, canonical, renamed]:
+            with self.assertRaises(frappe.PermissionError):
+                vault.original(name)
+        drive.trash([note, canonical, renamed, self.file])
+        self.assertEqual(photos.empty_trash(encrypted=1)["count"], 1)
+        for name in [note, canonical, renamed]:
+            self.assertTrue(frappe.db.exists(drive.NODE, name))
+        frappe.db.delete("Photo Vault", {"user": self.owner})
+        self.assertIsNone(vault.status()["envelope"])
+
+    def test_replaced_content_is_not_selected_by_queued_deletion(self):
+        drive.trash([self.file])
+        other = drive.store(self.folder, "note.bin", b"unrelated")
+        blob = frappe.db.get_value(drive.NODE, other, "blob")
+        frappe.db.set_value(drive.NODE, self.file, "blob", blob)
+        self.assertEqual(photos.delete_trashed([self.file], self.owner, 1), 0)
+        self.assertTrue(frappe.db.exists(drive.NODE, self.file))
+
+    def test_owner_hidden_and_other_account_reads(self):
+        self.assertEqual(vault.missing([self.title, self.title]), [])
+        self.assertEqual(len(vault.preview(self.file).data), 152)
+        hidden.set_hidden([self.file])
+        with self.assertRaises(frappe.PermissionError):
+            vault.preview(self.file)
+        other = f"other-{frappe.generate_hash(length=12).lower()}@example.com"
+        ensure_user(other)
+        with drive.as_user(other):
+            self.assertEqual(vault.library(), [])
+            self.assertEqual(vault.missing([self.title]), [self.title])
+            with self.assertRaises(frappe.PermissionError):
+                vault.original(self.file)
+        frappe.db.delete("Photo Vault", {"user": self.owner})
+        with self.assertRaises(frappe.ValidationError):
+            vault.status()
+
+    def test_plaintext_deletion_preserves_encrypted_privacy(self):
+        legacy = self.node("old.jpg", "image/jpeg")
+        hidden.set_hidden([self.file, legacy])
+        photos.set_archived([self.file, legacy])
+        with patch.object(frappe.db, "commit"):
+            account.purge_library(self.owner)
+        self.assertFalse(frappe.db.exists(drive.NODE, legacy))
+        self.assertTrue(vault.enrolled(self.owner))
+        self.assertTrue(frappe.db.exists(drive.NODE, self.file))
+        for doctype in ("Photo Hidden", "Photo Archive"):
+            self.assertTrue(frappe.db.exists(doctype, {"file": self.file}))
+            self.assertFalse(frappe.db.exists(doctype, {"file": legacy}))
+        self.assertEqual(photos.timeline(encrypted=1)["rows"], [])
+
+    def test_confirmed_account_cleanup_keeps_keys_until_purged(self):
+        email = "old-" + self.owner
+        with self.assertRaises(frappe.PermissionError):
+            account.purge_library(self.owner, email)
+        frappe.get_doc({
+            "doctype": account.DELETION_REQUEST, "name": self.owner, "email": email, "status": "Deleted"
+        }).db_insert()
+        unrelated = drive.store(self.folder, "notes.bin", b"unrelated")
+        drive.trash([self.file])
+        root = drive.personal_root()
+        frappe.db.set_value("Drive Root", root, "state", "Archived")
+        self.assertIsNone(drive.personal_root(create=False))
+        with patch.object(frappe.db, "commit"):
+            with patch.object(drive, "purge", return_value={"ok": []}), patch.object(frappe, "log_error"):
+                account.purge_library(self.owner, email)
+            self.assertTrue(vault.enrolled(self.owner))
+            account.purge_library(self.owner, email)
+        self.assertFalse(vault.enrolled(self.owner))
+        self.assertFalse(frappe.db.exists(drive.NODE, self.file))
+        self.assertTrue(frappe.db.exists(drive.NODE, unrelated))
+
+    def test_earlier_encrypted_upload_is_readable_but_never_bulk_purged(self):
+        frappe.db.delete("Photo Metadata", {"file": self.file})
+        self.assertEqual([row.name for row in vault.library()], [self.file])
+        self.assertEqual(photos.timeline(encrypted=1)["rows"][0].name, self.file)
+        self.assertEqual(len(vault.preview(self.file).data), 152)
+        drive.trash([self.file])
+        self.assertEqual(photos.empty_trash(encrypted=1)["count"], 0)
+        self.assertTrue(frappe.db.exists(drive.NODE, self.file))
+        frappe.db.delete("Photo Vault", {"user": self.owner})
+        with self.assertRaises(frappe.ValidationError):
+            vault.status()
+
+    def test_partial_purge_keeps_surviving_privacy_rows(self):
+        removed = self.node("removed.jpg", "image/jpeg")
+        kept = self.node("kept.mp4", "video/mp4")
+        hidden.set_hidden([removed, kept, self.file])
+        photos.set_archived([removed, kept, self.file])
+        purge = drive.purge
+
+        def partial(names):
+            self.assertEqual(set(names), {removed, kept})
+            return purge([removed])
+
+        with (
+            patch.object(frappe.db, "commit"),
+            patch.object(frappe, "log_error"),
+            patch.object(drive, "purge", side_effect=partial),
+        ):
+            account.purge_library(self.owner)
+        for doctype in ("Photo Hidden", "Photo Archive"):
+            rows = frappe.get_all(doctype, filters={"user": self.owner}, pluck="file")
+            self.assertEqual(set(rows), {kept, self.file})
+        self.assertTrue(vault.enrolled(self.owner))

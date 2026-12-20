@@ -1,0 +1,18 @@
+[
+  {"valid":true,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":true,"metadata":{"name":"photo.jpg","mime":"video/mp4","date":1700000000000,"size":1,"width":1,"height":1,"duration":1.5,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"size":1}},
+  {"valid":false,"metadata":{"name":"../secret","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/svg+xml","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/AAAA"}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q"}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":1,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":1,"duration":"0","thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":true,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":false,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":9007199254740992,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1,"height":-1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"image/jpeg","date":1700000000000,"size":1,"width":1.5,"height":1,"duration":0,"thumb":"/9j/2Q=="}},
+  {"valid":false,"metadata":{"name":"photo.jpg","mime":"video/mp4","date":1700000000000,"size":1,"width":1,"height":1,"duration":0,"thumb":"/9j/2Q=="}}
+]

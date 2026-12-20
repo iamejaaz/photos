@@ -89,6 +89,7 @@ public class BackupWorker extends Worker {
             if (store.enabled() && hasPermission(getApplicationContext())) backupGallery(folder);
             synchronized (BackupStore.class) {
                 client.checkAccount();
+                if (isStopped()) return Result.retry();
                 store.finished(skipped);
             }
             return Result.success();
@@ -100,11 +101,24 @@ public class BackupWorker extends Worker {
             if (!isStopped()) BackupScheduler.runSoon(getApplicationContext());
             return Result.success();
         } finally {
-            running = false;
-            LOCK.unlock();
-            PhotosBackupPlugin.emit(getApplicationContext());
-            BackupScheduler.watch(getApplicationContext());
+            try {
+                if (isStopped() || Thread.currentThread().isInterrupted()) retryIncomplete();
+            } finally {
+                running = false;
+                LOCK.unlock();
+                PhotosBackupPlugin.emit(getApplicationContext());
+                BackupScheduler.watch(getApplicationContext());
+            }
         }
+    }
+
+    private void retryIncomplete() {
+        synchronized (BackupStore.class) {
+            if (!store.signedIn() || !store.enabled() || !client.account.equals(store.account())
+                    || store.done() >= store.total()) return;
+            store.finished("Encrypted backup interrupted. Will retry.");
+        }
+        BackupScheduler.runSoon(getApplicationContext());
     }
 
     private void uploadShared(String folder) throws IOException {

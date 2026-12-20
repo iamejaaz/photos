@@ -16,6 +16,7 @@ final class BackupStore {
 final class FixtureSession {
     var bytes = Data()
     var title = ""
+    var status = 200
     var matches = 1
     var reads = 0
     var changeAccount: (() -> Void)?
@@ -57,12 +58,18 @@ final class FixtureSession {
         reads += 1
         try bytes.write(to: path)
         changeAccount?()
-        return (path, response(request, 200))
+        return (path, response(request, status))
     }
 }
 
 @main struct TestConfirmation {
     static func main() async throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let cases = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        for (index, row) in cases.enumerated() {
+            let preview = try JSONSerialization.data(withJSONObject: row["metadata"]!)
+            precondition(VaultPhoto.validPreview(preview, size: 1) == (row["valid"] as! Bool), "Case \(index)")
+        }
         let store = BackupStore()
         let client = BackupClient(store: store)
         let fixture = store.fixture
@@ -86,6 +93,15 @@ final class FixtureSession {
             }
         }
         fixture.bytes = original
+        fixture.status = 403
+        do {
+            try await client.confirm(folder: "photos", name: fixture.title, size: size, upload: nil)
+            fatalError("Denied duplicate reached completion")
+        } catch BackupError.rejected(let reason) {
+            precondition(reason.contains("hidden"))
+        }
+        fixture.status = 200
+        try await check(upload: nil, valid: true)
         fixture.loseAck = true
         try await check(upload: target, valid: false)
         fixture.loseAck = false

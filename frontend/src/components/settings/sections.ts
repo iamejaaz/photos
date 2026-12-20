@@ -58,7 +58,7 @@ const allSections = (): SettingsSection[] => [
     key: 'import',
     group: 'photos',
     label: __('Import'),
-    description: __('Import availability with encryption'),
+    description: __('Bring photos from Google Photos'),
     icon: LucideHardDriveDownload,
     panel: PANELS.import,
   },

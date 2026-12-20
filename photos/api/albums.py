@@ -465,6 +465,22 @@ def link_preview(path):
     return preview
 
 
+def _allow_plaintext_upload(owner):
+    users = {owner, frappe.session.user} - {"Guest"}
+    return bool(owner) and not frappe.db.exists("Photo Vault", {"user": ["in", list(users)]})
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def album_upload_access(album: str, operation: str):
+    permission = {"collect": "upload", "selfie": "read", "write": "write"}.get(operation)
+    if not permission:
+        frappe.throw("Invalid album operation.", frappe.PermissionError)
+    _require(album, permission)
+    if not _allow_plaintext_upload(frappe.db.get_value(ALBUM, album, "owner")):
+        frappe.throw("Unencrypted uploads are unavailable for this album.", frappe.PermissionError)
+    return {"user": frappe.session.user, "album": album, "operation": operation}
+
+
 @frappe.whitelist(allow_guest=True)
 def get_album(album: str):
     access = album_access(album)
@@ -472,6 +488,7 @@ def get_album(album: str):
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
     summary = _summaries([album])[0]
     summary.access = access
+    summary.allow_plaintext_upload = _allow_plaintext_upload(summary.owner)
     summary.find_me = int(faces_available() and _has_faces(album))
     summary.me = int(bool(summary.find_me and my_person()))
     if link_only(album):
@@ -564,6 +581,8 @@ def find_me(album: str):
         return sorted(faces.find_known(person, visible_files(album)))
     if not upload:
         frappe.throw("Take a selfie first.")
+    if not _allow_plaintext_upload(frappe.db.get_value(ALBUM, album, "owner")):
+        frappe.throw("Selfie upload is unavailable with encryption.", frappe.PermissionError)
     content = upload.stream.read(SELFIE_MAX_SIZE + 1)
     if len(content) > SELFIE_MAX_SIZE:
         frappe.throw("That photo is too large.")
@@ -628,12 +647,33 @@ def leave_album(album: str):
         drive.revoke(node, user)
 
 
+@frappe.whitelist()
+def album_candidates(start: int = 0, limit: int | None = None):
+    from photos.api.photos import timeline
+
+    return timeline(start=start, limit=limit)
+
+
 @frappe.whitelist(methods=["POST"])
 def add_to_album(album: str, files: list[str] | str):
+    from photos.api.photos import media_base
+
     _require(album, "write")
+    files = _as_list(files)
+    if files:
+        # Apply the same visibility rules as album_photos before inserting any item.
+        eligible = (
+            media_base(check_permission=False, archived=None)
+            .select(Node.name)
+            .where(Node.name.isin(files))
+            .where(Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)))
+            .run(pluck=True)
+        )
+        if set(eligible) != set(files):
+            frappe.throw("Only visible, unencrypted photos and videos can be added.", frappe.PermissionError)
     existing = set(frappe.get_all("Photo Album Item", filters={"album": album}, pluck="file"))
     added = 0
-    for file in _as_list(files):
+    for file in files:
         if file in existing or not can_access(file, "share"):
             continue
         existing.add(file)

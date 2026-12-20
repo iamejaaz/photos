@@ -53,7 +53,9 @@ final class VaultPhoto {
             JSONObject metadata = new JSONObject().put("name", name).put("mime", mime).put("size", size)
                 .put("date", date).put("duration", 0);
             String thumbnail = mime.startsWith("video/") ? videoThumbnail(source, metadata) : thumbnail(source, metadata);
-            byte[] preview = metadata.put("thumb", thumbnail).toString().getBytes(StandardCharsets.UTF_8);
+            metadata.put("thumb", thumbnail);
+            if (!validPreview(metadata, size)) throw new IOException("Invalid preview metadata");
+            byte[] preview = metadata.toString().getBytes(StandardCharsets.UTF_8);
             int length = 64 + 60 + preview.length + 28;
             if (length > 524288) throw new IOException("Thumbnail too large");
             out.writeBytes("PHE2");
@@ -87,6 +89,37 @@ final class VaultPhoto {
         InvalidBackup(Exception cause) { super(cause); }
     }
 
+    private static boolean integer(Object value, long minimum) {
+        if (!(value instanceof Number)) return false;
+        double number = ((Number) value).doubleValue();
+        return number >= minimum && number <= 9007199254740991L && number == Math.rint(number);
+    }
+
+    static boolean validPreview(JSONObject data, long size) {
+        if (!(data.opt("name") instanceof String) || !(data.opt("mime") instanceof String)
+                || !(data.opt("thumb") instanceof String) || !(data.opt("duration") instanceof Number)
+                || !integer(data.opt("size"), 1) || data.optLong("size") != size
+                || !integer(data.opt("width"), 1) || !integer(data.opt("height"), 1)
+                || !integer(data.opt("date"), -9007199254740991L)) return false;
+        String name = data.optString("name"), mime = data.optString("mime"), thumb = data.optString("thumb");
+        if (name.isEmpty() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf(0) >= 0
+                || !thumb.startsWith("/9j/")) return false;
+        double duration = data.optDouble("duration");
+        if (!Double.isFinite(duration)) return false;
+        if (mime.matches("image/(jpeg|jpg|png|gif|bmp|webp|avif|heic|heif|heic-sequence|heif-sequence|tiff|x-adobe-dng|dng)")) {
+            if (duration != 0) return false;
+        } else if (!mime.matches("video/(mp4|quicktime|webm|x-matroska|x-m4v|mpeg|3gpp|3gpp2|x-msvideo|mp2t)")
+                || duration <= 0) return false;
+        try {
+            byte[] jpeg = Base64.decode(thumb, Base64.NO_WRAP);
+            int n = jpeg.length;
+            return n >= 4 && jpeg[n-2] == (byte) 0xff && jpeg[n-1] == (byte) 0xd9
+                && Base64.encodeToString(jpeg, Base64.NO_WRAP).equals(thumb);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
     static void verify(InputStream input, byte[] key, String title, long size) throws IOException {
         DataInputStream in = new DataInputStream(input);
         if (size <= 0 || in.readInt() != 0x50484532) throw new InvalidBackup("Invalid backup header");
@@ -100,8 +133,9 @@ final class VaultPhoto {
         try {
             fileKey = open(in, key, "key:" + id, 60);
             byte[] preview = open(in, fileKey, "preview:" + id, length - 124);
-            JSONObject data = new JSONObject(new String(preview, StandardCharsets.UTF_8));
-            if (data.getLong("size") != size) throw new InvalidBackup("Incorrect backup size");
+            String json = new String(preview, StandardCharsets.UTF_8);
+            if (!java.util.Arrays.equals(preview, json.getBytes(StandardCharsets.UTF_8)) ||
+                    !validPreview(new JSONObject(json), size)) throw new InvalidBackup("Invalid backup metadata");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long index = 0;
             for (long left = size; left > 0; left -= 4L << 20) {

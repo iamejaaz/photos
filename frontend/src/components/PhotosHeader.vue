@@ -76,7 +76,7 @@
             class="w-72"
             autocapitalize="off"
             autocorrect="off"
-            :placeholder="__('Search file names, dates and types on this device')"
+            :placeholder="enrolled === false ? __('Search people, places, things, dates') : __('Search file names, dates and types on this device')"
             @keydown.esc="query = ''"
             @click="openSearch"
           >
@@ -178,16 +178,19 @@
 import { type Component, computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
-import { Avatar, Button, Dialog, Dropdown, LoadingIndicator, PageHeader, TextInput, Tooltip } from 'frappe-ui'
+import { Avatar, Button, Dialog, Dropdown, LoadingIndicator, PageHeader, TextInput, Tooltip, toast } from 'frappe-ui'
 import LucideArchive from '~icons/lucide/archive'
 import LucideArrowLeft from '~icons/lucide/arrow-left'
 import LucideArchiveRestore from '~icons/lucide/archive-restore'
 import LucideCalendarClock from '~icons/lucide/calendar-clock'
+import LucideClapperboard from '~icons/lucide/clapperboard'
 import LucideDownload from '~icons/lucide/download'
 import LucideEllipsis from '~icons/lucide/ellipsis'
 import LucideEye from '~icons/lucide/eye'
 import LucideEyeOff from '~icons/lucide/eye-off'
+import LucideImageDown from '~icons/lucide/image-down'
 import LucideImageMinus from '~icons/lucide/image-minus'
+import LucideImagePlay from '~icons/lucide/image-play'
 import LucideImagePlus from '~icons/lucide/image-plus'
 import LucideImageUp from '~icons/lucide/image-up'
 import LucideLayoutGrid from '~icons/lucide/layout-grid'
@@ -205,8 +208,9 @@ import { fullName, imageURL, useSessionStore } from '@/boot/session'
 import ActionSheet from './ActionSheet.vue'
 import ClearSearch from './ClearSearch.vue'
 import { type Album } from '../resources/albums'
-import { type Photo, isVideo } from '../resources/photos'
-import { activeFeed } from '../data/feed'
+import { type Photo, getPhotoRow, isVideo, saveToLibrary } from '../resources/photos'
+import { createAnimation } from '../resources/edit'
+import { activeFeed, createStaticFeed } from '../data/feed'
 import {
   archive,
   download,
@@ -218,10 +222,13 @@ import {
   trash,
 } from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
-import { accountSheet, editMetadata, makeCollage, openShare } from '../data/dialogs'
+import { enrolled } from '../vault/session'
+import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
-import { pickAndUpload, upload } from '../data/uploads'
+import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
+import { openLightbox } from '../data/viewer'
 import { pickAlbumFor } from '../data/albums'
+import { errorText } from '../resources/drive'
 
 type Mode = 'library' | 'album' | 'archive' | 'trash' | 'person' | 'hidden'
 interface Action {
@@ -251,6 +258,19 @@ const emit = defineEmits<{
 
 const route = useRoute()
 const router = useRouter()
+
+const running = new Set<string>()
+const once =
+  (key: string, run: (names: string[]) => Promise<unknown>) =>
+  async (names: string[]) => {
+    if (running.has(key)) return
+    running.add(key)
+    try {
+      await run(names)
+    } finally {
+      running.delete(key)
+    }
+  }
 
 const TABS = new Set(['photos-home', 'photos-explore', 'photos-sharing', 'photos-library'])
 const isTab = computed(() => TABS.has(String(route.name)))
@@ -309,6 +329,44 @@ const actions = computed<Action[]>(() => {
     run: () => toggleFavourite(selected(), undefined, true),
   }
   const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
+  const movie: Action = {
+    label: __('Create movie'),
+    icon: LucideClapperboard,
+    keepSelection: true,
+    more: true,
+    run: (names) =>
+      makeMovie(
+        names.filter((name) => !isVideo(rowFor(name))),
+        props.album?.name,
+      ),
+  }
+
+  const animation: Action = {
+    label: __('Create animation'),
+    icon: LucideImagePlay,
+    more: true,
+    run: once('animation', async (names) => {
+      const photos = names.filter((name) => !isVideo(rowFor(name)))
+      if (photos.length < 2) return toast.warning(__('Pick at least two photos for an animation'))
+      try {
+        const created = await createAnimation(photos.slice(0, 50), props.album?.name)
+        notifyUploaded()
+        toast.success(__('Animation saved to your photos'), {
+          duration: 8000,
+          action: {
+            label: __('View'),
+            onClick: async () => {
+              const row = await getPhotoRow(created)
+              if (row) openLightbox(createStaticFeed([row]), row.name)
+            },
+          },
+        })
+      } catch (error) {
+        toast.error(errorText(error) || __('Could not create the animation'))
+      }
+    }),
+  }
+
   if (props.mode === 'trash')
     return [
       { label: __('Restore'), icon: LucideRotateCcw, run: restore },
@@ -332,6 +390,7 @@ const actions = computed<Action[]>(() => {
         icon: LucideUserX,
         run: (names) => emit('remove-from-person', names),
       },
+      ...(enrolled.value === false ? [movie] : []),
       toTrash,
     ]
   if (props.mode === 'hidden')
@@ -345,10 +404,23 @@ const actions = computed<Action[]>(() => {
   if (props.mode === 'album') {
     const canDownload = props.album?.access?.download !== 0
     const list: Action[] = loggedIn.value
-      ? [addToAlbum, ...(canDownload ? [save] : [])]
+      ? [addToAlbum, ...(canDownload ? (enrolled.value === false ? [save, movie] : [save]) : [])]
       : canDownload
         ? [save]
         : []
+    if (enrolled.value === false && loggedIn.value && canDownload && !props.album?.access?.owner)
+      list.push({
+        label: __('Save to your photos'),
+        icon: LucideImageDown,
+        run: once('save-to-library', async (names) => {
+          const saved = await saveToLibrary(names, props.album?.name)
+          toast.success(
+            saved.length === 1
+              ? __('Saved to your photos')
+              : __('{0} items saved to your photos', [saved.length]),
+          )
+        }),
+      })
     if (props.album?.access?.write) {
       list.push({
         label: __('Remove from album'),
@@ -369,6 +441,7 @@ const actions = computed<Action[]>(() => {
     favourite,
     addToAlbum,
     save,
+    ...(enrolled.value === false ? [movie, animation] : []),
     {
       label: __('Create collage'),
       icon: LucideLayoutGrid,
