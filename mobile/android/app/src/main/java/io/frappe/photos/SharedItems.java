@@ -24,7 +24,7 @@ final class SharedItems {
         int copied = 0;
         for (Uri uri : uris) {
             String type = context.getContentResolver().getType(uri);
-            if (type == null || !type.startsWith("image/")) continue;
+            if (type == null || !(type.startsWith("image/") || type.startsWith("video/"))) continue;
             File target = new File(folder(context, account), UUID.randomUUID() + "__" + displayName(context, uri));
             File part = new File(target.getPath() + ".part");
             try (InputStream in = context.getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(part)) {

@@ -1,7 +1,10 @@
+import { hydrate } from '../vault/media'
+import { unlocked } from '../vault/session'
 import { call } from 'frappe-ui'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
+  encrypted?: number
   name: string
   file_name: string
   folder: string
@@ -59,15 +62,55 @@ export interface MonthCount {
 }
 const PHOTOS = 'photos.api.photos'
 export const isVideo = (photo: Photo) => photo.mime_type?.startsWith('video/')
-export const fetchPage = (method: string, params: Record<string, unknown>) =>
-  call(method.includes('.') ? method : `${PHOTOS}.${method}`, params) as Promise<Page>
+const personal = new Set([
+  'timeline',
+  'recently_added',
+  'favourites',
+  'archived',
+  'trash',
+  'folder_photos',
+  'photos.api.hidden.hidden_photos',
+])
+export async function fetchPage(method: string, params: Record<string, unknown>): Promise<Page> {
+  const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
+  const target = method.includes('.') ? method : `${PHOTOS}.${method}`
+  const args: Record<string, unknown> = { ...params }
+  const query =
+    target === PHOTOS + '.timeline'
+      ? String(args.search || '')
+          .trim()
+          .toLowerCase()
+      : ''
+  if (query) delete args.search
+  if (include) args.encrypted = 1
+  for (;;) {
+    const page = (await call(target, args)) as Page
+    if (include) await hydrate(page.rows)
+    if (!query) return page
+    page.rows = page.rows.filter((row) => {
+      const type = isVideo(row) ? 'videos' : 'photos'
+      return [row.file_name, row.taken, row.camera, row.mime_type, type].some((field) =>
+        field?.toLowerCase().includes(query)
+      )
+    })
+    delete page.total
+    if (page.rows.length || !page.has_next) return page
+    if (page.next_start <= Number(args.start || 0)) throw new Error(__('Invalid pagination'))
+    args.start = page.next_start
+  }
+}
 export const getDetails = (name: string, album?: string) =>
   call(`${PHOTOS}.get_details`, { name, album }) as Promise<any>
-export const getPhotoRow = (name: string) => call(`${PHOTOS}.photo_row`, { name }) as Promise<Photo | null>
+export async function getPhotoRow(name: string) {
+  const row = (await call(`${PHOTOS}.photo_row`, { name, encrypted: Number(unlocked.value) })) as Photo | null
+  if (row) await hydrate([row])
+  return row
+}
 export const getMemories = () => call(`${PHOTOS}.memories`) as Promise<Memory[]>
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
 export const getPlaces = () => call(`${PHOTOS}.places`) as Promise<Place[]>
-export const getMonths = () => call(`${PHOTOS}.months`) as Promise<MonthCount[]>
+export const getMonths = () =>
+  call(`${PHOTOS}.months`, { encrypted: Number(unlocked.value) }) as Promise<MonthCount[]>
 export const hasMedia = () => call(`${PHOTOS}.has_media`) as Promise<boolean>
 export const getScanPending = () => call(`${PHOTOS}.scan_pending`) as Promise<number>
 export interface Folder {

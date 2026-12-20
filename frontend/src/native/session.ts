@@ -1,4 +1,7 @@
 import { isRejectedExchange, refreshTokens, tokenStore, type StoredTokens } from './auth'
+import { setMediaSession } from './media'
+import { stopSocket } from './socket'
+import { setOfflineUser } from './offline'
 import type { Site } from './sites'
 
 const EXPIRY_MARGIN_MS = 5 * 60_000
@@ -25,16 +28,25 @@ const schedule = () => {
   timer = setTimeout(refreshNow, lifetime > 0 ? lifetime * 0.8 : RETRY_MS)
 }
 
+export const stopSession = async () => {
+  current = null
+  clearTimeout(timer)
+  setOfflineUser('')
+  const { lock, closeVault } = await import('../vault/session')
+  closeVault()
+  lock()
+  await Promise.all([refreshing, setMediaSession(''), stopSocket()])
+}
+
 export const refreshNow = (): Promise<Refresh> => {
   if (refreshing) return refreshing
   if (!current) return Promise.resolve('rejected')
   const { site } = current
   refreshing = refreshTokens(site.url, site.clientId)
     .then((tokens): Refresh => {
-      if (current?.site.url === site.url) {
-        current.tokens = { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt }
-        schedule()
-      }
+      if (current?.site !== site) return 'rejected'
+      current.tokens = { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt }
+      schedule()
       tokenRefreshed(tokens.accessToken)
       return 'ok'
     })
@@ -61,7 +73,9 @@ export const startSession = async (site: Site): Promise<'ok' | 'rejected' | null
 
 export const onUnauthorized = async () => {
   if (!current) return false
+  const session = current
   const result = await refreshNow()
+  if (session !== current) return false
   if (result === 'rejected') {
     clearTimeout(timer)
     current = null

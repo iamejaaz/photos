@@ -63,6 +63,12 @@ export type PhotosBackupPlugin = {
 
 export const photosBackup = nativePlugin<PhotosBackupPlugin>('PhotosBackup')
 
+export async function stopSiteBackup(site: string) {
+  const { plugin } = await photosBackup()
+  const status = await plugin.getStatus().catch(() => null)
+  if (status?.signedIn && status.site === site) await plugin.signOut()
+}
+
 export const canBackUp = (status: BackupStatus) =>
   status.permission === 'granted' || status.permission === 'partial'
 

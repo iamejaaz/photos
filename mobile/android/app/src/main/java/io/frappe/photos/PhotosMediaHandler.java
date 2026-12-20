@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -66,11 +65,7 @@ final class PhotosMediaHandler {
 
     private static WebResourceResponse fromSite(String src, File target, String range) {
         try {
-            HttpURLConnection connection = (HttpURLConnection) new URL(src).openConnection();
-            connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(30_000);
-            connection.setRequestProperty("Authorization", "Bearer " + token);
-            if (range != null) connection.setRequestProperty("Range", range);
+            HttpURLConnection connection = SecureTransport.download(src, null, range);
             int status = connection.getResponseCode();
             if (status >= 400) { connection.disconnect(); return reject(status, "site answered " + status); }
             Map<String, String> headers = baseHeaders();

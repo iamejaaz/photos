@@ -1,13 +1,15 @@
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import { offlineUser } from './offline'
 import { siteOrigin, siteUrl } from './site'
 
 export const safeFileName = (name: string) => name.replace(/[^\w.-]/g, '_').replace(/^\.+/, '')
 
 export const mediaFolder = (path: string) => {
   const url = siteUrl(path)
-  let hash = 5381
-  for (let i = 0; i < url.length; i++) hash = ((hash * 33) ^ url.charCodeAt(i)) >>> 0
+  const hash = sha256(new TextEncoder().encode(JSON.stringify([offlineUser(), url])))
   const base = safeFileName(decodeURIComponent(url.split('?')[0].split('/').pop() ?? ''))
-  return { folder: hash.toString(36), file: base || 'file' }
+  return { folder: bytesToHex(hash.subarray(0, 16)), file: base || 'file' }
 }
 
 export const MEDIA_PATH = '/_photos_media_/'

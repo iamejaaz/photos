@@ -73,8 +73,8 @@ public class BackupWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
-        if (!store.signedIn()) return Result.success();
-        if (!LOCK.tryLock()) return Result.success();
+        if (!store.signedIn() || !client.account.equals(store.account())) return Result.success();
+        if (!LOCK.tryLock()) return Result.retry();
         skipped = null;
         running = true;
         PhotosBackupPlugin.emit(getApplicationContext());
@@ -87,13 +87,16 @@ public class BackupWorker extends Worker {
             String folder = client.uploadFolder();
             uploadShared(folder);
             if (store.enabled() && hasPermission(getApplicationContext())) backupGallery(folder);
-            store.finished(skipped);
+            synchronized (BackupStore.class) {
+                client.checkAccount();
+                store.finished(skipped);
+            }
             return Result.success();
         } catch (BackupClient.SignedOut e) {
-            store.finished(e.getMessage());
             return Result.success();
         } catch (IOException | RuntimeException e) {
-            store.finished(e.getMessage());
+            if (!client.account.equals(store.account())) return Result.success();
+            store.finished("Encrypted backup interrupted. Will retry.");
             if (!isStopped()) BackupScheduler.runSoon(getApplicationContext());
             return Result.success();
         } finally {
@@ -109,11 +112,11 @@ public class BackupWorker extends Worker {
             if (isStopped()) return;
             String name = SharedItems.originalName(file);
             String mime = mimeOf(name);
-            if (!mime.startsWith("image/")) {
-                skipped = "Only still photos can be backed up";
+            if (!(mime.startsWith("image/") || mime.startsWith("video/"))) {
+                skipped = "Unsupported media format";
                 continue;
             }
-            String filename = VaultPhoto.filename(key, sha1(new FileInputStream(file)));
+            String filename = VaultPhoto.filename(key, sha256(new FileInputStream(file)));
             if (client.missing(new JSONArray().put(filename)).length() > 0) {
                 try {
                     uploadPhoto(folder, filename, () -> new FileInputStream(file), name, mime, file.length(), file.lastModified());
@@ -122,6 +125,7 @@ public class BackupWorker extends Worker {
                     continue;
                 }
             }
+            client.checkAccount();
             file.delete();
         }
     }
@@ -129,12 +133,15 @@ public class BackupWorker extends Worker {
     private void uploadPhoto(String folder, String filename, VaultPhoto.Source source, String name, String mime,
                              long size, long modified) throws IOException {
         client.checkAccount();
+        if (!mime.matches("image/(jpeg|jpg|png|gif|bmp|webp|avif|heic|heif|heic-sequence|heif-sequence|tiff|x-adobe-dng|dng)"
+                + "|video/(mp4|quicktime|webm|x-matroska|x-m4v|mpeg|3gpp|3gpp2|x-msvideo|mp2t)"))
+            throw new BackupClient.Rejected("Unsupported media format");
         File file = File.createTempFile("vault", ".penc", getApplicationContext().getCacheDir());
         try {
             try {
                 VaultPhoto.encrypt(file, key, filename, source, name, mime, size, modified);
             } catch (IOException | RuntimeException e) {
-                throw new BackupClient.Rejected("Could not encrypt this photo");
+                throw new BackupClient.Rejected("Could not encrypt this media file");
             }
             client.upload(folder, filename, file.length(), (offset, length) -> readFile(file, offset, length));
         } finally {
@@ -143,7 +150,13 @@ public class BackupWorker extends Worker {
     }
 
     private void backupGallery(String folder) throws IOException {
-        List<Item> items = new ArrayList<>(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
+        List<Item> items = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_IMAGES)
+                || (Build.VERSION.SDK_INT >= 34 && granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)))
+            items.addAll(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
+        if (store.includeVideos() && (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VIDEO)
+                || (Build.VERSION.SDK_INT >= 34 && granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))))
+            items.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
         items.sort((a, b) -> Long.compare(b.modified, a.modified));
         List<Item> pending = new ArrayList<>();
         for (Item item : items) if (!store.isDone(item.key)) pending.add(item);
@@ -157,7 +170,8 @@ public class BackupWorker extends Worker {
         ExecutorService pool = Executors.newFixedThreadPool(PARALLEL);
         try {
             for (int start = 0; start < pending.size(); start += BATCH) {
-                if (isStopped()) return;
+                if (isStopped() || !store.enabled()) return;
+                client.checkAccount();
                 List<Item> batch = pending.subList(start, Math.min(pending.size(), start + BATCH));
                 List<Callable<String>> hashing = new ArrayList<>();
                 for (Item item : batch) hashing.add(() -> {
@@ -204,9 +218,9 @@ public class BackupWorker extends Worker {
                         synchronized (BackupStore.class) {
                             client.checkAccount();
                             store.markDone(item.key, hash);
+                            store.progress(items.size(), done.incrementAndGet());
                         }
-                        int now = done.incrementAndGet();
-                        store.progress(items.size(), now);
+                        int now = done.get();
                         PhotosBackupPlugin.emit(getApplicationContext());
                         if (pending.size() > 50) setForegroundAsync(foregroundInfo(now, items.size()));
                         return null;
@@ -256,8 +270,8 @@ public class BackupWorker extends Worker {
                 long taken = cursor.getLong(5);
                 String name = cursor.getString(1);
                 String mime = cursor.getString(2);
-                if (mime == null || !mime.startsWith("image/")) mime = name == null ? "image/jpeg" : mimeOf(name);
-                if (!mime.startsWith("image/")) mime = "image/jpeg";
+                if (mime == null || !mime.startsWith(kind + "/")) mime = name == null ? "" : mimeOf(name);
+                if (!mime.startsWith(kind + "/")) mime = "application/octet-stream";
                 items.add(new Item(ContentUris.withAppendedId(collection, id), kind + ":" + id + ":" + size + ":" + modified,
                     name == null ? kind + "-" + id : name, mime, size,
                     taken > 0 ? taken : modified * 1000));
@@ -271,15 +285,15 @@ public class BackupWorker extends Worker {
     static String hashOf(Context context, Item item) {
         try {
             InputStream in = context.getContentResolver().openInputStream(item.uri);
-            return in == null ? null : sha1(in);
+            return in == null ? null : sha256(in);
         } catch (IOException | SecurityException e) {
             return null;
         }
     }
 
-    static String sha1(InputStream in) throws IOException {
+    static String sha256(InputStream in) throws IOException {
         try (InputStream stream = in) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-1");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[256 * 1024];
             int read;
             while ((read = stream.read(buffer)) > 0) digest.update(buffer, 0, read);
@@ -304,7 +318,7 @@ public class BackupWorker extends Worker {
 
     static boolean hasPermission(Context context) {
         if (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) return true;
-        if (Build.VERSION.SDK_INT >= 33) return granted(context, Manifest.permission.READ_MEDIA_IMAGES);
+        if (Build.VERSION.SDK_INT >= 33) return granted(context, Manifest.permission.READ_MEDIA_IMAGES) || granted(context, Manifest.permission.READ_MEDIA_VIDEO);
         return granted(context, Manifest.permission.READ_EXTERNAL_STORAGE);
     }
 

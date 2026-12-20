@@ -2,7 +2,7 @@ import { toast } from 'frappe-ui'
 
 import { photosBackup } from './backup'
 import { accessToken } from './session'
-import { APP_HEADERS, siteUrl } from './site'
+import { APP_HEADERS, bearer, downloadUrl } from './site'
 
 const savingText = (index: number, total: number, percent: number) => {
   const label = total > 1 ? __('Saving {0} of {1} to your phone', [index, total]) : __('Saving to your phone')
@@ -27,9 +27,9 @@ export async function saveFiles(files: { url: string; name?: string }[]) {
     for (const [index, file] of files.entries()) {
       try {
         await plugin.saveToDevice({
-          url: siteUrl(file.url),
+          url: downloadUrl(file.url),
           name: file.name,
-          headers: { ...APP_HEADERS, Authorization: `Bearer ${accessToken()}` },
+          headers: { ...APP_HEADERS, Authorization: bearer(accessToken()) },
           index: index + 1,
           total,
         })
@@ -67,8 +67,8 @@ export async function shareFiles(files: { url: string; name: string }[]) {
   })
   try {
     await plugin.shareFiles({
-      files: files.map((file) => ({ url: siteUrl(file.url), name: file.name })),
-      headers: { ...APP_HEADERS, Authorization: `Bearer ${accessToken()}` },
+      files: files.map((file) => ({ url: downloadUrl(file.url), name: file.name })),
+      headers: { ...APP_HEADERS, Authorization: bearer(accessToken()) },
     })
   } finally {
     listener.remove()

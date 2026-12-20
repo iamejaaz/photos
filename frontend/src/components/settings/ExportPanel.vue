@@ -1,7 +1,7 @@
 <template>
   <SettingsHeader
     :title="__('Export')"
-    :description="__('Exports contain only unencrypted photos and videos. Download encrypted originals individually from Encrypted photos.')"
+    :description="__('Exports contain only unencrypted photos and videos. Download encrypted originals individually from Photos.')"
   />
   <SettingsBody>
     <div class="flex flex-col gap-4 pt-2">

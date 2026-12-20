@@ -450,7 +450,7 @@ async function save() {
     })
     if (!(await requestUnlock())) return
     await uploadFile(file, await getUploadFolder(), () => {})
-    toast.success(__('Saved to Encrypted photos'))
+    toast.success(__('Saved to Photos'))
     emit('close')
   } catch {
     toast.error(__("Couldn't save the copy. Try again."))

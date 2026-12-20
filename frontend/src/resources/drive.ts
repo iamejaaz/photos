@@ -1,5 +1,6 @@
-import { currentKey } from '../vault/session'
-import { encryptPhoto } from '../vault/crypto'
+import { privateFetch, sendSigned } from '../vault/transport'
+import { currentKey, vaultCall } from '../vault/session'
+import { decryptBlob, encryptedName, encryptMedia } from '../vault/crypto'
 
 const DRIVE = '/api/suite/drive'
 const CHUNK_SIZE = 16 * 1024 * 1024
@@ -20,7 +21,7 @@ export class DriveRequestError extends Error {
 
 async function drive<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const bytes = body instanceof Blob
-  const response = await fetch(`${DRIVE}/${path}`, {
+  const response = await privateFetch(`${DRIVE}/${path}`, {
     method,
     signal,
     body: body === undefined ? undefined : bytes ? body : JSON.stringify(body),
@@ -46,8 +47,8 @@ const batch = async (path: string, body: unknown) => {
 export const setFavourite = (names: string[], value: boolean) =>
   Promise.all(
     names.map((name) =>
-      drive(value ? 'PUT' : 'DELETE', `nodes/${encodeURIComponent(name)}/favourite`, value ? {} : undefined),
-    ),
+      drive(value ? 'PUT' : 'DELETE', `nodes/${encodeURIComponent(name)}/favourite`, value ? {} : undefined)
+    )
   )
 export const trashNodes = (names: string[]) =>
   batch('nodes/batch', { nodes: names, patch: { state: 'Trashed' } })
@@ -61,12 +62,15 @@ export async function deleteForever(names: string[]) {
 async function sendDirect(
   session: Extract<UploadSession, { mode: 'direct' }>,
   file: File,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ) {
   const form = new FormData()
-  for (const [key, value] of Object.entries(session.fields)) form.append(key, value)
+  for (const [key, value] of Object.entries(session.fields)) {
+    if (typeof value !== 'string' || key.toLowerCase() === 'file') throw new Error(__('Invalid storage form'))
+    form.append(key, value)
+  }
   form.append('file', file)
-  const response = await fetch(session.url, { method: 'POST', body: form, signal })
+  const response = await sendSigned(session.url, form, signal)
   if (!response.ok) throw new Error(__('Upload failed. Try again.'))
 }
 
@@ -74,14 +78,16 @@ async function sendFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ) {
   const session = await drive<UploadSession>(
     'POST',
     'uploads',
     { parent_node: parent, filename: file.name, size: file.size, ...(file.type ? { mime: file.type } : {}) },
-    signal,
+    signal
   )
+  if (!session?.upload_id || !['direct', 'chunked'].includes(session.mode))
+    throw new Error(__('Invalid upload session'))
   const id = encodeURIComponent(session.upload_id)
   if (session.mode === 'direct') await sendDirect(session, file, signal)
   else {
@@ -92,23 +98,24 @@ async function sendFile(
         'PUT',
         `uploads/${id}/chunk?offset=${offset}`,
         chunk,
-        signal,
+        signal
       )
-      if (reply.received <= offset) throw new Error(__('Upload failed. Try again.'))
+      if (reply.received !== offset + chunk.size) throw new Error(__('Upload failed. Try again.'))
       offset = reply.received
       onProgress(Math.min(file.size, offset))
     }
   }
-  const node = await drive<{ name: string }>(
+  const node = await drive<{ name: string; title: string; parent_node: string; size: number }>(
     'POST',
     `uploads/${id}/finish`,
     {
       parent_node: parent,
       title: file.name,
     },
-    signal,
+    signal
   )
-  if (!node?.name) throw new Error(__('Upload failed. Try again.'))
+  if (!node?.name || node.title !== file.name || node.parent_node !== parent || node.size !== file.size)
+    throw new Error(__('Could not verify the upload.'))
   onProgress(file.size)
   return node.name
 }
@@ -117,13 +124,39 @@ export async function uploadFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ) {
   try {
     const key = currentKey()
-    const encrypted = await encryptPhoto(key, file)
+    const encrypted = await encryptMedia(key, file)
     if (key !== currentKey()) throw new Error(__('Account changed'))
-    return await sendFile(encrypted, parent, (bytes) => onProgress(Math.min(bytes, file.size)), signal)
+    try {
+      const name = await sendFile(
+        encrypted,
+        parent,
+        (bytes) => onProgress(Math.min(bytes, file.size)),
+        signal
+      )
+      if (key !== currentKey()) throw new Error(__('Account changed'))
+      return name
+    } catch (error) {
+      if (signal?.aborted || key !== currentKey()) throw error
+      const rows = await vaultCall<{ name: string; title: string }[]>('library', { title: encrypted.name })
+      if (rows.length !== 1 || rows[0].title !== encrypted.name) throw error
+      const response = await privateFetch(
+        '/api/method/photos.api.vault.original?node=' + encodeURIComponent(rows[0].name),
+        { signal }
+      )
+      if (!response.ok) throw error
+      const plain = await decryptBlob(key, encrypted.name, await response.blob())
+      if (
+        plain.size !== file.size ||
+        (await encryptedName(key, new File([plain], 'check'))) !== encrypted.name ||
+        key !== currentKey()
+      )
+        throw error
+      return rows[0].name
+    }
   } catch (error) {
     if (error instanceof TypeError) throw new Error(__('Upload failed. Try again.'))
     throw error

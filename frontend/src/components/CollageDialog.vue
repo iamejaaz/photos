@@ -234,7 +234,7 @@ async function save() {
     })
     if (!(await requestUnlock())) return
     await uploadFile(file, await getUploadFolder(), () => {})
-    toast.success(__('Collage saved to Encrypted photos'))
+    toast.success(__('Collage saved to Photos'))
     collage.open = false
     clearSelection()
     notifyUploaded()

@@ -118,9 +118,9 @@ def lock():
 
 
 @frappe.whitelist()
-def hidden_photos(start: int = 0, limit: int | None = None):
+def hidden_photos(start: int = 0, limit: int | None = None, encrypted: int = 0):
     _require_unlocked()
-    return page(media_query(archived=None, hidden=True), start, limit)
+    return page(media_query(archived=None, hidden=True, encrypted=bool(int(encrypted))), start, limit)
 
 
 def _key():

@@ -4,6 +4,12 @@ import { withPrefs } from './platform'
 
 export const offline = ref<false | 'network' | 'site'>(false)
 
+export const offlineUser = () => scope
+let scope = ''
+export const setOfflineUser = (user: string) => {
+  scope = user
+}
+
 const CACHE = 'photos-reads-v1'
 const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
@@ -40,8 +46,8 @@ const READS = new Set([
 
 const methodOf = (url: string) => new URL(url).pathname.match(/^\/api\/method\/(.+)$/)?.[1] ?? ''
 
-const keyFor = async (url: string, body: string) => {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))
+const keyFor = async (url: string, body: string, user: string) => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([user, body])))
   const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
   return `https://offline.photos/${encodeURIComponent(url)}/${hash}`
 }
@@ -49,13 +55,15 @@ const keyFor = async (url: string, body: string) => {
 const store = () => (typeof caches === 'undefined' ? Promise.reject() : caches.open(CACHE))
 
 export async function readThrough(url: string, body: string, send: () => Promise<Response>) {
-  const read = READS.has(methodOf(url))
+  const user = scope
+  const read = !!user && READS.has(methodOf(url))
   const saved = async () =>
-    read ? (await store()).match(await keyFor(url, body)).catch(() => undefined) : undefined
+    read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
   let response: Response
   try {
     response = await send()
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
     offline.value = 'network'
     const cached = await saved().catch(() => undefined)
     if (cached) return cached
@@ -64,7 +72,7 @@ export async function readThrough(url: string, body: string, send: () => Promise
   if (response.status < 500) offline.value = false
   if (read && response.ok) {
     const copy = response.clone()
-    Promise.all([store(), keyFor(url, body)])
+    Promise.all([store(), keyFor(url, body, user)])
       .then(([cache, key]) => cache.put(key, copy))
       .catch(() => {})
   } else if (read && UNAVAILABLE.has(response.status)) {

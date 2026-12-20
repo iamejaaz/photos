@@ -23,6 +23,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "freeUpSpace", returnType: CAPPluginReturnPromise),
     ]
 
+    private let downloads = PhotosTransport.makeSession()
     private let store = BackupStore.shared
     private let engine = BackupEngine.shared
     private var freeable: (assets: [PHAsset], bytes: Int64) = ([], 0)
@@ -42,7 +43,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         [
             "enabled": store.enabled,
             "wifiOnly": store.wifiOnly,
-            "includeVideos": false,
+            "includeVideos": store.includeVideos,
             "permission": engine.permission,
             "running": engine.running,
             "total": store.total,
@@ -58,7 +59,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func setVaultKey(_ call: CAPPluginCall) {
         guard call.getString("site") == store.site, call.getString("user") == store.user,
-              let key = call.getString("key"), store.setVaultKey(key) else { return call.reject("Could not unlock backups") }
+              let key = call.getString("key"), store.setVaultKey(key, site: call.getString("site"), user: call.getString("user")) else { return call.reject("Could not unlock backups") }
         DispatchQueue.main.async {
             self.engine.schedule()
             self.engine.start()
@@ -68,14 +69,14 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func saveVaultPhoto(_ call: CAPPluginCall) {
         guard let value = call.getString("data"), let data = Data(base64Encoded: value), !data.isEmpty,
-              let mime = call.getString("mime"), mime.hasPrefix("image/") else { return call.reject("Invalid image") }
+              let mime = call.getString("mime"), mime.hasPrefix("image/") || mime.hasPrefix("video/") else { return call.reject("Invalid media") }
         let name = (call.getString("name") ?? "photo").replacingOccurrences(of: "/", with: "_")
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else { return call.reject("Allow Frappe Photos to add to your library") }
             PHPhotoLibrary.shared().performChanges({
                 let options = PHAssetResourceCreationOptions()
                 options.originalFilename = name
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
+                PHAssetCreationRequest.forAsset().addResource(with: mime.hasPrefix("video/") ? .video : .photo, data: data, options: options)
             }) { success, error in
                 success ? call.resolve() : call.reject(error?.localizedDescription ?? "Could not save")
             }
@@ -84,7 +85,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func configure(_ call: CAPPluginCall) {
         let site = call.getString("site") ?? "", clientId = call.getString("clientId") ?? "", refresh = call.getString("refreshToken") ?? ""
-        guard !site.isEmpty, !clientId.isEmpty, !refresh.isEmpty else { return call.reject("site, clientId and refreshToken are required") }
+        guard PhotosTransport.validSite(site), PhotosTransport.validToken(call.getString("accessToken") ?? ""), !(call.getString("user") ?? "").isEmpty, !clientId.isEmpty, !refresh.isEmpty else { return call.reject("site, clientId and refreshToken are required") }
         store.signIn(site: site, user: call.getString("user") ?? "", clientId: clientId,
                      accessToken: call.getString("accessToken") ?? "", refreshToken: refresh,
                      expiresIn: call.getDouble("expiresIn") ?? 3600)
@@ -99,6 +100,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func setOptions(_ call: CAPPluginCall) {
         if let enabled = call.getBool("enabled") { store.enabled = enabled }
+        if let videos = call.getBool("includeVideos") { store.includeVideos = videos }
         if let wifiOnly = call.getBool("wifiOnly") { store.wifiOnly = wifiOnly }
         engine.schedule()
         DispatchQueue.main.async {
@@ -138,17 +140,17 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func saveToDevice(_ call: CAPPluginCall) {
-        guard let address = call.getString("url"), let url = URL(string: address) else { return call.reject("A download needs a url") }
+        guard let address = call.getString("url"), let url = URL(string: address), PhotosTransport.allows(url, site: store.site) else { return call.reject("A download needs a url") }
         var request = URLRequest(url: url)
         for (key, value) in call.getObject("headers") ?? [:] { request.setValue("\(value)", forHTTPHeaderField: key) }
         let index = call.getInt("index") ?? 1, total = call.getInt("total") ?? 1
         var watch: NSKeyValueObservation?
-        let task = URLSession.shared.downloadTask(with: request) { location, response, error in
+        let task = downloads.downloadTask(with: request) { location, response, error in
             watch?.invalidate()
-            guard let location = location, let http = response as? HTTPURLResponse, http.statusCode < 400 else {
+            guard let location = location, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 return call.reject(error?.localizedDescription ?? "The download failed")
             }
-            let name = call.getString("name") ?? http.suggestedFilename ?? "photo"
+            let name = (call.getString("name") ?? http.suggestedFilename ?? "photo").replacingOccurrences(of: "/", with: "_")
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + name)
             do { try FileManager.default.moveItem(at: location, to: file) } catch { return call.reject(error.localizedDescription) }
             let isVideo = (http.mimeType ?? "").hasPrefix("video/")
@@ -189,11 +191,11 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (index, file) in files.enumerated() {
-                guard let address = file["url"] as? String, let url = URL(string: address) else { continue }
+                guard let address = file["url"] as? String, let url = URL(string: address), PhotosTransport.allows(url, site: store.site) else { continue }
                 var request = URLRequest(url: url)
                 for (key, value) in headers { request.setValue("\(value)", forHTTPHeaderField: key) }
                 guard let (location, response) = try? await self.download(request, index: index + 1, total: files.count),
-                      let http = response as? HTTPURLResponse, http.statusCode < 400 else {
+                      let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                     return call.reject("The site could not send the files")
                 }
                 let name = ((file["name"] as? String) ?? http.suggestedFilename ?? "photo").replacingOccurrences(of: "/", with: "_")
@@ -204,14 +206,15 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                 downloaded.append(target)
             }
             guard !downloaded.isEmpty else { return call.reject("Nothing to share") }
-            await MainActor.run { self.present(downloaded, call) }
+            let items = downloaded
+            await MainActor.run { self.present(items, call) }
         }
     }
 
     private func download(_ request: URLRequest, index: Int, total: Int) async throws -> (URL, URLResponse) {
         try await withCheckedThrowingContinuation { continuation in
             var watch: NSKeyValueObservation?
-            let task = URLSession.shared.downloadTask(with: request) { location, response, error in
+            let task = downloads.downloadTask(with: request) { location, response, error in
                 watch?.invalidate()
                 guard let location = location, let response = response else {
                     return continuation.resume(throwing: error ?? URLError(.badServerResponse))

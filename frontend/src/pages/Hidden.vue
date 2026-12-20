@@ -207,6 +207,7 @@ async function sendPasswordLink() {
 
 async function relock() {
   await lockHidden()
+  window.location.reload()
   unlocked.value = false
 }
 

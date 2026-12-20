@@ -34,7 +34,7 @@
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && photo.write" :text="__('Share')">
+            <Tooltip v-if="inDrive && photo.write && !photo.encrypted" :text="__('Share')">
               <button
                 class="flex lightbox-button max-sm:hidden"
                 @click="openShare([photo.name])"
@@ -43,7 +43,7 @@
                 <LucideShare2 class="size-5" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && photo.write" :text="isVideo(photo) ? __('Trim') : __('Edit')">
+            <Tooltip v-if="inDrive && photo.write && !photo.encrypted && !isVideo(photo)" :text="isVideo(photo) ? __('Trim') : __('Edit')">
               <button
                 class="flex lightbox-button max-sm:hidden"
                 @click="editing = true"
@@ -168,7 +168,7 @@
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
-                  v-if="isVideo(photo)"
+                  v-if="isVideo(photo) && (!photo.encrypted || loaded)"
                   :key="photo.name"
                   :src="streamUrl(photo.name, photo.album)"
                   :poster="thumbnailUrl(photo.name, photo.album, true)"
@@ -181,6 +181,7 @@
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('Cannot verify or display this file. Reopen to retry.') }}</span>
                   <img
                     v-if="!loaded || broken"
                     :src="
@@ -271,11 +272,11 @@
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
         >
-          <button v-if="inDrive && photo.write" class="viewer-action" @click="openShare([photo.name])">
+          <button v-if="inDrive && photo.write && !photo.encrypted" class="viewer-action" @click="openShare([photo.name])">
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive && photo.write" class="viewer-action" @click="editing = true">
+          <button v-if="inDrive && photo.write && !photo.encrypted && !isVideo(photo)" class="viewer-action" @click="editing = true">
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>
@@ -342,7 +343,7 @@
           </div>
           <div v-if="details" class="flex flex-col gap-5 px-5 pb-8 text-base max-sm:pb-4">
             <Textarea
-              v-if="photo.write"
+              v-if="photo.write && !photo.encrypted"
               v-model="caption"
               :placeholder="__('Add a caption')"
               :rows="2"
@@ -359,7 +360,7 @@
               </div>
               <dl class="flex flex-col gap-3">
                 <InfoRow :icon="LucideCalendar" :title="takenTitle" :subtitle="takenSubtitle">
-                  <template v-if="photo.write" #action>
+                  <template v-if="photo.write && !photo.encrypted" #action>
                     <Button
                       variant="ghost"
                       :aria-label="__('Edit date')"
@@ -395,7 +396,7 @@
                   "
                   :href="`https://www.openstreetmap.org/?mlat=${meta.latitude}&mlon=${meta.longitude}#map=14/${meta.latitude}/${meta.longitude}`"
                 >
-                  <template v-if="photo.write" #action>
+                  <template v-if="photo.write && !photo.encrypted" #action>
                     <Button
                       variant="ghost"
                       :aria-label="__('Edit location')"
@@ -406,7 +407,7 @@
                   </template>
                 </InfoRow>
                 <button
-                  v-else-if="photo.write"
+                  v-else-if="photo.write && !photo.encrypted"
                   class="flex items-center gap-3 text-left text-ink-gray-5 hover:text-ink-gray-8"
                   @click="editMetadata('location', [photo.name])"
                 >
@@ -439,7 +440,7 @@
                   <router-link v-else :to="{ name: 'photos-person', params: { person: entry.person } }">
                     <FaceAvatar :face="entry.face" class="size-12" />
                   </router-link>
-                  <Dropdown v-if="photo.write" :options="faceMenu(entry)" class="w-full">
+                  <Dropdown v-if="photo.write && !photo.encrypted" :options="faceMenu(entry)" class="w-full">
                     <button class="w-full truncate text-xs text-ink-gray-7 hover:underline">
                       {{ entry.person_name || __('Add a name') }}
                     </button>
@@ -597,6 +598,7 @@ import LucideX from '~icons/lucide/x'
 
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
+import { prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -634,7 +636,7 @@ import VideoTrimmer from './VideoTrimmer.vue'
 const router = useRouter()
 const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
-const photo = computed(() => rows.value[lightbox.index])
+const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
 const loaded = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
@@ -652,7 +654,7 @@ const moreActions = computed(() => {
       onClick: () => photo.value && download([photo.value]),
     })
   if (inDrive.value) {
-    items.push({
+    if (!photo.value?.encrypted) items.push({
       label: __('Add to album'),
       icon: LucideImagePlus,
       onClick: () => pickAlbumFor([photo.value!.name]),
@@ -843,7 +845,8 @@ const takenSubtitle = computed(() => {
   return meta.value?.date_from_file ? `${time} · ${__('from file date')}` : time
 })
 const sizeLine = computed(() => {
-  const parts = []
+  if (!photo.value) return ''
+  const parts = [photo.value.encrypted ? __('End-to-end encrypted') : __('Readable on server')]
   if (isVideo(photo.value) && meta.value?.duration) parts.push(formatTime(meta.value.duration))
   if (meta.value?.width) {
     const megapixels = (meta.value.width * meta.value.height) / 1e6
@@ -873,6 +876,10 @@ watch(
 
 async function loadDetails(name: string) {
   photoPeople.value = []
+  if (photo.value?.encrypted) {
+    details.value = {...photo.value, metadata: {...photo.value}, albums: []}
+    return
+  }
   const result = await getDetails(name, photo.value?.album).catch(() => null)
   await settled()
   if (photo.value?.name !== name) return
@@ -899,6 +906,15 @@ watch(
   () => photo.value,
   async (current) => {
     if (!current) return
+    if (current.encrypted) {
+      try {
+        await prepareOriginal(current.name)
+      } catch {
+        if (photo.value?.name === current.name) broken.value = true
+        return
+      }
+      if (photo.value?.name !== current.name) return
+    }
     if (isVideo(current)) return void (loaded.value = true)
     const image = new Image()
     image.src = contentUrl(current.name, current.album)
@@ -1036,7 +1052,7 @@ watch(
     if (!lightbox.open || !loaded.value) return
     for (const step of [1, -1]) {
       const next = neighbour(step)
-      if (next && !isVideo(next)) new Image().src = contentUrl(next.name, next.album)
+      if (next && !next.encrypted && !isVideo(next)) new Image().src = contentUrl(next.name, next.album)
     }
   },
 )

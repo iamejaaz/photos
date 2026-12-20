@@ -73,7 +73,7 @@ def media_query(order=None, **kwargs):
 
 
 def media_base(
-    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False
+    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False, encrypted=False
 ):
     query = (
         frappe.qb.from_(Node)
@@ -85,7 +85,7 @@ def media_base(
         .where(Node.kind == "file")
         .where(Node.is_template == 0)
         .where(Container.kind != "document")
-        .where(_is_media())
+        .where(_is_media(encrypted))
         .where(Metadata.live_of.isnull())
     )
     if check_permission:
@@ -99,8 +99,18 @@ def media_base(
     return query
 
 
-def _is_media():
-    return Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
+def _is_media(encrypted=False):
+    media = Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
+    if not encrypted:
+        return media
+    from photos.api.vault import _user
+
+    return media | (
+        (Node.root == (drive.personal_root(_user(), create=False) or ""))
+        & (Node.owner == frappe.session.user)
+        & Node.title.like("%.penc")
+        & (Node.mime == "application/octet-stream")
+    )
 
 
 def _scope(shared=True, libraries=False):
@@ -290,7 +300,19 @@ def page(query, start, limit, favourites_only=False):
         cursor += len(batch)
         exhausted = len(batch) < need
         rows.extend(_visible(batch, root))
-    missing = [row["name"] for row in rows if not row.get("metadata")]
+    for row in rows:
+        if row.get("mime_type") == "application/octet-stream" and row["file_name"].endswith(".penc"):
+            row["encrypted"] = 1
+    protected = [row for row in rows if row.get("encrypted")]
+    if protected:
+        archived = set(frappe.get_all(
+            "Photo Archive",
+            filters={"user": user, "file": ["in", [row["name"] for row in protected]]},
+            pluck="file",
+        ))
+        for row in protected:
+            row["archived"] = row["name"] in archived
+    missing = [row["name"] for row in rows if not row.get("metadata") and not row.get("encrypted")]
     if missing:
         enqueue_missing(missing)
     return {"rows": rows, "has_next": not exhausted, "next_start": cursor}
@@ -317,9 +339,10 @@ def timeline(
     camera: str | None = None,
     place: str | None = None,
     thing: str | None = None,
+    encrypted: int = 0,
 ):
     filtered = search or camera or place or thing
-    query = _apply_search(media_query(archived=None if filtered else False), search)
+    query = _apply_search(media_query(archived=None if filtered else False, encrypted=cint(encrypted) and not filtered), search)
     if camera:
         query = query.where(Metadata.camera == camera)
     if place:
@@ -334,8 +357,8 @@ def timeline(
 
 
 @frappe.whitelist()
-def recently_added(start: int = 0, limit: int | None = None):
-    query = media_query(order=Node.creation).select(Node.creation.as_("added"))
+def recently_added(start: int = 0, limit: int | None = None, encrypted: int = 0):
+    query = media_query(encrypted=cint(encrypted), order=Node.creation).select(Node.creation.as_("added"))
     return page(query, start, limit)
 
 
@@ -376,10 +399,10 @@ def folders():
 
 
 @frappe.whitelist()
-def folder_photos(folder: str, start: int = 0, limit: int | None = None):
+def folder_photos(folder: str, start: int = 0, limit: int | None = None, encrypted: int = 0):
     if not can_access(folder, "read"):
         frappe.throw("You don't have access.", frappe.PermissionError)
-    return page(media_query(archived=None, libraries=True).where(Node.parent_node == folder), start, limit)
+    return page(media_query(encrypted=cint(encrypted), archived=None, libraries=True).where(Node.parent_node == folder), start, limit)
 
 
 @frappe.whitelist()
@@ -441,24 +464,24 @@ def leave_library(folder: str):
 
 
 @frappe.whitelist()
-def favourites(start: int = 0, limit: int | None = None):
-    return page(media_query(), start, limit, favourites_only=True)
+def favourites(start: int = 0, limit: int | None = None, encrypted: int = 0):
+    return page(media_query(encrypted=cint(encrypted)), start, limit, favourites_only=True)
 
 
 @frappe.whitelist()
-def archived(start: int = 0, limit: int | None = None):
-    return page(media_query(archived=True), start, limit)
+def archived(start: int = 0, limit: int | None = None, encrypted: int = 0):
+    return page(media_query(encrypted=cint(encrypted), archived=True), start, limit)
 
 
 EMPTY_TRASH_INLINE = 100
 
 
 @frappe.whitelist()
-def trash(start: int = 0, limit: int | None = None):
+def trash(start: int = 0, limit: int | None = None, encrypted: int = 0):
     from photos.api.hidden import _unlocked
 
     query = media_query(
-        state=TRASHED, shared=False, archived=None, hidden=None if _unlocked() else False
+        encrypted=cint(encrypted), state=TRASHED, shared=False, archived=None, hidden=None if _unlocked() else False
     ).select(Node.trashed_at.as_("trashed_on"))
     return page(query, start, limit)
 
@@ -528,9 +551,9 @@ def set_archived(files: list[str] | str, archived: bool = True):
 
 
 @frappe.whitelist()
-def months():
+def months(encrypted: int = 0):
     return (
-        media_base()
+        media_base(encrypted=cint(encrypted))
         .select(Year(taken).as_("year"), Month(taken).as_("month"), fn.Count(Node.name).as_("count"))
         .groupby(Year(taken), Month(taken))
         .orderby(Year(taken), order=Order.desc)
@@ -926,10 +949,10 @@ def _same_kind(a, b):
 
 
 @frappe.whitelist()
-def photo_row(name: str):
+def photo_row(name: str, encrypted: int = 0):
     from photos.api.albums import can_read
 
     if not can_read(name, None):
         frappe.throw("You don't have access.", frappe.PermissionError)
-    rows = page(media_query(archived=None, libraries=True).where(Node.name == name), 0, 1)["rows"]
+    rows = page(media_query(encrypted=cint(encrypted), archived=None, libraries=True).where(Node.name == name), 0, 1)["rows"]
     return rows[0] if rows else None

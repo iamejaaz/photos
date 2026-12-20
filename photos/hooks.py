@@ -33,6 +33,8 @@ doc_events = {
     },
 }
 
+auth_hooks = ["photos.api.vault.guard_upload"]
+
 before_request = [
     "photos.api.native.set_cors",
     "photos.utils.permissions.block_impersonation",

@@ -2,7 +2,6 @@ package io.frappe.photos;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
-import com.getcapacitor.Logger;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -27,7 +26,7 @@ public class PhotosSocketPlugin extends Plugin {
     @PluginMethod
     public void connect(PluginCall call) {
         String url = call.getString("url");
-        if (url == null) {
+        if (!SecureTransport.isOrigin(url) || !url.equals(call.getString("origin", ""))) {
             call.reject("url required");
             return;
         }
@@ -45,6 +44,7 @@ public class PhotosSocketPlugin extends Plugin {
         origin = call.getString("origin", "");
         siteName = call.getString("namespace", "");
         options = new IO.Options();
+        options.webSocketFactory = new okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build();
         options.transports = new String[] { "websocket" };
         options.extraHeaders = headers(call.getString("token", ""));
         socket = IO.socket(URI.create(url + "/" + siteName), options);
@@ -56,7 +56,6 @@ public class PhotosSocketPlugin extends Plugin {
         socket.on(Socket.EVENT_DISCONNECT, args -> notifyListeners("disconnect", new JSObject().put("reason", args.length > 0 ? String.valueOf(args[0]) : "")));
         socket.on(Socket.EVENT_CONNECT_ERROR, args -> {
             String message = args.length > 0 ? String.valueOf(args[0]) : "";
-            Logger.warn("PhotosSocket: connect error: " + message);
             notifyListeners("connect_error", new JSObject().put("message", message));
         });
         socket.onAnyIncoming(args -> {

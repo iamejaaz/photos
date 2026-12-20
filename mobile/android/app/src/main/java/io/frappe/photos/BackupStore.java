@@ -40,7 +40,7 @@ final class BackupStore {
     long expiresAt() { return prefs.getLong("expires_at", 0); }
     boolean enabled() { return prefs.getBoolean("enabled", false); }
     boolean wifiOnly() { return prefs.getBoolean("wifi_only", true); }
-    boolean includeVideos() { return false; }
+    boolean includeVideos() { return prefs.getBoolean("include_videos", true); }
     long lastRun() { return prefs.getLong("last_run", 0); }
     String lastError() { return prefs.getString("last_error", ""); }
     int total() { return prefs.getInt("total", 0); }

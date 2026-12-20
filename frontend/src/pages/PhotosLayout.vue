@@ -18,7 +18,7 @@
       <template #sidebar><PhotosSidebar /></template>
       <div class="relative flex min-h-full flex-col bg-surface-base">
         <router-view v-slot="{ Component, route: current }">
-          <KeepAlive :include="KEEP_ALIVE">
+          <KeepAlive :key="Number(unlocked)" :include="KEEP_ALIVE">
             <component :is="Component" :key="current.name === 'photos-search' ? current.path : current.fullPath" />
           </KeepAlive>
         </router-view>
@@ -28,7 +28,7 @@
       <div class="relative flex min-h-full flex-col bg-surface-base pb-[calc(5rem+var(--inset-bottom,0px))]">
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">
-          <KeepAlive :include="KEEP_ALIVE">
+          <KeepAlive :key="Number(unlocked)" :include="KEEP_ALIVE">
             <component :is="Component" :key="current.name === 'photos-search' ? current.path : current.fullPath" />
           </KeepAlive>
         </router-view>
@@ -125,7 +125,7 @@ import LucideCompass from '~icons/lucide/compass'
 import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
-import { visible as vaultVisible } from '../vault/session'
+import { unlocked, visible as vaultVisible } from '../vault/session'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
@@ -166,6 +166,7 @@ import {
   resumeExports,
   loadImport,
 } from '../data/imports'
+import { activeFeed } from '../data/feed'
 import { lightbox } from '../data/viewer'
 import { openSettings, loadSettings, shortcutsHelp } from '../data/dialogs'
 import { loadAlbums } from '../data/albums'
@@ -173,9 +174,16 @@ import { notifyUploaded, uploadPhotos } from '../data/uploads'
 import { updateMovie } from '../data/movies'
 
 setupTheme()
+watch(unlocked, () => {
+  clearSelection()
+  lightbox.open = false
+  lightbox.placeholder = null
+  activeFeed.value = null
+}, {flush:'sync'})
 useBackClose(() => selection.size > 0, clearSelection)
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 if (loggedIn.value) {
+  vaultVisible.value = !unlocked.value
   subscribe('photos-import-update', async (data: { name: string }) => {
     const job = await loadImport(data.name)
     if (job?.status === 'Done') toast.success(__('Google Photos import finished'))

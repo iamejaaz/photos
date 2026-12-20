@@ -4,18 +4,18 @@
       <BackupChip class="sm:hidden" />
       <h1 class="truncate text-lg font-semibold text-ink-gray-9 max-sm:hidden">{{ __('Photos') }}</h1>
     </template>
+    <template #actions>
+      <Button v-if="unlocked" variant="ghost" :disabled="upload.active" :aria-label="__('Lock photos')" @click="lockPhotos">
+        <template #icon><LucideLock class="size-4" /></template>
+      </Button>
+    </template>
   </PhotosHeader>
-  <button
-    class="mx-3 my-2 flex items-center gap-3 rounded-8 bg-surface-gray-2 px-4 py-3 text-left text-ink-gray-9 sm:mx-5"
-    @click="vaultVisible = true"
-  >
-    <LucideLock class="size-5 shrink-0" />
-    <span class="flex-1">
-      <span class="block text-base font-medium">{{ __('Encrypted photos') }}</span>
-      <span class="text-sm text-ink-gray-6">{{ __('New uploads and backups appear here. Existing photos stay below.') }}</span>
-    </span>
-    <LucideChevronRight class="size-4" />
+  <button v-if="!unlocked || backupFailed" class="m-3 rounded-8 bg-surface-gray-2 p-3 text-base" @click="unlockBackup()">
+    {{ backupFailed ? __('Reconnect encrypted backup') : __('Unlock photos') }}
   </button>
+  <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
+    {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
+  </p>
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
@@ -30,7 +30,7 @@
           adding
             ? __('They show up here as each one finishes.')
             : __(
-                'Upload photos to your encrypted library. Video backup and encrypted sharing are not available yet.',
+                'Your device encrypts photos and videos before uploading them.',
               )
         "
       >
@@ -82,8 +82,7 @@ import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideLock from '~icons/lucide/lock'
-import LucideChevronRight from '~icons/lucide/chevron-right'
-import { requestUnlock, visible as vaultVisible } from '../vault/session'
+import { unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
@@ -104,6 +103,10 @@ import { type BackupStatus, startBackup, useBackupStatus, waitingFor } from '../
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
+function lockPhotos() {
+  lock()
+  window.location.reload()
+}
 const handle = createFeed('timeline')
 const nextSteps = useTemplateRef('nextSteps')
 const hinted = ref(false)
@@ -155,12 +158,12 @@ const backupLine = computed(() => {
   if (value.permission === 'prompt' || value.permission === 'denied')
     return __('Backup is waiting for photo access.')
   if (value.lastError) return __('Backup is paused.')
-  return __('Backup is on. Open Encrypted photos to see your backups.')
+  return __('Backup is on. Backups appear here.')
 })
 watch(() => backup.value?.done, refreshSoon)
 
 async function backUpPhone() {
-  if (await requestUnlock()) await startBackup()
+  if (await unlockBackup()) await startBackup()
 }
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))

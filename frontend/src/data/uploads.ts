@@ -1,7 +1,7 @@
 import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
 import { currentKey, requestUnlock, vaultCall } from '../vault/session'
-import { encryptedName } from '../vault/crypto'
+import { encryptedName, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
 import { uploadFile } from '../resources/drive'
 
@@ -91,8 +91,8 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
     toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
     return []
   }
-  const media = files.filter((file) => file.type.startsWith('image/') && file.type !== 'image/svg+xml')
-  if (media.length !== files.length) toast.warning(__('Videos and unsupported images were not uploaded.'))
+  const media = files.filter((file) => supportedMime(file.type))
+  if (media.length !== files.length) toast.warning(__('Unsupported files were not uploaded.'))
   if (!media.length || !(await requestUnlock())) return []
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
@@ -171,7 +171,7 @@ async function run() {
         if (signal.aborted) cancel(task)
         else fail(task, (error as Error).message)
       }
-      if (item.status !== 'cancelled') upload.done++
+      if (!signal.aborted || item.status === 'done') upload.done++
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()
@@ -235,7 +235,7 @@ function finish() {
   )
 }
 
-export const MEDIA_TYPES = 'image/*,image/heic,image/heif,.heic,.heif'
+export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif'
 
 export function chooseFiles(accept: string, onPick: (files: File[]) => void) {
   const input = document.createElement('input')

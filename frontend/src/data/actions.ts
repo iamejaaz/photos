@@ -2,6 +2,7 @@ import { toast } from 'frappe-ui'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
+import { saveOriginal } from '../vault/media'
 import { downloadUrl } from '../resources/media'
 import { setHidden } from '../resources/hidden'
 import { undoMerge } from '../resources/people'
@@ -181,18 +182,30 @@ export async function hide(names: string[], value = true) {
   )
 }
 export const downloadLabel = () => (import.meta.env.VITE_NATIVE ? __('Save to phone') : __('Download'))
-export const download = async (photos: Photo[]) => {
+export const download = async (photos: Photo[]): Promise<void> => {
+  if (photos.some(photo => photo.encrypted)) {
+    try {
+      for (const photo of photos) {
+        if (photo.encrypted) await saveOriginal(photo)
+        else await download([photo])
+      }
+    } catch {
+      toast.error(__('Could not verify or save the original.'))
+    }
+    return
+  }
   if (!import.meta.env.VITE_NATIVE) {
     if (photos.length === 1) {
       toast.success(__('Downloading {0}. Your browser shows the progress.', [photos[0].file_name]))
       return window.location.assign(downloadUrl(photos[0].name, photos[0].album))
     }
-    return startExport(() =>
+    await startExport(() =>
       exportFiles(
         photos.map((photo) => photo.name),
         photos[0]?.album,
       ),
     )
+    return
   }
   const { saveFiles } = await import('../native/save')
   await saveFiles(

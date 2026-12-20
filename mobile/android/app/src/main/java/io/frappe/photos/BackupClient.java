@@ -8,10 +8,10 @@ import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.util.HashSet;
 import java.net.UnknownHostException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -72,11 +72,11 @@ final class BackupClient {
             } catch (ServerError e) {
                 if (e.status == 503) throw new Dropped(e, host());
                 last = e;
-                pause(tried);
+                if (tried + 1 < ATTEMPTS) pause(tried);
             } catch (IOException e) {
                 if (siteDown(e)) throw e;
                 last = e;
-                pause(tried);
+                if (tried + 1 < ATTEMPTS) pause(tried);
             }
             if (Thread.currentThread().isInterrupted()) break;
         }
@@ -112,7 +112,10 @@ final class BackupClient {
     }
 
     void checkAccount() throws SignedOut {
-        if (vaultKey.isEmpty() || !account.equals(store.account()) || !vaultKey.equals(store.vaultKey())) throw new SignedOut();
+        synchronized (BackupStore.class) {
+            if (vaultKey.isEmpty() || !store.signedIn() || !SecureTransport.isOrigin(site) || !account.equals(store.account())
+                    || !vaultKey.equals(store.vaultKey()) || Thread.currentThread().isInterrupted()) throw new SignedOut();
+        }
     }
 
     private String host() {
@@ -120,6 +123,10 @@ final class BackupClient {
     }
 
     String uploadFolder() throws IOException {
+        JSONObject status = retrying(tried -> call("POST", "/api/method/photos.api.vault.status", "{}", JSON)).optJSONObject("message");
+        checkAccount();
+        if (status == null || !store.user().equals(status.optString("user")) || status.isNull("envelope"))
+            throw new Refused("Unlock encrypted backup for this account");
         String folder = retrying(tried -> call("POST", "/api/method/photos.api.backup.upload_folder", "{}", "application/json")).optString("message", "");
         if (folder.isEmpty()) throw new IOException("The site has no Photos folder for this account");
         return folder;
@@ -130,10 +137,16 @@ final class BackupClient {
         put(body, "names", names);
         JSONArray answer = retrying(tried -> call("POST", "/api/method/photos.api.vault.missing", body.toString(), JSON)).optJSONArray("message");
         if (answer == null) throw new IOException("Invalid encrypted backup response");
+        HashSet<String> requested = new HashSet<>();
+        for (int i = 0; i < names.length(); i++) requested.add(names.optString(i));
+        for (int i = 0; i < answer.length(); i++) {
+            if (!requested.remove(answer.optString(i))) throw new IOException("Invalid encrypted backup response");
+        }
         return answer;
     }
 
     void upload(String parent, String name, long size, ChunkSource source) throws IOException {
+        if (!name.matches("[a-f0-9]{64}\\.penc") || size <= 0) throw new Rejected("Invalid encrypted file");
         retrying(tried -> {
             if (tried > 0 && missing(new JSONArray().put(name)).length() == 0) return null;
             try {
@@ -157,15 +170,16 @@ final class BackupClient {
         put(open, "mime", mime);
         JSONObject session = openUpload(open, title);
         String id = session.optString("upload_id", "");
-        if (id.isEmpty()) throw new IOException("The site did not start the upload");
+        if (!id.matches("[a-zA-Z0-9_-]+")) throw new IOException("The site did not start the upload");
         String path = DRIVE + "uploads/" + encode(id);
         if ("direct".equals(session.optString("mode"))) sendDirect(session, title, mime, size, source);
         else {
+            if (!"chunked".equals(session.optString("mode"))) throw new Refused("Unknown storage mode");
             long offset = 0;
             while (offset < size) {
                 byte[] chunk = source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset));
                 long received = data(call("PUT", path + "/chunk?offset=" + offset, chunk, "application/octet-stream")).optLong("received", -1);
-                if (received <= offset || received > size) throw new IOException("The site lost part of the upload");
+                if (received != offset + chunk.length || received > size) throw new IOException("The site lost part of the upload");
                 offset = received;
             }
         }
@@ -173,7 +187,8 @@ final class BackupClient {
         put(finish, "parent_node", parent);
         JSONObject node = finishUpload(path, finish, title);
         String result = node.optString("name", "");
-        if (result.isEmpty()) throw new IOException("Upload did not return a file");
+        if (result.isEmpty() || !parent.equals(node.optString("parent_node")) || !title.equals(node.optString("title"))
+                || size != node.optLong("size", -1)) throw new Rejected("Unexpected encrypted file response");
         return result;
     }
 
@@ -195,25 +210,31 @@ final class BackupClient {
             java.util.Iterator<String> keys = fields.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
+                if (!key.matches("[a-zA-Z0-9_.-]+") || key.equalsIgnoreCase("file")) throw new Refused("Invalid storage fields");
                 writeText(head, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + fields.optString(key) + "\r\n");
             }
         }
         String type = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
         writeText(head, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name.replace("\"", "") + "\"\r\nContent-Type: " + type + "\r\n\r\n");
         byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection connection = (HttpURLConnection) new URL(session.optString("url")).openConnection();
+        HttpURLConnection connection = SecureTransport.open(session.optString("url"));
         connection.setRequestMethod("POST");
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(120_000);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        checkAccount();
         connection.setFixedLengthStreamingMode(head.size() + size + tail.length);
         try (OutputStream out = connection.getOutputStream()) {
             head.writeTo(out);
-            for (long offset = 0; offset < size; offset += CHUNK_BYTES) out.write(source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset)));
+            for (long offset = 0; offset < size; offset += CHUNK_BYTES) {
+                checkAccount();
+                out.write(source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset)));
+            }
             out.write(tail);
         }
         Response response = Response.read(connection);
+        checkAccount();
         if (response.status >= 500) throw new ServerError(response.status);
         if (response.status >= 300) throw new Refused("Storage refused the file");
     }
@@ -242,6 +263,7 @@ final class BackupClient {
             refresh();
             response = send(method, path, body, contentType);
         }
+        if (response.status == 429) throw new ServerError(429);
         if (response.status == 400 || response.status == 413 || response.status == 415 || response.status == 417) throw new Rejected(serverMessage(response));
         if (response.status >= 500) throw new ServerError(response.status);
         if (response.status == 409) throw new Conflict(serverMessage(response), freeTitle(response));
@@ -250,7 +272,7 @@ final class BackupClient {
     }
 
     private Response send(String method, String path, Object body, String contentType) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(site + path).openConnection();
+        HttpURLConnection connection = SecureTransport.open(site + path);
         connection.setRequestMethod(method);
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(120_000);
@@ -267,7 +289,9 @@ final class BackupClient {
             connection.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
         }
-        return Response.read(connection);
+        Response response = Response.read(connection);
+        checkAccount();
+        return response;
     }
 
     private void ensureFresh() throws IOException {
@@ -285,7 +309,7 @@ final class BackupClient {
             checkAccount();
             form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
         }
-        HttpURLConnection connection = (HttpURLConnection) new URL(site + TOKEN).openConnection();
+        HttpURLConnection connection = SecureTransport.open(site + TOKEN);
         connection.setRequestMethod("POST");
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(30_000);
@@ -293,6 +317,7 @@ final class BackupClient {
         connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
         try (OutputStream out = connection.getOutputStream()) { out.write(form.getBytes(StandardCharsets.UTF_8)); }
         Response response = Response.read(connection);
+        checkAccount();
         if (response.status >= 500) throw new ServerError(response.status);
         try {
             JSONObject data = new JSONObject(response.body);
@@ -312,7 +337,7 @@ final class BackupClient {
 
     static void revoke(String site, String clientId, String refreshToken) {
         try {
-            HttpURLConnection connection = (HttpURLConnection) new URL(site + "/api/method/frappe.integrations.oauth2.revoke_token").openConnection();
+            HttpURLConnection connection = SecureTransport.open(site + "/api/method/frappe.integrations.oauth2.revoke_token");
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(30_000);
@@ -366,12 +391,23 @@ final class BackupClient {
         Response(int status, String body) { this.status = status; this.body = body; }
         static Response read(HttpURLConnection connection) throws IOException {
             int status = connection.getResponseCode();
+            if (status >= 300 && status < 400) {
+                connection.disconnect();
+                throw new Refused("Unexpected redirect");
+            }
             InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             if (stream != null) {
                 byte[] buffer = new byte[8192];
                 int read;
-                while ((read = stream.read(buffer)) > 0) out.write(buffer, 0, read);
+                while ((read = stream.read(buffer)) > 0) {
+                    if (out.size() + read > 1024 * 1024) {
+                        stream.close();
+                        connection.disconnect();
+                        throw new IOException("Response too large");
+                    }
+                    out.write(buffer, 0, read);
+                }
                 stream.close();
             }
             connection.disconnect();

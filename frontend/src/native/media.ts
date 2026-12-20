@@ -9,7 +9,7 @@ const media = nativePlugin<PhotosMediaPlugin>('PhotosMedia')
 
 export const setMediaSession = async (token: string) => {
   const { plugin } = await media()
-  await plugin.setSession({ origin: siteOrigin(), token }).catch(() => {})
+  await plugin.setSession({ origin: token ? siteOrigin() : '', token }).catch(() => {})
 }
 
 const BUDGET_BYTES = 500 * 1024 * 1024

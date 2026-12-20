@@ -3,11 +3,11 @@ import { createApp } from 'vue'
 import { translationPlugin } from '@/boot/translation'
 
 import { tokenStore } from './auth'
-import { photosBackup } from './backup'
+import { photosBackup, stopSiteBackup } from './backup'
 import { watchExternalLinks } from './links'
 import { setMediaSession, trimMediaCache } from './media'
-import { clearOfflineData, offline, savedBoot, saveBoot } from './offline'
-import { accessToken, setSessionLostHandler, setTokenRefreshedHandler, startSession } from './session'
+import { clearOfflineData, offline, savedBoot, saveBoot, setOfflineUser } from './offline'
+import { accessToken, setSessionLostHandler, setTokenRefreshedHandler, startSession, stopSession } from './session'
 import { setActiveSite } from './site'
 import { getSocket, startSocket } from './socket'
 import { applyRememberedTheme } from './theme'
@@ -41,12 +41,6 @@ const setCookie = (name: string, value: string | null | undefined) => {
   document.cookie = `${name}=${encodeURIComponent(value ?? '')}; path=/; SameSite=Lax`
 }
 
-const socketUrl = (origin: string, port: number) => {
-  const url = new URL(origin)
-  if (url.protocol === 'http:' && url.port) url.port = String(port)
-  return url.origin
-}
-
 const showPicker = (site?: Site | null, notice?: string, cancellable = false) => {
   createApp(SitePicker, { site, notice, cancellable }).use(translationPlugin).mount('#app')
   import('./splash').then(({ hideSplash }) => hideSplash())
@@ -61,7 +55,7 @@ export async function startNative(): Promise<boolean> {
   if (isAddingSite()) return showPicker(null, undefined, true)
   const state = await startSession(site)
   if (state !== 'ok') {
-    if (state === 'rejected') await tokenStore.remove(site.url)
+    if (state === 'rejected') await Promise.all([tokenStore.remove(site.url), stopSiteBackup(site.url)])
     return showPicker(site, state === 'rejected' ? __('Please sign in again.') : undefined)
   }
   setActiveSite(site.url, accessToken)
@@ -70,7 +64,8 @@ export async function startNative(): Promise<boolean> {
     setMediaSession(token)
   })
   setSessionLostHandler(async () => {
-    await tokenStore.remove(site.url)
+    await stopSession()
+    await Promise.all([tokenStore.remove(site.url), stopSiteBackup(site.url)])
     await trimMediaCache(0)
     await clearOfflineData()
     reloadApp()
@@ -91,6 +86,7 @@ export async function startNative(): Promise<boolean> {
     boot = saved
     offline.value = status === null ? 'network' : 'site'
   }
+  setOfflineUser(boot.user)
   setCookie('user_id', boot.user)
   setCookie('full_name', boot.full_name)
   setCookie('user_image', boot.user_image)
@@ -103,14 +99,14 @@ export async function startNative(): Promise<boolean> {
     image: boot.user_image ? new URL(boot.user_image, site.url).href : null,
   })
   startSocket(
-    { url: socketUrl(site.url, boot.socketio_port), namespace: boot.sitename, origin: site.url },
+    { url: site.url, namespace: boot.sitename, origin: site.url },
     accessToken,
   )
   watchExternalLinks()
   import('./back').then(({ watchBackButton }) => watchBackButton())
   import('./open').then(({ watchOpenLinks }) => watchOpenLinks())
   trimMediaCache()
-  connectBackup(site, boot.user)
+  connectBackup(site, boot.user).catch(() => {})
   return true
 }
 
@@ -129,10 +125,12 @@ async function connectBackup(site: Site, user: string) {
 
 export async function moveBackupHere(site: Site, user: string) {
   const { plugin } = await photosBackup()
-  await plugin.signOut().catch(() => {})
+  if (!accessToken()) return
+  await plugin.signOut()
   const response = await fetch('/api/method/photos.api.backup.device_token', { method: 'POST' })
   if (!response.ok) return
   const token = (await response.json()).message
+  if (!accessToken()) return
   await plugin.configure({
     site: site.url,
     user,

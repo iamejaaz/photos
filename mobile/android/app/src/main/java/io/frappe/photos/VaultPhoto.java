@@ -5,7 +5,9 @@ import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.util.Base64;
-import java.io.ByteArrayInputStream;
+import android.media.MediaMetadataRetriever;
+import java.io.FileInputStream;
+import java.security.SecureRandom;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -29,7 +31,7 @@ final class VaultPhoto {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            return hex(mac.doFinal(("PHE1:dedup:" + digest).getBytes(StandardCharsets.UTF_8))) + ".penc";
+            return hex(mac.doFinal(("PHE2:dedup:" + digest).getBytes(StandardCharsets.UTF_8))) + ".penc";
         } catch (GeneralSecurityException e) {
             throw new IOException(e);
         }
@@ -43,27 +45,40 @@ final class VaultPhoto {
 
     static synchronized void encrypt(File target, byte[] key, String filename, Source source, String name, String mime,
                         long size, long date) throws IOException {
-        if (size <= 0 || size > Math.min(Runtime.getRuntime().maxMemory() / 5, Integer.MAX_VALUE - 32L))
-            throw new IOException("Photo too large to encrypt on this device");
-        byte[] plain = new byte[(int) size];
-        try (DataInputStream in = new DataInputStream(source.open())) {
-            in.readFully(plain);
-            if (in.read() != -1) throw new IOException("Photo changed during backup");
-        }
+        if (size <= 0 || !filename.matches("[0-9a-f]{64}\\.penc")) throw new IOException("Invalid backup input");
+        String id = filename.substring(0, 64);
+        byte[] fileKey = new byte[32];
+        new SecureRandom().nextBytes(fileKey);
         try (DataOutputStream out = new DataOutputStream(new FileOutputStream(target))) {
-            byte[] preview = new JSONObject().put("name", name).put("mime", mime).put("size", size)
-                .put("date", date).put("thumb", thumbnail(() -> new ByteArrayInputStream(plain))).toString().getBytes(StandardCharsets.UTF_8);
-            if (preview.length + 28 > 524288) throw new IOException("Thumbnail too large");
-            out.writeBytes("PHE1");
-            out.writeInt(preview.length + 28);
-            out.write(packet(key, "preview", filename, out).doFinal(preview));
-            Cipher cipher = packet(key, "original", filename, out);
-            MessageDigest digest = MessageDigest.getInstance("SHA-1");
-            if (!filename.equals(filename(key, hex(digest.digest(plain)))))
-                throw new IOException("Photo changed during backup");
-            out.write(cipher.doFinal(plain));
+            JSONObject metadata = new JSONObject().put("name", name).put("mime", mime).put("size", size)
+                .put("date", date).put("duration", 0);
+            String thumbnail = mime.startsWith("video/") ? videoThumbnail(source, metadata) : thumbnail(source, metadata);
+            byte[] preview = metadata.put("thumb", thumbnail).toString().getBytes(StandardCharsets.UTF_8);
+            int length = 64 + 60 + preview.length + 28;
+            if (length > 524288) throw new IOException("Thumbnail too large");
+            out.writeBytes("PHE2");
+            out.writeInt(length);
+            out.writeBytes(id);
+            out.write(packet(key, "key", id, out).doFinal(fileKey));
+            out.write(packet(fileKey, "preview", id, out).doFinal(preview));
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] chunk = new byte[(int) Math.min(size, 4L << 20)];
+            try (DataInputStream in = new DataInputStream(source.open())) {
+                long index = 0;
+                for (long left = size; left > 0; left -= chunk.length) {
+                    if (Thread.currentThread().isInterrupted()) throw new IOException("Backup interrupted");
+                    int count = (int) Math.min(chunk.length, left);
+                    in.readFully(chunk, 0, count);
+                    digest.update(chunk, 0, count);
+                    out.write(packet(fileKey, "chunk", id + ":" + index++ + ":" + size, out).doFinal(chunk, 0, count));
+                }
+                if (in.read() != -1 || !filename.equals(filename(key, hex(digest.digest()))))
+                    throw new IOException("Media changed during backup");
+            }
         } catch (GeneralSecurityException | JSONException e) {
-            throw new IOException("Could not encrypt photo", e);
+            throw new IOException("Could not encrypt media", e);
+        } finally {
+            java.util.Arrays.fill(fileKey, (byte) 0);
         }
     }
 
@@ -71,35 +86,72 @@ final class VaultPhoto {
             throws GeneralSecurityException, IOException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"));
-        cipher.updateAAD(("PHE1:" + kind + ":" + filename).getBytes(StandardCharsets.UTF_8));
+        cipher.updateAAD(("PHE2:" + kind + ":" + filename).getBytes(StandardCharsets.UTF_8));
         byte[] nonce = cipher.getIV();
         if (nonce.length != 12) throw new IOException("Unsupported encryption provider");
         out.write(nonce);
         return cipher;
     }
 
-    private static String thumbnail(Source source) throws IOException {
+    private static int dimension(String value) throws IOException {
+        if (value == null) throw new IOException("Missing video metadata");
+        try { return Integer.parseInt(value); }
+        catch (NumberFormatException e) { throw new IOException("Invalid video metadata"); }
+    }
+
+    private static String videoThumbnail(Source source, JSONObject metadata) throws IOException, JSONException {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try (InputStream in = source.open()) {
+            if (!(in instanceof FileInputStream)) throw new IOException("Video not seekable");
+            retriever.setDataSource(((FileInputStream) in).getFD());
+            int width = dimension(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int height = dimension(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            int duration = dimension(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+            if (width <= 0 || height <= 0 || duration <= 0) throw new IOException("Invalid video metadata");
+            String rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            boolean rotated = "90".equals(rotation) || "270".equals(rotation);
+            metadata.put("width", rotated ? height : width).put("height", rotated ? width : height)
+                .put("duration", duration / 1000.0);
+            Bitmap frame = android.os.Build.VERSION.SDK_INT >= 27
+                ? retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
+                : retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame == null) throw new IOException("Could not read video");
+            return encode(frame, new Matrix());
+        } finally {
+            retriever.release();
+        }
+    }
+
+    private static String thumbnail(Source source, JSONObject metadata) throws IOException, JSONException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         try (InputStream in = source.open()) { BitmapFactory.decodeStream(in, null, options); }
         int edge = Math.max(options.outWidth, options.outHeight);
         if (edge <= 0) throw new IOException("Unsupported image format");
+        int width = options.outWidth, height = options.outHeight;
         options.inJustDecodeBounds = false;
         options.inSampleSize = Math.max(1, Integer.highestOneBit(edge / 480));
         Bitmap image;
         try (InputStream in = source.open()) { image = BitmapFactory.decodeStream(in, null, options); }
         if (image == null) throw new IOException("Could not read photo");
         Matrix transform = new Matrix();
-        float scale = Math.min(1f, 480f / Math.max(image.getWidth(), image.getHeight()));
-        transform.setScale(scale, scale);
+        boolean rotated = false;
         try (InputStream in = source.open()) {
             int orientation = new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
+            rotated = orientation >= 5 && orientation <= 8;
             if (orientation == 2 || orientation == 4 || orientation == 5 || orientation == 7)
                 transform.postScale(-1, 1);
             if (orientation == 3 || orientation == 4) transform.postRotate(180);
             if (orientation == 6 || orientation == 7) transform.postRotate(90);
             if (orientation == 5 || orientation == 8) transform.postRotate(270);
         } catch (IOException ignored) {}
+        metadata.put("width", rotated ? height : width).put("height", rotated ? width : height);
+        return encode(image, transform);
+    }
+
+    private static String encode(Bitmap image, Matrix transform) throws IOException {
+        float scale = Math.min(1f, 480f / Math.max(image.getWidth(), image.getHeight()));
+        transform.postScale(scale, scale);
         Bitmap small = Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), transform, true);
         if (image != small) image.recycle();
         ByteArrayOutputStream jpeg = new ByteArrayOutputStream();

@@ -1,3 +1,4 @@
+import AVFoundation
 import BackgroundTasks
 import CryptoKit
 import Foundation
@@ -9,7 +10,7 @@ import UniformTypeIdentifiers
 final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = BackupEngine()
     static let taskIdentifier = "io.frappe.photos.backup"
-    private static let batch = 25
+    private let staging = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-v2", isDirectory: true)
 
     private let store = BackupStore.shared
     private let monitor = NWPathMonitor()
@@ -25,7 +26,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private override init() {
         super.init()
         monitor.pathUpdateHandler = { [weak self] path in self?.path = path }
-        monitor.start(queue: DispatchQueue(label: "photos.backup.network"))
+        monitor.start(queue: .main)
     }
 
     func register() {
@@ -36,7 +37,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             task.expirationHandler = { run?.cancel() }
             Task {
                 await run?.value
-                task.setTaskCompleted(success: true)
+                task.setTaskCompleted(success: run != nil && run?.isCancelled == false && self.store.lastError.isEmpty)
             }
         }
     }
@@ -58,7 +59,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         if let task = task { return task }
         guard store.signedIn, store.enabled, permission == "granted" || permission == "partial" else { return nil }
         guard store.vaultKey != nil else {
-            store.finished("Unlock encrypted photos to resume backup")
+            store.finished("Unlock Photos to resume backup")
             return nil
         }
         if !watching {
@@ -104,61 +105,70 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private func run() async {
         let client = BackupClient(store: store)
-        guard let vault = store.vaultKey, client.active else { return }
+        guard let vault = client.vault, client.active else { return }
         var skipped: String?
         do {
+            let manager = FileManager.default
+            if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+            try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            defer { try? manager.removeItem(at: staging) }
             let folder = try await client.uploadFolder()
             let items = assets()
             let pending = items.filter { !store.isDone(key($0)) }
             var done = items.count - pending.count
-            store.progress(total: items.count, done: done)
+            try client.ifActive { store.progress(total: items.count, done: done) }
             emit()
-            for start in stride(from: 0, to: pending.count, by: Self.batch) {
-                guard !Task.isCancelled, client.active else { return }
-                let slice = Array(pending[start..<min(pending.count, start + Self.batch)])
-                var exported: [(PHAsset, URL, String, String, String)] = []
-                defer { exported.forEach { try? FileManager.default.removeItem(at: $0.1) } }
-                for asset in slice {
-                    guard !Task.isCancelled, client.active else { return }
+            var cursor = 0
+            while cursor < pending.count {
+                var batch: [(asset: PHAsset, file: URL, name: String, mime: String, title: String)] = []
+                var stagedBytes = 0
+                defer { batch.forEach { try? manager.removeItem(at: $0.file) } }
+                while cursor < pending.count, batch.count < 25, stagedBytes < 64 * 1024 * 1024 {
+                    guard client.active else { return }
+                    let asset = pending[cursor]
+                    if asset.mediaType == .video && !batch.isEmpty { break }
+                    cursor += 1
                     guard let (file, name, mime) = try? await export(asset) else {
-                        skipped = "Could not read a photo for backup"
+                        skipped = "Could not read an item for backup"
                         continue
                     }
-                    guard let hash = try? sha1(file) else {
-                        skipped = "Could not read a photo for backup"
-                        try? FileManager.default.removeItem(at: file)
-                        continue
-                    }
-                    exported.append((asset, file, name, mime, VaultPhoto.title(hash, vault)))
+                    let title = VaultPhoto.title(try VaultPhoto.digest(file), vault)
+                    batch.append((asset, file, name, mime, title))
+                    stagedBytes += try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    if asset.mediaType == .video { break }
                 }
-                if exported.isEmpty { continue }
-                var wanted = try await client.missing(exported.map { $0.4 })
-                for (asset, file, name, mime, title) in exported {
-                    guard !Task.isCancelled, client.active else { return }
-                    if wanted.contains(title) {
-                        let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                        defer { try? FileManager.default.removeItem(at: target) }
-                        do {
+                if batch.isEmpty { continue }
+                var wanted = try await client.missing(batch.map { $0.title })
+                for (asset, file, name, mime, title) in batch {
+                    guard client.active else { return }
+                    if asset.mediaType == .video && !store.includeVideos { continue }
+                    do {
+                        if wanted.contains(title) {
+                            let target = staging.appendingPathComponent(UUID().uuidString)
+                            defer { try? manager.removeItem(at: target) }
                             try autoreleasepool {
-                                try VaultPhoto.encrypt(file, to: target, name: name, mime: mime, date: asset.creationDate ?? Date(), title: title, key: vault)
+                                try VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
+                                    date: asset.creationDate ?? Date(), title: title, key: vault,
+                                    width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
                             }
+                            try manager.removeItem(at: file)
                             try await client.upload(folder: folder, name: title, file: target)
                             wanted.remove(title)
-                        } catch BackupError.rejected(let message) {
-                            skipped = message
-                            continue
                         }
+                        try client.ifActive {
+                            store.markDone(key(asset), hash: title)
+                            done += 1
+                            store.progress(total: items.count, done: done)
+                        }
+                        emit()
+                    } catch BackupError.rejected(let message) {
+                        skipped = message
                     }
-                    guard client.active else { return }
-                    store.markDone(key(asset), hash: title)
-                    done += 1
-                    store.progress(total: items.count, done: done)
-                    emit()
                 }
             }
-            store.finished(skipped)
+            try client.ifActive { store.finished(skipped) }
         } catch {
-            if client.active { store.finished(error.localizedDescription) }
+            if client.active { store.finished("Backup paused. Check your connection and available space.") }
         }
         schedule()
     }
@@ -169,7 +179,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private func primaryResource(_ asset: PHAsset) -> (PHAssetResource, String)? {
         let resources = PHAssetResource.assetResources(for: asset)
-        let preferred: [PHAssetResourceType] = [.fullSizePhoto, .photo]
+        let preferred: [PHAssetResourceType] = asset.mediaType == .video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo]
         guard let resource = preferred.lazy.compactMap({ type in resources.first { $0.type == type } }).first else {
             return nil
         }
@@ -179,7 +189,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     func assets() -> [PHAsset] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        let types: [PHAssetMediaType] = store.includeVideos ? [.image, .video] : [.image]
+        options.predicate = NSPredicate(format: "mediaType IN %@", types.map { $0.rawValue })
         let result = PHAsset.fetchAssets(with: options)
         var assets: [PHAsset] = []
         result.enumerateObjects { asset, _, _ in
@@ -194,7 +205,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private func export(_ asset: PHAsset) async throws -> (URL, String, String) {
         guard let (resource, name) = primaryResource(asset) else { throw BackupError.failed("The photo could not be read") }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suffix = UTType(resource.uniformTypeIdentifier)?.preferredFilenameExtension ?? "bin"
+        let file = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -211,60 +223,114 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         return (file, name, mime)
     }
 
-    private func sha1(_ file: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var hasher = Insecure.SHA1()
-        while true {
-            let data = handle.readData(ofLength: 1 << 20)
-            if data.isEmpty { break }
-            hasher.update(data: data)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
     private func emit() {
         DispatchQueue.main.async { self.onStatus?() }
     }
 }
 
 enum VaultPhoto {
+    private static let block = 4 * 1024 * 1024
+    private static let formats: Set<String> = [
+        "image/jpeg", "image/jpg", "image/png", "image/gif", "image/bmp", "image/webp", "image/avif",
+        "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence", "image/tiff",
+        "image/x-adobe-dng", "image/dng", "video/mp4", "video/quicktime", "video/webm",
+        "video/x-matroska", "video/x-m4v", "video/mpeg", "video/3gpp", "video/3gpp2", "video/x-msvideo", "video/mp2t",
+    ]
+
+    static func digest(_ file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let data = try handle.read(upToCount: block), !data.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: data)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     static func title(_ hash: String, _ key: SymmetricKey) -> String {
-        let mac = HMAC<SHA256>.authenticationCode(for: Data(("PHE1:dedup:" + hash).utf8), using: key)
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(("PHE2:dedup:" + hash).utf8), using: key)
         return mac.map { String(format: "%02x", $0) }.joined() + ".penc"
     }
 
-    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey) throws {
-        let jpeg = NSMutableData()
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 480,
-        ]
-        guard mime.hasPrefix("image/"), let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let destination = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else {
-            throw BackupError.rejected("Cannot create the encrypted photo thumbnail")
+    private static func seal(_ data: Data, key: SymmetricKey, context: String) throws -> Data {
+        guard let packet = try AES.GCM.seal(data, using: key, authenticating: Data(("PHE2:" + context).utf8)).combined else {
+            throw BackupError.rejected("Cannot encrypt media")
         }
-        CGImageDestinationAddImage(destination, thumb, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw BackupError.rejected("Cannot encode the photo thumbnail") }
-        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        return packet
+    }
+
+    private static func thumbnail(_ file: URL, video: Bool) throws -> String {
+        let image: CGImage
+        if video {
+            let frames = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+            frames.appliesPreferredTrackTransform = true
+            frames.maximumSize = CGSize(width: 480, height: 480)
+            guard let frame = try? frames.copyCGImage(at: .zero, actualTime: nil) else {
+                throw BackupError.rejected("Cannot read a video frame")
+            }
+            image = frame
+        } else {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 480,
+            ]
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                throw BackupError.rejected("Cannot read a photo")
+            }
+            image = photo
+        }
+        let jpeg = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else {
+            throw BackupError.rejected("Cannot create thumbnail")
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw BackupError.rejected("Cannot encode thumbnail") }
+        return jpeg.base64EncodedString()
+    }
+
+    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double) throws {
+        let video = mime.hasPrefix("video/")
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        let size = try input.seekToEnd()
+        try input.seek(toOffset: 0)
+        guard formats.contains(mime), !name.isEmpty, name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\\0")) == nil,
+              size > 0, width > 0, height > 0, video ? duration.isFinite && duration > 0 : mime.hasPrefix("image/") else {
+            throw BackupError.rejected("Unsupported media")
+        }
         let metadata = try JSONSerialization.data(withJSONObject: [
             "name": name, "mime": mime, "date": Int64(date.timeIntervalSince1970 * 1000),
-            "size": bytes.count, "thumb": jpeg.base64EncodedString(),
+            "size": size, "thumb": try thumbnail(file, video: video),
+            "width": width, "height": height, "duration": video ? duration : 0,
         ])
-        guard let preview = try AES.GCM.seal(metadata, using: key, authenticating: Data(("PHE1:preview:" + title).utf8)).combined,
-              preview.count <= 524288,
-              let original = try AES.GCM.seal(bytes, using: key, authenticating: Data(("PHE1:original:" + title).utf8)).combined else {
-            throw BackupError.rejected("Cannot encrypt this photo")
-        }
-        var header = Data("PHE1".utf8)
+        let id = String(title.dropLast(5))
+        let fileKey = SymmetricKey(size: .bits256)
+        var preview = Data(id.utf8)
+        try preview.append(seal(fileKey.withUnsafeBytes { Data($0) }, key: key, context: "key:" + id))
+        try preview.append(seal(metadata, key: fileKey, context: "preview:" + id))
+        guard preview.count <= 524288 else { throw BackupError.rejected("Thumbnail is too large") }
+        var header = Data("PHE2".utf8)
         withUnsafeBytes(of: UInt32(preview.count).bigEndian) { header.append(contentsOf: $0) }
         header.append(preview)
         try header.write(to: target)
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }
         try output.seekToEnd()
-        try output.write(contentsOf: original)
+        var hash = SHA256()
+        var offset: UInt64 = 0
+        while offset < size {
+            try Task.checkCancellation()
+            let length = Int(min(UInt64(block), size - offset))
+            guard let data = try input.read(upToCount: length), data.count == length else { throw BackupError.rejected("Media changed during backup") }
+            hash.update(data: data)
+            let context = "chunk:\(id):\(offset / UInt64(block)):\(size)"
+            try output.write(contentsOf: seal(data, key: fileKey, context: context))
+            offset += UInt64(length)
+        }
+        let checksum = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        guard try input.seekToEnd() == size, Self.title(checksum, key) == title else { throw BackupError.rejected("Media changed during backup") }
     }
 }

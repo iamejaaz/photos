@@ -12,8 +12,15 @@ import java.util.List;
 public class PhotosMediaPlugin extends Plugin {
     @PluginMethod
     public void setSession(PluginCall call) {
-        PhotosMediaHandler.origin = call.getString("origin", "");
-        PhotosMediaHandler.token = call.getString("token", "");
+        String origin = call.getString("origin", "");
+        if (!origin.isEmpty() && !SecureTransport.isOrigin(origin)) {
+            call.reject("Secure media site required");
+            return;
+        }
+        synchronized (PhotosMediaHandler.class) {
+            PhotosMediaHandler.origin = origin;
+            PhotosMediaHandler.token = call.getString("token", "");
+        }
         call.resolve();
     }
 

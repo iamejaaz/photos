@@ -5,7 +5,7 @@
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
-        :description="__('Exports exclude encrypted photos. Download those individually from Encrypted photos.')"
+        :description="__('Exports exclude encrypted photos. Download those individually from Photos.')"
       >
         <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
       </SettingsRow>

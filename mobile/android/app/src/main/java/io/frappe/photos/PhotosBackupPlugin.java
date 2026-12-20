@@ -37,9 +37,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
@@ -48,7 +46,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(
     name = "PhotosBackup",
     permissions = {
-        @Permission(alias = "media", strings = {Manifest.permission.READ_MEDIA_IMAGES}),
+        @Permission(alias = "media", strings = {Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}),
         @Permission(alias = "mediaSelected", strings = {Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED}),
         @Permission(alias = "mediaLegacy", strings = {Manifest.permission.READ_EXTERNAL_STORAGE}),
         @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS}),
@@ -121,7 +119,10 @@ public class PhotosBackupPlugin extends Plugin {
 
     private static String permission(Context context) {
         if (Build.VERSION.SDK_INT >= 33) {
-            if (granted(context, Manifest.permission.READ_MEDIA_IMAGES)) return "granted";
+            boolean images = granted(context, Manifest.permission.READ_MEDIA_IMAGES);
+            boolean videos = granted(context, Manifest.permission.READ_MEDIA_VIDEO);
+            if (images && (videos || !new BackupStore(context).includeVideos())) return "granted";
+            if (images || videos) return "partial";
             if (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) return "partial";
             return "prompt";
         }
@@ -138,8 +139,8 @@ public class PhotosBackupPlugin extends Plugin {
         String clientId = call.getString("clientId", "");
         String accessToken = call.getString("accessToken", "");
         String refreshToken = call.getString("refreshToken", "");
-        if (site.isEmpty() || clientId.isEmpty() || refreshToken.isEmpty()) {
-            call.reject("site, clientId and refreshToken are required");
+        if (!SecureTransport.isOrigin(site) || call.getString("user", "").isEmpty() || accessToken.isEmpty() || clientId.isEmpty() || refreshToken.isEmpty()) {
+            call.reject("A secure site and authenticated account are required");
             return;
         }
         synchronized (BackupStore.class) {
@@ -238,18 +239,31 @@ public class PhotosBackupPlugin extends Plugin {
     public void saveVaultPhoto(PluginCall call) {
         String name = new File(call.getString("name", "photo.jpg")).getName();
         String mime = call.getString("mime", "image/jpeg");
-        if (Build.VERSION.SDK_INT < 29 || !mime.startsWith("image/")) {
-            call.reject("Saving photos needs Android 10 or later");
+        if (Build.VERSION.SDK_INT < 29 || !(mime.startsWith("image/") || mime.startsWith("video/"))) {
+            call.reject("Saving photos and videos needs Android 10 or later");
             return;
         }
         io.execute(() -> {
             try {
-                byte[] bytes = android.util.Base64.decode(call.getString("data", ""), android.util.Base64.DEFAULT);
-                if (bytes.length == 0) throw new IOException("Empty image");
-                saveStream(new java.io.ByteArrayInputStream(bytes), name, mime, bytes.length, 1, 1);
+                String data = call.getString("data", "");
+                if (data.isEmpty() || data.length() % 4 != 0) throw new IOException("Invalid media");
+                long bytes = data.length() / 4L * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+                InputStream encoded = new InputStream() {
+                    int position;
+                    public int read() { return position == data.length() ? -1 : data.charAt(position++); }
+                    public int read(byte[] buffer, int start, int length) {
+                        int count = Math.min(length, data.length() - position);
+                        if (count == 0) return -1;
+                        for (int i = 0; i < count; i++) buffer[start + i] = (byte) data.charAt(position++);
+                        return count;
+                    }
+                };
+                try (InputStream decoded = new android.util.Base64InputStream(encoded, android.util.Base64.DEFAULT)) {
+                    saveStream(decoded, name, mime, bytes, 1, 1);
+                }
                 call.resolve();
             } catch (IOException | RuntimeException e) {
-                call.reject("Could not save photo");
+                call.reject("Could not save media");
             }
         });
     }
@@ -378,13 +392,7 @@ public class PhotosBackupPlugin extends Plugin {
     }
 
     private String download(String url, JSONObject headers, File target, int index, int total) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
-        for (Iterator<String> keys = headers.keys(); keys.hasNext(); ) {
-            String key = keys.next();
-            connection.setRequestProperty(key, headers.optString(key));
-        }
+        HttpURLConnection connection = SecureTransport.download(url, headers, null);
         try {
             int status = connection.getResponseCode();
             if (status >= 400) throw new IOException("The site answered " + status);
@@ -429,13 +437,7 @@ public class PhotosBackupPlugin extends Plugin {
     }
 
     private Saved save(String url, String name, JSONObject headers, int index, int total) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
-        for (Iterator<String> keys = headers.keys(); keys.hasNext(); ) {
-            String key = keys.next();
-            connection.setRequestProperty(key, headers.optString(key));
-        }
+        HttpURLConnection connection = SecureTransport.download(url, headers, null);
         int status = connection.getResponseCode();
         if (status >= 400) throw new IOException("The site answered " + status);
         String type = connection.getContentType();
@@ -486,7 +488,8 @@ public class PhotosBackupPlugin extends Plugin {
                     saveProgress(name, index, total, done, size);
                 }
             }
-        } catch (IOException e) {
+            if (size > 0 && done != size) throw new IOException("Incomplete media");
+        } catch (IOException | RuntimeException e) {
             resolver.delete(item, null, null);
             throw e;
         }

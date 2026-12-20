@@ -21,7 +21,11 @@ public class PhotosSocketPlugin: CAPPlugin, CAPBridgedPlugin {
     private var connectedTarget = ""
 
     @objc func connect(_ call: CAPPluginCall) {
-        guard let urlString = call.getString("url"), let url = URL(string: urlString) else {
+        guard let urlString = call.getString("url"), let url = URL(string: urlString),
+              PhotosTransport.validSite(urlString), call.getString("origin") == urlString,
+              PhotosTransport.validToken(call.getString("token") ?? ""),
+              let namespace = call.getString("namespace"), !namespace.isEmpty,
+              namespace.rangeOfCharacter(from: .controlCharacters) == nil else {
             call.reject("url required")
             return
         }
@@ -47,9 +51,8 @@ public class PhotosSocketPlugin: CAPPlugin, CAPBridgedPlugin {
             self.hasConnected = true
         }
         socket.on(clientEvent: .disconnect) { [weak self] data, _ in self?.notifyListeners("disconnect", data: ["reason": "\(data.first ?? "")"]) }
-        socket.on(clientEvent: .error) { [weak self] data, _ in
-            CAPLog.print("PhotosSocket: connect error: \(data)")
-            self?.notifyListeners("connect_error", data: ["message": "\(data)"])
+        socket.on(clientEvent: .error) { [weak self] _, _ in
+            self?.notifyListeners("connect_error", data: ["message": "Connection failed"])
         }
         socket.onAny { [weak self] event in
             if SocketClientEvent(rawValue: event.event) != nil { return }
@@ -75,6 +78,7 @@ public class PhotosSocketPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func setToken(_ call: CAPPluginCall) {
+        guard PhotosTransport.validToken(call.getString("token") ?? "") else { return call.reject("Invalid token") }
         manager?.setConfigs(options(call.getString("token") ?? ""))
         call.resolve()
     }

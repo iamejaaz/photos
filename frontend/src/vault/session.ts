@@ -1,3 +1,4 @@
+import { privateFetch } from './transport'
 import { ref } from 'vue'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
@@ -11,13 +12,13 @@ let active: { user: string; site: string; key: VaultKey } | null = null
 let waiting: ((ok: boolean) => void)[] = []
 
 export async function vaultCall<T>(method: string, data: object = {}): Promise<T> {
-  const response = await fetch('/api/method/photos.api.vault.' + method, {
+  const response = await privateFetch('/api/method/photos.api.vault.' + method, {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
     body: JSON.stringify(data),
   })
-  if (!response.ok) throw new Error(__('Could not reach encrypted photos. Try again.'))
+  if (!response.ok) throw new Error(__('Could not reach Photos. Try again.'))
   const { message } = await response.json()
   if (message === undefined) throw new Error(__('Unexpected response from Photos'))
   return message
@@ -31,7 +32,7 @@ export function lock() {
 
 export function currentKey() {
   if (active && (active.user !== getSessionUser() || active.site !== siteOrigin())) lock()
-  if (!active) throw new Error(__('Unlock encrypted photos first'))
+  if (!active) throw new Error(__('Unlock Photos first'))
   return active.key
 }
 
@@ -43,11 +44,28 @@ export async function provisionBackup() {
   await plugin.setVaultKey({ key: encoded, user: active.user, site: active.site })
 }
 
+export async function unlockBackup() {
+  if (!(await requestUnlock())) return false
+  if (backupFailed.value) {
+    try {
+      await provisionBackup()
+      backupFailed.value = false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 export function activate(key: VaultKey, user: string) {
   if (user !== getSessionUser()) throw new Error(__('Account changed. Reload Photos.'))
   active = { user, site: siteOrigin(), key }
   unlocked.value = true
+}
+
+export function finishUnlock() {
   waiting.splice(0).forEach((resolve) => resolve(true))
+  closeVault()
 }
 
 export function closeVault() {
@@ -68,9 +86,13 @@ window.addEventListener('pagehide', () => {
   closeVault()
   lock()
 })
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) window.location.reload()
+})
 window.addEventListener('focus', () => {
   if (active && active.user !== getSessionUser()) {
     closeVault()
     lock()
+    window.location.reload()
   }
 })

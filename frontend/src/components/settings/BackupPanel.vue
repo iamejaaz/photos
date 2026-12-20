@@ -41,8 +41,8 @@
             <SettingsRow :title="__('Only on Wi-Fi')" :description="__('Saves mobile data.')">
               <Switch :model-value="status.wifiOnly" @update:model-value="set({ wifiOnly: !!$event })" />
             </SettingsRow>
-            <SettingsRow :title="__('Encrypted photos')" :description="__('Unlock once on this phone to enable encrypted backup. Videos are skipped.')">
-              <Button @click="seePhotos">{{ __('Open') }}</Button>
+            <SettingsRow :title="__('Include videos')" :description="__('This phone encrypts new backups. Counts can include older, unencrypted files.')">
+              <Switch :model-value="status.includeVideos" @update:model-value="set({ includeVideos: !!$event })" />
             </SettingsRow>
           </div>
           <Progress v-if="status.running && status.total" :value="percent" size="lg" hint />
@@ -101,7 +101,8 @@ import dayjs from 'dayjs'
 
 import { type BackupStatus, canBackUp, photosBackup, startBackup, waitingFor } from '../../native/backup'
 import { nativePlatform } from '../../native/platform'
-import { requestUnlock, visible as vaultVisible } from '../../vault/session'
+import { useRouter } from 'vue-router'
+import { requestUnlock, unlockBackup } from '../../vault/session'
 import { settings } from '../../data/dialogs'
 
 
@@ -182,7 +183,7 @@ const summary = computed(() => {
 
 async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos'>>) {
   const { plugin } = await photosBackup()
-  if (options.enabled && !(await requestUnlock())) return
+  if (options.enabled && !(await unlockBackup())) return
   if (options.enabled && status.value?.permission === 'prompt') {
     status.value = await plugin.requestPermission()
     if (!canBackUp(status.value)) return
@@ -191,7 +192,7 @@ async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 
 }
 
 async function allow() {
-  if (await requestUnlock()) status.value = await startBackup()
+  if (await unlockBackup()) status.value = await startBackup()
 }
 
 async function openSettings() {
@@ -204,12 +205,15 @@ const errorText = (error: string) =>
   /failed to connect|unable to resolve|timeout|timed out|unreachable/i.test(error)
     ? __("Can't reach {0} right now. Backup tries again by itself.", [hostOf(status.value?.site ?? '')])
     : error
+const router = useRouter()
 function seePhotos() {
   settings.open = false
-  vaultVisible.value = true
+  router.push({ name: 'photos-home' })
+  void requestUnlock()
 }
 
 async function runNow() {
+  if (!(await unlockBackup())) return
   const { plugin } = await photosBackup()
   await plugin.runNow()
 }

@@ -17,9 +17,7 @@ final class PhotosMediaHandler: NSObject, WKURLSchemeHandler {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         queue.underlyingQueue = net
-        let configuration = URLSessionConfiguration.default
-        configuration.urlCache = nil
-        return URLSession(configuration: configuration, delegate: nil, delegateQueue: queue)
+        return PhotosTransport.makeSession(queue: queue)
     }()
     private let disk = DispatchQueue(label: "photos.media.disk")
     private var folder: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("media") }
@@ -46,7 +44,7 @@ final class PhotosMediaHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start schemeTask: WKURLSchemeTask) {
         guard let url = schemeTask.request.url, let host = url.host,
               let src = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "src" })?.value,
-              !origin.isEmpty, src.hasPrefix(origin + "/"), let srcURL = URL(string: src) else {
+              PhotosTransport.validToken(token), src.hasPrefix(origin + "/"), let srcURL = URL(string: src), PhotosTransport.allows(srcURL, site: origin) else {
             return fail(schemeTask, status: 403)
         }
         if schemeTask.request.mainDocumentURL == url { return fail(schemeTask, status: 403) }
