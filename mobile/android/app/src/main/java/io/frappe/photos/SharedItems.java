@@ -70,8 +70,6 @@ final class SharedItems {
         return moved;
     }
 
-    static boolean pending(Context context) { return !list(context, new BackupStore(context).account()).isEmpty(); }
-
     static String originalName(File file) {
         String name = file.getName();
         int split = name.indexOf("__");

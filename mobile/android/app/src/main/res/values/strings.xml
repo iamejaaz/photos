@@ -28,4 +28,5 @@
     <string name="recover_later">Ask next time</string>
     <string name="recover_upload">Encrypt and upload</string>
     <string name="recover_failed">Some files stayed on this device. Unlock again to retry.</string>
+    <string name="backup_storage_unavailable">Backup paused. Unlock your device and try again. Secure storage is unavailable.</string>
 </resources>

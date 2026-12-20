@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref } from 'vue'
 import { listenNative, nativePlugin } from './platform'
 
 export type BackupStatus = {
+  storageUnavailable?: boolean
   enabled: boolean
   wifiOnly: boolean
   network: 'wifi' | 'mobile' | 'none'
@@ -40,7 +41,7 @@ export type PhotosBackupPlugin = {
   requestPermission(): Promise<BackupStatus>
   openSettings(): Promise<void>
   runNow(): Promise<void>
-  signOut(): Promise<void>
+  signOut(options?: { site: string }): Promise<void>
   saveToDevice(options: {
     url: string
     name?: string
@@ -64,7 +65,8 @@ export const photosBackup = nativePlugin<PhotosBackupPlugin>('PhotosBackup')
 export async function stopSiteBackup(site: string) {
   const { plugin } = await photosBackup()
   const status = await plugin.getStatus().catch(() => null)
-  if (status?.signedIn && status.site === site) await plugin.signOut()
+  if (status?.storageUnavailable || (status?.signedIn && status.site === site))
+    await plugin.signOut({ site })
 }
 
 export const canBackUp = (status: BackupStatus) =>
@@ -85,6 +87,7 @@ export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
 }
 
 export function backupLabel(value: BackupStatus) {
+  if (value.storageUnavailable) return __('Backup paused')
   if (!value.enabled) return __('Backup is off')
   if (!canBackUp(value)) return __('Allow photo access')
   if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])

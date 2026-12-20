@@ -2,7 +2,8 @@
   <SettingsHeader :title="__('Backup')" />
   <SettingsBody>
     <div v-if="status" class="flex flex-col gap-6 pt-2">
-      <div v-if="!status.signedIn" class="text-base text-ink-gray-6">
+      <ErrorMessage v-if="status.storageUnavailable" :message="status.lastError" />
+      <div v-else-if="!status.signedIn" class="text-base text-ink-gray-6">
         {{ __('Backup is connecting to your account. Open this again in a moment.') }}
       </div>
       <template v-else>

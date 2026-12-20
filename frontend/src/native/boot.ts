@@ -118,7 +118,7 @@ async function connectBackup(site: Site, user: string) {
     running = status.running
   })
   const status = await plugin.getStatus().catch(() => null)
-  if (!status) return
+  if (!status || status.storageUnavailable) return
   if (status.signedIn && status.site === site.url && status.user === user) return
   await moveBackupHere(site, user)
 }

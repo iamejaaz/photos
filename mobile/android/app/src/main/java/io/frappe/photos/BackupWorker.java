@@ -57,8 +57,8 @@ public class BackupWorker extends Worker {
 
     public BackupWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
-        store = new BackupStore(context);
-        client = new BackupClient(store);
+        store = BackupStore.get(context);
+        client = store == null ? null : new BackupClient(store);
     }
 
     static final class Item {
@@ -73,12 +73,13 @@ public class BackupWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        if (store == null) return Result.retry();
         if (!store.signedIn() || !client.account.equals(store.account())) return Result.success();
         if (!LOCK.tryLock()) return Result.retry();
         skipped = null;
         running = true;
-        PhotosBackupPlugin.emit(getApplicationContext());
         try {
+            PhotosBackupPlugin.emit(getApplicationContext());
             if (client.vaultKey.isEmpty()) {
                 store.finished("Unlock encrypted photos to start backup");
                 return Result.success();
@@ -98,7 +99,7 @@ public class BackupWorker extends Worker {
         } catch (IOException | RuntimeException e) {
             if (!client.account.equals(store.account())) return Result.success();
             store.finished("Encrypted backup interrupted. Will retry.");
-            if (!isStopped()) BackupScheduler.runSoon(getApplicationContext());
+            if (!isStopped()) BackupScheduler.runSoon(getApplicationContext(), store);
             return Result.success();
         } finally {
             try {
@@ -107,7 +108,7 @@ public class BackupWorker extends Worker {
                 running = false;
                 LOCK.unlock();
                 PhotosBackupPlugin.emit(getApplicationContext());
-                BackupScheduler.watch(getApplicationContext());
+                BackupScheduler.watch(getApplicationContext(), store);
             }
         }
     }
@@ -118,7 +119,7 @@ public class BackupWorker extends Worker {
                     || store.done() >= store.total()) return;
             store.finished("Encrypted backup interrupted. Will retry.");
         }
-        BackupScheduler.runSoon(getApplicationContext());
+        BackupScheduler.runSoon(getApplicationContext(), store);
     }
 
     private void uploadShared(String folder) throws IOException {
@@ -353,7 +354,7 @@ public class BackupWorker extends Worker {
 
     @NonNull
     @Override
-    public ForegroundInfo getForegroundInfo() { return foregroundInfo(store.done(), store.total()); }
+    public ForegroundInfo getForegroundInfo() { return store == null ? foregroundInfo(0, 0) : foregroundInfo(store.done(), store.total()); }
 
     private ForegroundInfo foregroundInfo(int done, int total) {
         Context context = getApplicationContext();
