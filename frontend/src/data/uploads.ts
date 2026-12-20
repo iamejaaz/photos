@@ -1,7 +1,8 @@
 import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
-import { addToAlbum } from '../resources/albums'
-import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
+import { currentKey, requestUnlock, vaultCall } from '../vault/session'
+import { encryptedName } from '../vault/crypto'
+import { getUploadFolder } from '../resources/photos'
 import { uploadFile } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
@@ -39,7 +40,6 @@ const REFRESH_MS = 2000
 interface Task {
   file: File
   item: UploadItem
-  album?: string
   batch: Batch
 }
 interface Batch {
@@ -51,24 +51,22 @@ const queue: Task[] = []
 const failedTasks: Task[] = []
 const cancelledTasks: Task[] = []
 const uploadedNames: string[] = []
-const HASH_LIMIT = 200 * 1024 * 1024
-
 async function knownUploads(files: File[]) {
-  const known = new Set(await existingUploads(files))
-  if (!globalThis.crypto?.subtle) return known
-  const pending = files
-    .map((file, index) => ({ file, key: String(index) }))
-    .filter(({ file, key }) => !known.has(key) && file.size <= HASH_LIMIT)
-  const hashes: string[] = []
-  for (const { file } of pending) {
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', await file.arrayBuffer()))
-    hashes.push([...digest].map((byte) => byte.toString(16).padStart(2, '0')).join(''))
+  const key = currentKey()
+  const known = new Set<string>()
+  for (let start = 0; start < files.length; start += 500) {
+    const names: string[] = []
+    for (const file of files.slice(start, start + 500)) names.push(await encryptedName(key, file))
+    const result = await vaultCall<string[]>('missing', { names })
+    if (!Array.isArray(result) || result.some((name) => !names.includes(name))) throw new Error(__('Invalid backup response'))
+    const missing = new Set(result)
+    names.forEach((name, index) => {
+      if (!missing.delete(name)) known.add(String(start + index))
+    })
   }
-  if (!hashes.length) return known
-  const missing = new Set(await missingHashes(hashes))
-  pending.forEach(({ key }, index) => missing.has(hashes[index]) || known.add(key))
   return known
 }
+
 let refreshed = 0
 let running = false
 let preparing = 0
@@ -89,11 +87,13 @@ const online = () =>
   })
 
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
-  const media = files.filter((file) => /^(image|video)\//.test(file.type))
-  if (!media.length) {
-    toast.warning(__('Only photos and videos can be added here'))
+  if (album) {
+    toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
     return []
   }
+  const media = files.filter((file) => file.type.startsWith('image/') && file.type !== 'image/svg+xml')
+  if (media.length !== files.length) toast.warning(__('Videos and unsupported images were not uploaded.'))
+  if (!media.length || !(await requestUnlock())) return []
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
@@ -115,7 +115,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   const existing = await knownUploads(media).catch(() => new Set<string>())
   const stopped = started !== cancels
   const fresh = media
-    .map((file, index) => ({ file, item: items[index], album }))
+    .map((file, index) => ({ file, item: items[index] }))
     .filter(({ item }, index) => {
       if (!existing.has(String(index))) return true
       item.status = 'skipped'
@@ -147,7 +147,7 @@ async function run() {
     let folder: string | undefined
     let task: Task | undefined
     while ((task = queue.shift())) {
-      const { file, item, album, batch } = task
+      const { file, item, batch } = task
       const before = upload.bytes
       const { signal } = (controller = new AbortController())
       item.status = 'uploading'
@@ -157,7 +157,6 @@ async function run() {
         if (name) {
           batch.names.push(name)
           uploadedNames.push(name)
-          if (album) await addToAlbum(album, [name])
         }
         item.status = 'done'
         upload.bytes = before + file.size
@@ -236,7 +235,7 @@ function finish() {
   )
 }
 
-export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif'
+export const MEDIA_TYPES = 'image/*,image/heic,image/heif,.heic,.heif'
 
 export function chooseFiles(accept: string, onPick: (files: File[]) => void) {
   const input = document.createElement('input')

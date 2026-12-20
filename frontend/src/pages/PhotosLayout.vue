@@ -80,10 +80,11 @@
           {{ __('Drop to add photos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ __('Photos and videos are added to your library') }}
+          {{ __('New photos are encrypted on this device. Videos are not supported yet.') }}
         </div>
       </div>
     </div>
+    <VaultDialog v-if="loggedIn && vaultVisible" />
     <UploadPanel v-if="loggedIn" ref="uploadPanel" />
     <MovieProgress v-if="loggedIn" :upload-panel="uploadPanel" />
     <Lightbox />
@@ -124,6 +125,8 @@ import LucideCompass from '~icons/lucide/compass'
 import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
+import { visible as vaultVisible } from '../vault/session'
+const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
 const OfflineNotice = defineAsyncComponent(() => import('../components/OfflineNotice.vue'))
@@ -329,7 +332,7 @@ watch(
   },
 )
 
-const browsing = () => loggedIn.value && !lightbox.open
+const browsing = () => !vaultVisible.value && loggedIn.value && !lightbox.open
 useKeyboardShortcut([
   {
     combo: 'Shift+Slash',

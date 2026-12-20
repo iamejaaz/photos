@@ -40,14 +40,25 @@ final class BackupStore {
     long expiresAt() { return prefs.getLong("expires_at", 0); }
     boolean enabled() { return prefs.getBoolean("enabled", false); }
     boolean wifiOnly() { return prefs.getBoolean("wifi_only", true); }
-    boolean includeVideos() { return prefs.getBoolean("include_videos", true); }
+    boolean includeVideos() { return false; }
     long lastRun() { return prefs.getLong("last_run", 0); }
     String lastError() { return prefs.getString("last_error", ""); }
     int total() { return prefs.getInt("total", 0); }
     int done() { return prefs.getInt("done", 0); }
 
+    String vaultKey() { return prefs.getString("vault_key", ""); }
+
+    boolean setVaultKey(String site, String user, String key) {
+        synchronized (BackupStore.class) {
+            if (!signedIn() || !site.equals(site()) || !user.equals(user()) || user.isEmpty()) return false;
+            if (!vaultKey().isEmpty()) return vaultKey().equals(key);
+            return prefs.edit().putString("vault_key", key).commit();
+        }
+    }
+
     void signIn(String site, String user, String clientId, String accessToken, String refreshToken, long expiresIn) {
         SharedPreferences.Editor editor = prefs.edit().putString("site", site).putString("user", user).putString("client_id", clientId);
+        if (!site.equals(site()) || !user.equals(user())) editor.remove("vault_key");
         if ((site + " " + user).equals(prefs.getString("paused_for", ""))) editor.putBoolean("enabled", true).remove("paused_for");
         editor.apply();
         saveTokens(accessToken, refreshToken, expiresIn);
@@ -64,7 +75,7 @@ final class BackupStore {
     void signOut() {
         SharedPreferences.Editor editor = prefs.edit();
         if (enabled()) editor.putString("paused_for", account());
-        editor.remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
+        editor.remove("vault_key").remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
             .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).apply();
     }
 
@@ -89,7 +100,7 @@ final class BackupStore {
         }
     }
 
-    private String account() { return site() + " " + user(); }
+    String account() { return site() + " " + user(); }
 
     boolean isDone(String key) {
         try (Cursor cursor = db().getReadableDatabase().rawQuery("select 1 from done where account = ? and key = ?", new String[]{account(), key})) {

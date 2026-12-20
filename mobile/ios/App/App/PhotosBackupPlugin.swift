@@ -8,6 +8,8 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PhotosBackupPlugin"
     public let jsName = "PhotosBackup"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "setVaultKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveVaultPhoto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "configure", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
@@ -40,7 +42,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         [
             "enabled": store.enabled,
             "wifiOnly": store.wifiOnly,
-            "includeVideos": store.includeVideos,
+            "includeVideos": false,
             "permission": engine.permission,
             "running": engine.running,
             "total": store.total,
@@ -52,6 +54,32 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             "site": store.site,
             "user": store.user,
         ]
+    }
+
+    @objc func setVaultKey(_ call: CAPPluginCall) {
+        guard call.getString("site") == store.site, call.getString("user") == store.user,
+              let key = call.getString("key"), store.setVaultKey(key) else { return call.reject("Could not unlock backups") }
+        DispatchQueue.main.async {
+            self.engine.schedule()
+            self.engine.start()
+            call.resolve()
+        }
+    }
+
+    @objc func saveVaultPhoto(_ call: CAPPluginCall) {
+        guard let value = call.getString("data"), let data = Data(base64Encoded: value), !data.isEmpty,
+              let mime = call.getString("mime"), mime.hasPrefix("image/") else { return call.reject("Invalid image") }
+        let name = (call.getString("name") ?? "photo").replacingOccurrences(of: "/", with: "_")
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else { return call.reject("Allow Frappe Photos to add to your library") }
+            PHPhotoLibrary.shared().performChanges({
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = name
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
+            }) { success, error in
+                success ? call.resolve() : call.reject(error?.localizedDescription ?? "Could not save")
+            }
+        }
     }
 
     @objc func configure(_ call: CAPPluginCall) {
@@ -72,7 +100,6 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setOptions(_ call: CAPPluginCall) {
         if let enabled = call.getBool("enabled") { store.enabled = enabled }
         if let wifiOnly = call.getBool("wifiOnly") { store.wifiOnly = wifiOnly }
-        if let videos = call.getBool("includeVideos") { store.includeVideos = videos }
         engine.schedule()
         DispatchQueue.main.async {
             self.engine.start()

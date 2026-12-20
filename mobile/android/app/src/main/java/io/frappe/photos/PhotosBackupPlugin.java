@@ -14,15 +14,11 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.webkit.URLUtil;
-import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.IntentSenderRequest;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
@@ -43,20 +39,16 @@ import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Iterator;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 @CapacitorPlugin(
     name = "PhotosBackup",
     permissions = {
-        @Permission(alias = "media", strings = {Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}),
+        @Permission(alias = "media", strings = {Manifest.permission.READ_MEDIA_IMAGES}),
         @Permission(alias = "mediaSelected", strings = {Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED}),
         @Permission(alias = "mediaLegacy", strings = {Manifest.permission.READ_EXTERNAL_STORAGE}),
         @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS}),
@@ -65,10 +57,6 @@ import org.json.JSONObject;
 public class PhotosBackupPlugin extends Plugin {
     private static WeakReference<PhotosBackupPlugin> instance = new WeakReference<>(null);
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final List<Uri> freeable = new ArrayList<>();
-    private long freeableBytes;
-    private ActivityResultLauncher<IntentSenderRequest> deleteLauncher;
-    private PluginCall deleteCall;
 
     @Override
     public void load() {
@@ -80,20 +68,6 @@ public class PhotosBackupPlugin extends Plugin {
 
             @Override
             public void onLost(Network network) { emit(getContext()); }
-        });
-        deleteLauncher = getActivity().registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
-            PluginCall call = deleteCall;
-            deleteCall = null;
-            if (call == null) return;
-            JSObject freed = new JSObject();
-            boolean ok = result.getResultCode() == Activity.RESULT_OK;
-            freed.put("count", ok ? freeable.size() : 0);
-            freed.put("bytes", ok ? freeableBytes : 0);
-            if (ok) {
-                freeable.clear();
-                freeableBytes = 0;
-            }
-            call.resolve(freed);
         });
     }
 
@@ -168,7 +142,9 @@ public class PhotosBackupPlugin extends Plugin {
             call.reject("site, clientId and refreshToken are required");
             return;
         }
-        new BackupStore(getContext()).signIn(site, call.getString("user", ""), clientId, accessToken, refreshToken, call.getInt("expiresIn", 3600));
+        synchronized (BackupStore.class) {
+            new BackupStore(getContext()).signIn(site, call.getString("user", ""), clientId, accessToken, refreshToken, call.getInt("expiresIn", 3600));
+        }
         BackupScheduler.schedule(getContext());
         call.resolve(current());
     }
@@ -230,78 +206,52 @@ public class PhotosBackupPlugin extends Plugin {
         String site = store.site();
         String token = store.refreshToken();
         String clientId = store.clientId();
-        store.signOut();
+        synchronized (BackupStore.class) { store.signOut(); }
         BackupScheduler.schedule(getContext());
         if (!site.isEmpty() && !token.isEmpty()) new Thread(() -> BackupClient.revoke(site, clientId, token)).start();
         call.resolve();
     }
 
     @PluginMethod
-    public void findFreeable(PluginCall call) {
-        BackupStore store = new BackupStore(getContext());
-        if (!store.signedIn() || !BackupWorker.hasPermission(getContext())) {
-            call.reject("Backup is not set up on this phone");
+    public void setVaultKey(PluginCall call) {
+        String key = call.getString("key", "");
+        if (!key.matches("[A-Za-z0-9+/]{43}=") ||
+            !new BackupStore(getContext()).setVaultKey(call.getString("site", ""), call.getString("user", ""), key)) {
+            call.reject("Cannot enable encrypted backup for this account");
             return;
         }
-        io.execute(() -> {
-            try {
-                List<BackupWorker.Item> items = new ArrayList<>(BackupWorker.query(getContext(), MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
-                items.addAll(BackupWorker.query(getContext(), MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
-                List<BackupWorker.Item> backedUp = new ArrayList<>();
-                List<String> hashes = new ArrayList<>();
-                for (BackupWorker.Item item : items) {
-                    if (!store.isDone(item.key)) continue;
-                    String hash = store.hashOf(item.key);
-                    if (hash == null) {
-                        hash = BackupWorker.hashOf(getContext(), item);
-                        if (hash == null) continue;
-                        store.markDone(item.key, hash);
-                    }
-                    backedUp.add(item);
-                    hashes.add(hash);
-                }
-                BackupClient client = new BackupClient(store);
-                Set<String> missing = new HashSet<>();
-                for (int start = 0; start < hashes.size(); start += 500) {
-                    JSONArray batch = new JSONArray(hashes.subList(start, Math.min(hashes.size(), start + 500)));
-                    JSONArray answer = client.missing(batch);
-                    for (int i = 0; answer != null && i < answer.length(); i++) missing.add(answer.optString(i));
-                }
-                synchronized (freeable) {
-                    freeable.clear();
-                    freeableBytes = 0;
-                    for (int i = 0; i < backedUp.size(); i++) {
-                        if (missing.contains(hashes.get(i))) continue;
-                        freeable.add(backedUp.get(i).uri);
-                        freeableBytes += backedUp.get(i).size;
-                    }
-                }
-                JSObject result = new JSObject();
-                result.put("count", freeable.size());
-                result.put("bytes", freeableBytes);
-                call.resolve(result);
-            } catch (IOException | RuntimeException e) {
-                call.reject(e.getMessage() == null ? "Could not check the backup" : e.getMessage());
-            }
-        });
+        BackupScheduler.schedule(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void findFreeable(PluginCall call) {
+        call.reject("Freeing space is unavailable for encrypted backups");
     }
 
     @PluginMethod
     public void freeUpSpace(PluginCall call) {
-        if (Build.VERSION.SDK_INT < 30) {
-            call.reject("Freeing up space needs Android 11 or later");
+        call.reject("Freeing space is unavailable for encrypted backups");
+    }
+
+    @PluginMethod
+    public void saveVaultPhoto(PluginCall call) {
+        String name = new File(call.getString("name", "photo.jpg")).getName();
+        String mime = call.getString("mime", "image/jpeg");
+        if (Build.VERSION.SDK_INT < 29 || !mime.startsWith("image/")) {
+            call.reject("Saving photos needs Android 10 or later");
             return;
         }
-        if (freeable.isEmpty()) {
-            JSObject none = new JSObject();
-            none.put("count", 0);
-            none.put("bytes", 0);
-            call.resolve(none);
-            return;
-        }
-        PendingIntent request = MediaStore.createDeleteRequest(getContext().getContentResolver(), new ArrayList<>(freeable));
-        deleteCall = call;
-        deleteLauncher.launch(new IntentSenderRequest.Builder(request.getIntentSender()).build());
+        io.execute(() -> {
+            try {
+                byte[] bytes = android.util.Base64.decode(call.getString("data", ""), android.util.Base64.DEFAULT);
+                if (bytes.length == 0) throw new IOException("Empty image");
+                saveStream(new java.io.ByteArrayInputStream(bytes), name, mime, bytes.length, 1, 1);
+                call.resolve();
+            } catch (IOException | RuntimeException e) {
+                call.reject("Could not save photo");
+            }
+        });
     }
 
     @PluginMethod
@@ -492,6 +442,14 @@ public class PhotosBackupPlugin extends Plugin {
         String mime = type == null ? "application/octet-stream" : type.split(";")[0].trim();
         if (name == null || name.isEmpty())
             name = URLUtil.guessFileName(url, connection.getHeaderField("Content-Disposition"), mime);
+        try (InputStream in = connection.getInputStream()) {
+            return saveStream(in, name, mime, connection.getContentLengthLong(), index, total);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private Saved saveStream(InputStream in, String name, String mime, long size, int index, int total) throws IOException {
         Uri collection;
         String folder;
         if (mime.startsWith("image/")) {
@@ -512,9 +470,8 @@ public class PhotosBackupPlugin extends Plugin {
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri item = resolver.insert(collection, values);
         if (item == null) throw new IOException("Could not create the file");
-        long size = connection.getContentLengthLong();
         saveProgress(name, index, total, 0, size);
-        try (InputStream in = connection.getInputStream(); OutputStream out = resolver.openOutputStream(item)) {
+        try (OutputStream out = resolver.openOutputStream(item)) {
             if (out == null) throw new IOException("Could not write the file");
             byte[] buffer = new byte[64 * 1024];
             int read;
@@ -532,8 +489,6 @@ public class PhotosBackupPlugin extends Plugin {
         } catch (IOException e) {
             resolver.delete(item, null, null);
             throw e;
-        } finally {
-            connection.disconnect();
         }
         values.clear();
         values.put(MediaStore.MediaColumns.IS_PENDING, 0);

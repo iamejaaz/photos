@@ -1,6 +1,7 @@
 import { App } from '@capacitor/app'
 import { toast } from 'frappe-ui'
 
+import { visible as vaultVisible } from '../vault/session'
 import { nativePlatform } from './platform'
 import { photosShell } from './shell'
 import { siteOrigin } from './site'
@@ -37,7 +38,7 @@ export async function watchSharedItems() {
   await plugin.addListener('shared', ({ count }) =>
     toast.info(
       count === 1 ? __('Adding 1 item to your library') : __('Adding {0} items to your library', [count]),
-      { duration: 8000, action: { label: __('View'), onClick: () => show({ name: 'photos-recent' }) } },
+      { duration: 8000, action: { label: __('View'), onClick: () => (vaultVisible.value = true) } },
     ),
   )
 }

@@ -5,6 +5,17 @@
       <h1 class="truncate text-lg font-semibold text-ink-gray-9 max-sm:hidden">{{ __('Photos') }}</h1>
     </template>
   </PhotosHeader>
+  <button
+    class="mx-3 my-2 flex items-center gap-3 rounded-8 bg-surface-gray-2 px-4 py-3 text-left text-ink-gray-9 sm:mx-5"
+    @click="vaultVisible = true"
+  >
+    <LucideLock class="size-5 shrink-0" />
+    <span class="flex-1">
+      <span class="block text-base font-medium">{{ __('Encrypted photos') }}</span>
+      <span class="text-sm text-ink-gray-6">{{ __('New uploads and backups appear here. Existing photos stay below.') }}</span>
+    </span>
+    <LucideChevronRight class="size-4" />
+  </button>
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
@@ -19,7 +30,7 @@
           adding
             ? __('They show up here as each one finishes.')
             : __(
-                'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
+                'Upload photos to your encrypted library. Video backup and encrypted sharing are not available yet.',
               )
         "
       >
@@ -53,10 +64,6 @@
                 <template #prefix><LucideUpload class="size-4" /></template>
                 {{ __('Upload photos') }}
               </Button>
-              <Button variant="subtle" size="md" @click="openSettings('import')">
-                <template #prefix><LucideHardDriveDownload class="size-4" /></template>
-                {{ __('Import from Google Photos') }}
-              </Button>
             </div>
             <div v-if="!native" class="text-sm text-ink-gray-5 max-sm:hidden">
               {{ __('You can also drop photos anywhere on this page.') }}
@@ -74,7 +81,9 @@ import { computed, onActivated, onBeforeUnmount, ref, useTemplateRef, watch } fr
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
-import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
+import LucideLock from '~icons/lucide/lock'
+import LucideChevronRight from '~icons/lucide/chevron-right'
+import { requestUnlock, visible as vaultVisible } from '../vault/session'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
@@ -146,13 +155,12 @@ const backupLine = computed(() => {
   if (value.permission === 'prompt' || value.permission === 'denied')
     return __('Backup is waiting for photo access.')
   if (value.lastError) return __('Backup is paused.')
-  return __('Backup is on. Photos on this phone show up here once they are backed up.')
+  return __('Backup is on. Open Encrypted photos to see your backups.')
 })
 watch(() => backup.value?.done, refreshSoon)
 
 async function backUpPhone() {
-  await startBackup()
-  openSettings('backup')
+  if (await requestUnlock()) await startBackup()
 }
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))

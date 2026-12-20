@@ -5,14 +5,14 @@
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
-        :description="__('Get a zip of everything first if you want to keep a copy.')"
+        :description="__('Exports exclude encrypted photos. Download those individually from Encrypted photos.')"
       >
         <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
       </SettingsRow>
       <SettingsRow
-        :title="__('Delete all your photos')"
+        :title="__('Delete unencrypted photos')"
         :description="
-          __('Removes every photo and video you uploaded, with your albums and people. Your account stays.')
+          __('Deletes your unencrypted library, albums and people. Encrypted files stay in Drive.')
         "
       >
         <Button theme="red" :loading="deletingLibrary" @click="confirm = 'library'">
@@ -36,7 +36,7 @@
     </div>
     <Dialog
       :open="Boolean(confirm)"
-      :title="confirm === 'account' ? __('Delete your account?') : __('Delete all your photos?')"
+      :title="confirm === 'account' ? __('Delete your account?') : __('Delete unencrypted photos?')"
       size="md"
       @update:open="(open) => !open && (confirm = null)"
     >
@@ -48,7 +48,7 @@
                   'Your account, every photo and video you uploaded, your albums, people and memories are deleted for good. Albums others shared with you stay with them.',
                 )
               : __(
-                  'Every photo and video you uploaded, your albums, people and memories are deleted for good. Albums others shared with you stay with them.',
+                  'Your unencrypted photos, videos, albums, people and memories are deleted for good. Encrypted files stay in Drive.',
                 )
           }}
         </p>

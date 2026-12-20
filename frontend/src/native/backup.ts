@@ -21,6 +21,8 @@ export type BackupStatus = {
 }
 
 export type PhotosBackupPlugin = {
+  setVaultKey(options: { key: string; site: string; user: string }): Promise<void>
+  saveVaultPhoto(options: { data: string; name: string; mime: string }): Promise<void>
   configure(options: {
     site: string
     user: string

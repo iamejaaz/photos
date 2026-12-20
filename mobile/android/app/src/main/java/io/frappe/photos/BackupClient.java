@@ -98,7 +98,22 @@ final class BackupClient {
     private static final String TOKEN = "/api/method/frappe.integrations.oauth2.get_token";
     private final BackupStore store;
 
-    BackupClient(BackupStore store) { this.store = store; }
+    final String account;
+    final String site;
+    final String vaultKey;
+
+    BackupClient(BackupStore store) {
+        this.store = store;
+        synchronized (BackupStore.class) {
+            account = store.account();
+            site = store.site();
+            vaultKey = store.vaultKey();
+        }
+    }
+
+    void checkAccount() throws SignedOut {
+        if (vaultKey.isEmpty() || !account.equals(store.account()) || !vaultKey.equals(store.vaultKey())) throw new SignedOut();
+    }
 
     private String host() {
         try { return new URL(store.site()).getHost(); } catch (IOException e) { return "The site"; }
@@ -110,54 +125,37 @@ final class BackupClient {
         return folder;
     }
 
-    JSONArray missing(JSONArray hashes) throws IOException {
+    JSONArray missing(JSONArray names) throws IOException {
         JSONObject body = new JSONObject();
-        try { body.put("hashes", hashes); } catch (JSONException e) { throw new IOException(e); }
-        return retrying(tried -> call("POST", "/api/method/photos.api.backup.missing", body.toString(), "application/json")).optJSONArray("message");
+        put(body, "names", names);
+        JSONArray answer = retrying(tried -> call("POST", "/api/method/photos.api.vault.missing", body.toString(), JSON)).optJSONArray("message");
+        if (answer == null) throw new IOException("Invalid encrypted backup response");
+        return answer;
     }
 
-    JSONArray backedUp(JSONArray files) throws IOException {
-        JSONObject body = new JSONObject();
-        try { body.put("files", files); } catch (JSONException e) { throw new IOException(e); }
-        return retrying(tried -> call("POST", "/api/method/photos.api.backup.backed_up", body.toString(), "application/json")).optJSONArray("message");
-    }
-
-    void mark(String file, String sha1) throws IOException {
-        JSONObject body = new JSONObject();
-        try { body.put("file", file); body.put("sha1", sha1); } catch (JSONException e) { throw new IOException(e); }
-        retrying(tried -> call("POST", "/api/method/photos.api.backup.mark", body.toString(), "application/json"));
-    }
-
-    String upload(String parent, String name, String mime, long size, long modified, String sha1, ChunkSource source) throws IOException {
-        return retrying(tried -> {
-            if (tried > 0 && !isMissing(sha1)) return null;
-            return uploadOnce(parent, name, mime, size, modified, sha1, source);
+    void upload(String parent, String name, long size, ChunkSource source) throws IOException {
+        retrying(tried -> {
+            if (tried > 0 && missing(new JSONArray().put(name)).length() == 0) return null;
+            try {
+                return uploadOnce(parent, name, size, source);
+            } catch (Conflict e) {
+                if (missing(new JSONArray().put(name)).length() == 0) return null;
+                throw e;
+            }
         });
-    }
-
-    private boolean isMissing(String sha1) throws IOException {
-        JSONArray missing = missing(new JSONArray().put(sha1));
-        return missing == null || missing.length() > 0;
     }
 
     private static final String DRIVE = "/api/suite/drive/";
     private static final String JSON = "application/json";
-    private static final long CHUNK_BYTES = 16L * 1024 * 1024;
+    private static final long CHUNK_BYTES = 4L * 1024 * 1024;
 
-    private String uploadOnce(String parent, String name, String mime, long size, long modified, String sha1, ChunkSource source) throws IOException {
+    private String uploadOnce(String parent, String title, long size, ChunkSource source) throws IOException {
+        String mime = "application/octet-stream";
         JSONObject open = new JSONObject();
         put(open, "parent_node", parent);
         put(open, "size", size);
-        if (mime != null && !mime.isEmpty()) put(open, "mime", mime);
-        String title = name;
-        JSONObject session;
-        try {
-            session = openUpload(open, title);
-        } catch (Conflict e) {
-            if (e.freeTitle == null) throw e;
-            title = e.freeTitle;
-            session = openUpload(open, title);
-        }
+        put(open, "mime", mime);
+        JSONObject session = openUpload(open, title);
         String id = session.optString("upload_id", "");
         if (id.isEmpty()) throw new IOException("The site did not start the upload");
         String path = DRIVE + "uploads/" + encode(id);
@@ -173,14 +171,7 @@ final class BackupClient {
         }
         JSONObject finish = new JSONObject();
         put(finish, "parent_node", parent);
-        if (modified > 0) put(finish, "content_modified", isoTime(modified));
-        JSONObject node;
-        try {
-            node = finishUpload(path, finish, title);
-        } catch (Conflict e) {
-            if (e.freeTitle == null) throw e;
-            node = finishUpload(path, finish, e.freeTitle);
-        }
+        JSONObject node = finishUpload(path, finish, title);
         String result = node.optString("name", "");
         if (result.isEmpty()) throw new IOException("Upload did not return a file");
         return result;
@@ -242,12 +233,6 @@ final class BackupClient {
         return data;
     }
 
-    private static String isoTime(long millis) {
-        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
-        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-        return format.format(new java.util.Date(millis));
-    }
-
     interface ChunkSource { byte[] read(long offset, int length) throws IOException; }
 
     private JSONObject call(String method, String path, Object body, String contentType) throws IOException {
@@ -265,11 +250,14 @@ final class BackupClient {
     }
 
     private Response send(String method, String path, Object body, String contentType) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(store.site() + path).openConnection();
+        HttpURLConnection connection = (HttpURLConnection) new URL(site + path).openConnection();
         connection.setRequestMethod(method);
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(120_000);
-        connection.setRequestProperty("Authorization", "Bearer " + store.accessToken());
+        synchronized (BackupStore.class) {
+            checkAccount();
+            connection.setRequestProperty("Authorization", "Bearer " + store.accessToken());
+        }
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Connection", "close");
         if (body != null) {
@@ -292,8 +280,12 @@ final class BackupClient {
     }
 
     private synchronized void refresh() throws IOException {
-        String form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
-        HttpURLConnection connection = (HttpURLConnection) new URL(store.site() + TOKEN).openConnection();
+        String form;
+        synchronized (BackupStore.class) {
+            checkAccount();
+            form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
+        }
+        HttpURLConnection connection = (HttpURLConnection) new URL(site + TOKEN).openConnection();
         connection.setRequestMethod("POST");
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(30_000);
@@ -305,11 +297,14 @@ final class BackupClient {
         try {
             JSONObject data = new JSONObject(response.body);
             if (response.status == 429) throw new IOException("The site is busy");
-            if (response.status >= 400 || !data.has("access_token")) {
-                store.signOut();
-                throw new SignedOut();
+            synchronized (BackupStore.class) {
+                checkAccount();
+                if (response.status >= 400 || !data.has("access_token")) {
+                    store.signOut();
+                    throw new SignedOut();
+                }
+                store.saveTokens(data.getString("access_token"), data.optString("refresh_token", store.refreshToken()), data.optLong("expires_in", 3600));
             }
-            store.saveTokens(data.getString("access_token"), data.optString("refresh_token", store.refreshToken()), data.optLong("expires_in", 3600));
         } catch (JSONException e) {
             throw new IOException("The site sent an unexpected answer");
         }

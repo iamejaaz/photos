@@ -1,7 +1,7 @@
 <template>
   <SettingsHeader
     :title="__('Export')"
-    :description="__('Download everything you have in Photos, ready for any other app.')"
+    :description="__('Exports contain only unencrypted photos and videos. Download encrypted originals individually from Encrypted photos.')"
   />
   <SettingsBody>
     <div class="flex flex-col gap-4 pt-2">
@@ -16,7 +16,7 @@
       <div>
         <Button variant="solid" @click="startExport(exportLibrary)">
           <template #prefix><LucideFileArchive class="size-4" /></template>
-          {{ __('Export everything') }}
+          {{ __('Export unencrypted library') }}
         </Button>
       </div>
     </div>

@@ -52,7 +52,22 @@ final class BackupStore {
         defaults.set(Date().timeIntervalSince1970 + expiresIn, forKey: "photos.backup.expiresAt")
     }
 
+    private var vaultAccount: String { "vault:\(site.utf8.count):\(site)\(user)" }
+
+    var vaultKey: SymmetricKey? {
+        guard let value = keychain(vaultAccount), let bytes = Data(base64Encoded: value), bytes.count == 32 else { return nil }
+        return SymmetricKey(data: bytes)
+    }
+
+    func setVaultKey(_ value: String) -> Bool {
+        guard signedIn, Data(base64Encoded: value)?.count == 32 else { return false }
+        let account = vaultAccount
+        if keychain(account) != value { setKeychain(account, value) }
+        return keychain(account) == value
+    }
+
     func signOut() {
+        setKeychain(vaultAccount, nil)
         if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }
         for key in ["site", "user", "clientId", "expiresAt", "total", "done"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
         enabled = false

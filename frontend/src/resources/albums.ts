@@ -95,22 +95,13 @@ export const getLinkSettings = (album: string) =>
   call(`${ALBUMS}.get_link_settings`, { album }) as Promise<LinkSettings>
 export const saveLinkSettings = (album: string, values: Record<string, unknown>) =>
   call(`${ALBUMS}.save_link_settings`, { album, ...values }) as Promise<LinkSettings>
-export async function collectUpload(album: string, file: File, name?: string) {
-  const form = new FormData()
-  form.append('album', album)
-  if (name) form.append('name', name)
-  form.append('file', file, file.name)
-  const response = await fetch('/api/method/photos.api.collect.upload', {
-    method: 'POST',
-    body: form,
-    headers: { 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
-  })
-  if (!response.ok) throw new Error(await errorMessage(response))
+export async function collectUpload(_album: string, _file: File, _name?: string) {
+  throw new Error(__('Album uploads are paused until encrypted sharing is available.'))
 }
 export async function findMe(album: string, selfie?: File) {
   const form = new FormData()
   form.append('album', album)
-  if (selfie) form.append('selfie', selfie, selfie.name)
+  if (selfie) throw new Error(__('Selfie uploads are unavailable with encryption.'))
   const response = await fetch(`/api/method/${ALBUMS}.find_me`, {
     method: 'POST',
     body: form,

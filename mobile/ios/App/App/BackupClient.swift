@@ -13,19 +13,20 @@ enum BackupError: LocalizedError {
     }
 }
 
-private struct TitleTaken: LocalizedError {
-    let message: String
-    let freeTitle: String
-    var errorDescription: String? { message }
-}
-
 final class BackupClient {
     private static let chunkSize = 16 * 1024 * 1024
     private static let drive = "/api/suite/drive/"
     private let store: BackupStore
     private let session: URLSession
 
+    private let site: String
+    private let user: String
+
+    var active: Bool { store.signedIn && store.enabled && store.site == site && store.user == user }
+
     init(store: BackupStore) {
+        site = store.site
+        user = store.user
         self.store = store
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 120
@@ -40,34 +41,24 @@ final class BackupClient {
         return folder
     }
 
-    func missing(_ hashes: [String]) async throws -> Set<String> {
-        let result = try await call("/api/method/photos.api.backup.missing", json: ["hashes": hashes])
-        return Set(result["message"] as? [String] ?? [])
-    }
-
-    func backedUp(_ files: [[Any]]) async throws -> [Int] {
-        let result = try await call("/api/method/photos.api.backup.backed_up", json: ["files": files])
-        return (result["message"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
-    }
-
-    func mark(file: String, sha1: String) async throws {
-        _ = try await call("/api/method/photos.api.backup.mark", json: ["file": file, "sha1": sha1])
-    }
-
-    func upload(folder: String, name: String, mime: String, file: URL, modified: Date, sha1: String) async throws -> String {
-        let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
-        var open: [String: Any] = ["parent_node": folder, "size": size]
-        if !mime.isEmpty { open["mime"] = mime }
-        var title = name
-        let session = try await withFreeTitle(name) { filename in
-            title = filename
-            open["filename"] = filename
-            return try Self.data(try await self.call(Self.drive + "uploads", json: open))
+    func missing(_ names: [String]) async throws -> Set<String> {
+        let result = try await call("/api/method/photos.api.vault.missing", json: ["names": names])
+        guard let missing = result["message"] as? [String], Set(missing).isSubset(of: names) else {
+            throw BackupError.failed("Could not check encrypted backups")
         }
+        return Set(missing)
+    }
+
+    func upload(folder: String, name: String, file: URL) async throws {
+        let mime = "application/octet-stream"
+        let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+        let session = try Self.data(try await call(Self.drive + "uploads", json: [
+            "parent_node": folder, "size": size, "filename": name, "mime": mime,
+        ]))
         guard let id = session["upload_id"] as? String, !id.isEmpty else { throw BackupError.failed("The site did not start the upload") }
         let path = Self.drive + "uploads/" + (id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)
         if session["mode"] as? String == "direct" {
-            try await sendDirect(upload: session, name: title, mime: mime, file: file, size: size)
+            try await sendDirect(upload: session, name: name, mime: mime, file: file, size: size)
         } else {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
@@ -81,21 +72,8 @@ final class BackupClient {
                 offset = received
             }
         }
-        var finish: [String: Any] = ["parent_node": folder, "content_modified": ISO8601DateFormatter().string(from: modified)]
-        let node = try await withFreeTitle(title) { name in
-            finish["title"] = name
-            return try Self.data(try await self.call(path + "/finish", json: finish))
-        }
+        let node = try Self.data(try await call(path + "/finish", json: ["parent_node": folder, "title": name]))
         guard let result = node["name"] as? String, !result.isEmpty else { throw BackupError.failed("Upload did not return a file") }
-        return result
-    }
-
-    private func withFreeTitle(_ title: String, _ send: (String) async throws -> [String: Any]) async throws -> [String: Any] {
-        do {
-            return try await send(title)
-        } catch let taken as TitleTaken {
-            return try await send(taken.freeTitle)
-        }
     }
 
     private func sendDirect(upload: [String: Any], name: String, mime: String, file: URL, size: Int) async throws {
@@ -160,18 +138,16 @@ final class BackupClient {
             (status, data) = try await send(path, method: method, body: body, contentType: contentType)
         }
         if [400, 413, 415, 417].contains(status) { throw BackupError.rejected(Self.serverMessage(data, status: status)) }
-        if status == 409, let free = Self.firstError(data)?["free_title"] as? String, !free.isEmpty {
-            throw TitleTaken(message: Self.serverMessage(data, status: status), freeTitle: free)
-        }
         if status >= 400 { throw BackupError.failed(Self.serverMessage(data, status: status)) }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
     private func send(_ path: String, method: String, body: Data, contentType: String) async throws -> (Int, Data) {
-        guard let url = URL(string: store.site + path) else { throw BackupError.signedOut }
+        let token = store.accessToken
+        guard active, let url = URL(string: site + path) else { throw BackupError.signedOut }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer \(store.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         let (data, response) = try await session.upload(for: request, from: body)
@@ -179,17 +155,19 @@ final class BackupClient {
     }
 
     private func ensureFresh() async throws {
-        if !store.signedIn { throw BackupError.signedOut }
+        if !active { throw BackupError.signedOut }
         if store.expiresAt.timeIntervalSinceNow < 60 { try await refresh() }
     }
 
     private func refresh() async throws {
-        guard let url = URL(string: store.site + "/api/method/frappe.integrations.oauth2.get_token") else { throw BackupError.signedOut }
+        let refreshToken = store.refreshToken
+        guard active, let url = URL(string: site + "/api/method/frappe.integrations.oauth2.get_token") else { throw BackupError.signedOut }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Self.form(["grant_type": "refresh_token", "refresh_token": store.refreshToken, "client_id": store.clientId])
+        request.httpBody = Self.form(["grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": store.clientId])
         let (data, response) = try await session.data(for: request)
+        guard active else { throw BackupError.signedOut }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status >= 500 || status == 429 { throw BackupError.failed("The site is not answering") }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]

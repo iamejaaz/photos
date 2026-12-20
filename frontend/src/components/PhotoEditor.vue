@@ -170,8 +170,7 @@ import LucideX from '~icons/lucide/x'
 
 import { type Photo, getUploadFolder } from '../resources/photos'
 import { originalUrl, thumbnailUrl } from '../resources/media'
-import { markEdited } from '../resources/edit'
-import { addToAlbum } from '../resources/albums'
+import { requestUnlock } from '../vault/session'
 import { uploadFile } from '../resources/drive'
 import { useBackClose } from '../composables/useBackClose'
 import { applyFilter } from '../data/canvasFilter'
@@ -449,14 +448,10 @@ async function save() {
       type: 'image/jpeg',
       lastModified: new Date(props.photo.taken).getTime(),
     })
-    const saved = await uploadFile(file, props.folder || (await getUploadFolder()), () => {})
-    if (saved) await markEdited(saved, props.photo.name).catch(() => {})
-    let added = true
-    if (saved && props.album) await addToAlbum(props.album, [saved]).catch(() => (added = false))
-    if (added) toast.success(__('Saved a copy next to the original'))
-    else toast.error(__("Saved the copy, but couldn't add it to the album"))
+    if (!(await requestUnlock())) return
+    await uploadFile(file, await getUploadFolder(), () => {})
+    toast.success(__('Saved to Encrypted photos'))
     emit('close')
-    if (saved) emit('saved', saved)
   } catch {
     toast.error(__("Couldn't save the copy. Try again."))
   } finally {

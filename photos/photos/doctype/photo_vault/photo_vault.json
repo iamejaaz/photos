@@ -1,0 +1,27 @@
+{
+ "doctype": "DocType",
+ "name": "Photo Vault",
+ "module": "Photos",
+ "autoname": "hash",
+ "engine": "InnoDB",
+ "creation": "2026-12-20 00:00:00.000000",
+ "modified": "2026-12-20 00:00:00.000000",
+ "field_order": ["user", "envelope"],
+ "fields": [
+  {
+   "fieldname": "user",
+   "label": "User",
+   "fieldtype": "Link",
+   "options": "User",
+   "unique": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "envelope",
+   "label": "Wrapped keys",
+   "fieldtype": "Long Text",
+   "reqd": 1
+  }
+ ],
+ "permissions": []
+}

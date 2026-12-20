@@ -1,3 +1,4 @@
+import { visible as vaultVisible } from '../vault/session'
 import { reactive } from 'vue'
 import { toast } from 'frappe-ui'
 
@@ -20,6 +21,7 @@ export function recordError(text: unknown) {
 }
 
 export async function reportProblem() {
+  if (vaultVisible.value) return
   problemReport.page = window.location.pathname + window.location.search
   problemReport.screenshot = null
   if (import.meta.env.VITE_NATIVE) {

@@ -1,6 +1,7 @@
 import BackgroundTasks
 import CryptoKit
 import Foundation
+import ImageIO
 import Network
 import Photos
 import UniformTypeIdentifiers
@@ -9,10 +10,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = BackupEngine()
     static let taskIdentifier = "io.frappe.photos.backup"
     private static let batch = 25
-    private static let lookupBatch = 1000
 
     private let store = BackupStore.shared
-    private lazy var client = BackupClient(store: store)
     private let monitor = NWPathMonitor()
     private var path: NWPath?
     private var task: Task<Void, Never>?
@@ -58,6 +57,10 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         dispatchPrecondition(condition: .onQueue(.main))
         if let task = task { return task }
         guard store.signedIn, store.enabled, permission == "granted" || permission == "partial" else { return nil }
+        guard store.vaultKey != nil else {
+            store.finished("Unlock encrypted photos to resume backup")
+            return nil
+        }
         if !watching {
             watching = true
             PHPhotoLibrary.shared().register(self)
@@ -100,41 +103,54 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     private func run() async {
+        let client = BackupClient(store: store)
+        guard let vault = store.vaultKey, client.active else { return }
         var skipped: String?
         do {
             let folder = try await client.uploadFolder()
             let items = assets()
-            let pending = await skipBackedUp(items.filter { !store.isDone(key($0)) })
+            let pending = items.filter { !store.isDone(key($0)) }
             var done = items.count - pending.count
             store.progress(total: items.count, done: done)
             emit()
             for start in stride(from: 0, to: pending.count, by: Self.batch) {
-                if Task.isCancelled { break }
+                guard !Task.isCancelled, client.active else { return }
                 let slice = Array(pending[start..<min(pending.count, start + Self.batch)])
                 var exported: [(PHAsset, URL, String, String, String)] = []
+                defer { exported.forEach { try? FileManager.default.removeItem(at: $0.1) } }
                 for asset in slice {
-                    if Task.isCancelled { break }
-                    guard let (file, name, mime) = try? await export(asset) else { continue }
+                    guard !Task.isCancelled, client.active else { return }
+                    guard let (file, name, mime) = try? await export(asset) else {
+                        skipped = "Could not read a photo for backup"
+                        continue
+                    }
                     guard let hash = try? sha1(file) else {
+                        skipped = "Could not read a photo for backup"
                         try? FileManager.default.removeItem(at: file)
                         continue
                     }
-                    exported.append((asset, file, name, mime, hash))
+                    exported.append((asset, file, name, mime, VaultPhoto.title(hash, vault)))
                 }
-                defer { exported.forEach { try? FileManager.default.removeItem(at: $0.1) } }
-                let wanted = try await client.missing(exported.map { $0.4 })
-                for (asset, file, name, mime, hash) in exported {
-                    if Task.isCancelled { break }
-                    if wanted.contains(hash) {
+                if exported.isEmpty { continue }
+                var wanted = try await client.missing(exported.map { $0.4 })
+                for (asset, file, name, mime, title) in exported {
+                    guard !Task.isCancelled, client.active else { return }
+                    if wanted.contains(title) {
+                        let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                        defer { try? FileManager.default.removeItem(at: target) }
                         do {
-                            let uploaded = try await client.upload(folder: folder, name: name, mime: mime, file: file, modified: asset.creationDate ?? Date(), sha1: hash)
-                            try await client.mark(file: uploaded, sha1: hash)
+                            try autoreleasepool {
+                                try VaultPhoto.encrypt(file, to: target, name: name, mime: mime, date: asset.creationDate ?? Date(), title: title, key: vault)
+                            }
+                            try await client.upload(folder: folder, name: title, file: target)
+                            wanted.remove(title)
                         } catch BackupError.rejected(let message) {
-                            skipped = "\(name): \(message)"
+                            skipped = message
                             continue
                         }
                     }
-                    store.markDone(key(asset), hash: hash)
+                    guard client.active else { return }
+                    store.markDone(key(asset), hash: title)
                     done += 1
                     store.progress(total: items.count, done: done)
                     emit()
@@ -142,73 +158,32 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             }
             store.finished(skipped)
         } catch {
-            store.finished(error.localizedDescription)
+            if client.active { store.finished(error.localizedDescription) }
         }
         schedule()
     }
 
-    private func skipBackedUp(_ pending: [PHAsset]) async -> [PHAsset] {
-        for start in stride(from: 0, to: pending.count, by: Self.lookupBatch) {
-            let slice = Array(pending[start..<min(pending.count, start + Self.lookupBatch)])
-            let files: [[Any]] = slice.map { asset in
-                guard let (resource, name) = primaryResource(asset) else { return ["", 0] }
-                return [name, size(of: resource)]
-            }
-            guard let found = try? await client.backedUp(files) else { break }
-            for index in found where slice.indices.contains(index) { store.markDone(key(slice[index])) }
-        }
-        return pending.filter { !store.isDone(key($0)) }
-    }
-
     func freeable() async throws -> (assets: [PHAsset], bytes: Int64) {
-        let backedUp = assets().filter { store.isDone(key($0)) }
-        var hashes: [(PHAsset, String)] = []
-        for asset in backedUp {
-            if let hash = store.hashOf(key(asset)) {
-                hashes.append((asset, hash))
-                continue
-            }
-            guard let (file, _, _) = try? await export(asset) else { continue }
-            defer { try? FileManager.default.removeItem(at: file) }
-            guard let hash = try? sha1(file) else { continue }
-            store.markDone(key(asset), hash: hash)
-            hashes.append((asset, hash))
-        }
-        var result: [PHAsset] = []
-        var bytes: Int64 = 0
-        for start in stride(from: 0, to: hashes.count, by: Self.lookupBatch) {
-            let slice = Array(hashes[start..<min(hashes.count, start + Self.lookupBatch)])
-            let missing = try await client.missing(slice.map { $0.1 })
-            for (asset, hash) in slice where !missing.contains(hash) {
-                result.append(asset)
-                bytes += primaryResource(asset).map { size(of: $0.0) } ?? 0
-            }
-        }
-        return (result, bytes)
+        ([], 0)
     }
 
     private func primaryResource(_ asset: PHAsset) -> (PHAssetResource, String)? {
         let resources = PHAssetResource.assetResources(for: asset)
-        let preferred: [PHAssetResourceType] = asset.mediaType == .video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo]
-        guard let resource = preferred.lazy.compactMap({ type in resources.first { $0.type == type } }).first ?? resources.first else {
+        let preferred: [PHAssetResourceType] = [.fullSizePhoto, .photo]
+        guard let resource = preferred.lazy.compactMap({ type in resources.first { $0.type == type } }).first else {
             return nil
         }
-        let name = resources.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? resource.originalFilename
-        return (resource, name)
-    }
-
-    private func size(of resource: PHAssetResource) -> Int64 {
-        (resource.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
+        return (resource, resource.originalFilename)
     }
 
     func assets() -> [PHAsset] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        if !store.includeVideos { options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue) }
+        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         let result = PHAsset.fetchAssets(with: options)
         var assets: [PHAsset] = []
         result.enumerateObjects { asset, _, _ in
-            if asset.mediaType == .image || asset.mediaType == .video { assets.append(asset) }
+            assets.append(asset)
         }
         return assets
     }
@@ -219,12 +194,15 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private func export(_ asset: PHAsset) async throws -> (URL, String, String) {
         guard let (resource, name) = primaryResource(asset) else { throw BackupError.failed("The photo could not be read") }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + name)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             PHAssetResourceManager.default().writeData(for: resource, toFile: file, options: options) { error in
-                if let error = error { continuation.resume(throwing: error) } else { continuation.resume() }
+                if let error = error {
+                    try? FileManager.default.removeItem(at: file)
+                    continuation.resume(throwing: error)
+                } else { continuation.resume() }
             }
         }
         let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
@@ -247,5 +225,46 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private func emit() {
         DispatchQueue.main.async { self.onStatus?() }
+    }
+}
+
+enum VaultPhoto {
+    static func title(_ hash: String, _ key: SymmetricKey) -> String {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(("PHE1:dedup:" + hash).utf8), using: key)
+        return mac.map { String(format: "%02x", $0) }.joined() + ".penc"
+    }
+
+    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey) throws {
+        let jpeg = NSMutableData()
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 480,
+        ]
+        guard mime.hasPrefix("image/"), let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let destination = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else {
+            throw BackupError.rejected("Cannot create the encrypted photo thumbnail")
+        }
+        CGImageDestinationAddImage(destination, thumb, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw BackupError.rejected("Cannot encode the photo thumbnail") }
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        let metadata = try JSONSerialization.data(withJSONObject: [
+            "name": name, "mime": mime, "date": Int64(date.timeIntervalSince1970 * 1000),
+            "size": bytes.count, "thumb": jpeg.base64EncodedString(),
+        ])
+        guard let preview = try AES.GCM.seal(metadata, using: key, authenticating: Data(("PHE1:preview:" + title).utf8)).combined,
+              preview.count <= 524288,
+              let original = try AES.GCM.seal(bytes, using: key, authenticating: Data(("PHE1:original:" + title).utf8)).combined else {
+            throw BackupError.rejected("Cannot encrypt this photo")
+        }
+        var header = Data("PHE1".utf8)
+        withUnsafeBytes(of: UInt32(preview.count).bigEndian) { header.append(contentsOf: $0) }
+        header.append(preview)
+        try header.write(to: target)
+        let output = try FileHandle(forWritingTo: target)
+        defer { try? output.close() }
+        try output.seekToEnd()
+        try output.write(contentsOf: original)
     }
 }

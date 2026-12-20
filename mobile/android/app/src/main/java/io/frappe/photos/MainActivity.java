@@ -71,13 +71,15 @@ public class MainActivity extends BridgeActivity {
             if (list != null) uris.addAll(list);
         }
         if (uris.isEmpty()) return;
-        if (!new BackupStore(this).signedIn()) {
+        BackupStore store = new BackupStore(this);
+        String account = store.account();
+        if (!store.signedIn()) {
             Toast.makeText(this, R.string.share_sign_in_first, Toast.LENGTH_LONG).show();
             return;
         }
         setIntent(new Intent());
         SHARES.execute(() -> {
-            int queued = SharedItems.copy(this, uris);
+            int queued = SharedItems.copy(this, account, uris);
             if (queued == 0) return;
             BackupScheduler.runNow(this);
             PhotosShellPlugin.announceShared(queued);

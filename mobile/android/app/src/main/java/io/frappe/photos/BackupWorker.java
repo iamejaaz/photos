@@ -14,7 +14,6 @@ import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -31,9 +30,7 @@ import java.nio.channels.FileChannel;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -50,7 +47,7 @@ public class BackupWorker extends Worker {
     private static final int BATCH = 25;
     private static final int MAX_DROPS_IN_ROW = 3;
     private static final int PARALLEL = 3;
-    private static final int LOOKUP_BATCH = 1000;
+    private byte[] key;
     static volatile boolean running;
     private static final ReentrantLock LOCK = new ReentrantLock();
     private volatile String skipped;
@@ -82,6 +79,11 @@ public class BackupWorker extends Worker {
         running = true;
         PhotosBackupPlugin.emit(getApplicationContext());
         try {
+            if (client.vaultKey.isEmpty()) {
+                store.finished("Unlock encrypted photos to start backup");
+                return Result.success();
+            }
+            key = android.util.Base64.decode(client.vaultKey, android.util.Base64.NO_WRAP);
             String folder = client.uploadFolder();
             uploadShared(folder);
             if (store.enabled() && hasPermission(getApplicationContext())) backupGallery(folder);
@@ -103,31 +105,48 @@ public class BackupWorker extends Worker {
     }
 
     private void uploadShared(String folder) throws IOException {
-        for (File file : SharedItems.list(getApplicationContext())) {
+        for (File file : SharedItems.list(getApplicationContext(), client.account)) {
             if (isStopped()) return;
             String name = SharedItems.originalName(file);
             String mime = mimeOf(name);
-            String sha1 = sha1(new FileInputStream(file));
-            JSONArray missing = client.missing(new JSONArray().put(sha1));
-            if (missing != null && missing.length() > 0) {
+            if (!mime.startsWith("image/")) {
+                skipped = "Only still photos can be backed up";
+                continue;
+            }
+            String filename = VaultPhoto.filename(key, sha1(new FileInputStream(file)));
+            if (client.missing(new JSONArray().put(filename)).length() > 0) {
                 try {
-                    String uploaded = client.upload(folder, name, mime, file.length(), file.lastModified(), sha1, (offset, length) -> readFile(file, offset, length));
-                    if (uploaded != null) client.mark(uploaded, sha1);
+                    uploadPhoto(folder, filename, () -> new FileInputStream(file), name, mime, file.length(), file.lastModified());
                 } catch (BackupClient.Rejected e) {
                     skipped = name + ": " + e.getMessage();
+                    continue;
                 }
             }
             file.delete();
         }
     }
 
+    private void uploadPhoto(String folder, String filename, VaultPhoto.Source source, String name, String mime,
+                             long size, long modified) throws IOException {
+        client.checkAccount();
+        File file = File.createTempFile("vault", ".penc", getApplicationContext().getCacheDir());
+        try {
+            try {
+                VaultPhoto.encrypt(file, key, filename, source, name, mime, size, modified);
+            } catch (IOException | RuntimeException e) {
+                throw new BackupClient.Rejected("Could not encrypt this photo");
+            }
+            client.upload(folder, filename, file.length(), (offset, length) -> readFile(file, offset, length));
+        } finally {
+            file.delete();
+        }
+    }
+
     private void backupGallery(String folder) throws IOException {
         List<Item> items = new ArrayList<>(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
-        if (store.includeVideos()) items.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
         items.sort((a, b) -> Long.compare(b.modified, a.modified));
-        List<Item> unchecked = new ArrayList<>();
-        for (Item item : items) if (!store.isDone(item.key)) unchecked.add(item);
-        List<Item> pending = skipBackedUp(unchecked);
+        List<Item> pending = new ArrayList<>();
+        for (Item item : items) if (!store.isDone(item.key)) pending.add(item);
         AtomicInteger done = new AtomicInteger(items.size() - pending.size());
         AtomicInteger dropsInRow = new AtomicInteger();
         AtomicReference<IOException> fatal = new AtomicReference<>();
@@ -141,7 +160,14 @@ public class BackupWorker extends Worker {
                 if (isStopped()) return;
                 List<Item> batch = pending.subList(start, Math.min(pending.size(), start + BATCH));
                 List<Callable<String>> hashing = new ArrayList<>();
-                for (Item item : batch) hashing.add(() -> hashOf(item));
+                for (Item item : batch) hashing.add(() -> {
+                    String hash = hashOf(item);
+                    if (hash == null) {
+                        skipped = "Could not read a photo";
+                        return null;
+                    }
+                    return VaultPhoto.filename(key, hash);
+                });
                 List<String> hashes = results(pool.invokeAll(hashing));
                 JSONArray request = new JSONArray();
                 for (String hash : hashes) if (hash != null) request.put(hash);
@@ -157,8 +183,11 @@ public class BackupWorker extends Worker {
                         if (isStopped() || fatal.get() != null) return null;
                         if (wanted.contains(hash)) {
                             try {
-                                String uploaded = client.upload(folder, item.name, item.mime, item.size, item.modified, hash, (offset, length) -> readUri(item.uri, offset, length));
-                                if (uploaded != null) client.mark(uploaded, hash);
+                                uploadPhoto(folder, hash, () -> {
+                                    InputStream stream = getApplicationContext().getContentResolver().openInputStream(item.uri);
+                                    if (stream == null) throw new IOException("Could not read photo");
+                                    return stream;
+                                }, item.name, item.mime, item.size, item.modified);
                                 dropsInRow.set(0);
                             } catch (BackupClient.Rejected e) {
                                 skipped = item.name + ": " + e.getMessage();
@@ -172,7 +201,10 @@ public class BackupWorker extends Worker {
                                 return null;
                             }
                         }
-                        store.markDone(item.key, hash);
+                        synchronized (BackupStore.class) {
+                            client.checkAccount();
+                            store.markDone(item.key, hash);
+                        }
                         int now = done.incrementAndGet();
                         store.progress(items.size(), now);
                         PhotosBackupPlugin.emit(getApplicationContext());
@@ -188,28 +220,6 @@ public class BackupWorker extends Worker {
         } finally {
             pool.shutdownNow();
         }
-    }
-
-    private List<Item> skipBackedUp(List<Item> items) throws IOException {
-        List<Item> unknown = new ArrayList<>();
-        for (int start = 0; start < items.size(); start += LOOKUP_BATCH) {
-            List<Item> batch = items.subList(start, Math.min(items.size(), start + LOOKUP_BATCH));
-            JSONArray request = new JSONArray();
-            for (Item item : batch) request.put(new JSONArray().put(item.name).put(item.size));
-            Set<Integer> found = new HashSet<>();
-            try {
-                JSONArray answer = client.backedUp(request);
-                for (int i = 0; answer != null && i < answer.length(); i++) found.add(answer.optInt(i));
-            } catch (BackupClient.Refused e) {
-                unknown.addAll(items.subList(start, items.size()));
-                return unknown;
-            }
-            for (int i = 0; i < batch.size(); i++) {
-                if (found.contains(i)) store.markDone(batch.get(i).key, null);
-                else unknown.add(batch.get(i));
-            }
-        }
-        return unknown;
     }
 
     private static <T> List<T> results(List<Future<T>> futures) throws IOException, InterruptedException {
@@ -246,8 +256,10 @@ public class BackupWorker extends Worker {
                 long taken = cursor.getLong(5);
                 String name = cursor.getString(1);
                 String mime = cursor.getString(2);
+                if (mime == null || !mime.startsWith("image/")) mime = name == null ? "image/jpeg" : mimeOf(name);
+                if (!mime.startsWith("image/")) mime = "image/jpeg";
                 items.add(new Item(ContentUris.withAppendedId(collection, id), kind + ":" + id + ":" + size + ":" + modified,
-                    name == null ? kind + "-" + id : name, mime == null ? "application/octet-stream" : mime, size,
+                    name == null ? kind + "-" + id : name, mime, size,
                     taken > 0 ? taken : modified * 1000));
             }
         }
@@ -271,18 +283,9 @@ public class BackupWorker extends Worker {
             byte[] buffer = new byte[256 * 1024];
             int read;
             while ((read = stream.read(buffer)) > 0) digest.update(buffer, 0, read);
-            StringBuilder hex = new StringBuilder();
-            for (byte b : digest.digest()) hex.append(String.format("%02x", b));
-            return hex.toString();
+            return VaultPhoto.hex(digest.digest());
         } catch (NoSuchAlgorithmException e) {
             throw new IOException(e);
-        }
-    }
-
-    private byte[] readUri(Uri uri, long offset, int length) throws IOException {
-        try (ParcelFileDescriptor descriptor = getApplicationContext().getContentResolver().openFileDescriptor(uri, "r")) {
-            if (descriptor == null) throw new IOException("The photo could not be read");
-            return readChannel(new FileInputStream(descriptor.getFileDescriptor()).getChannel(), offset, length);
         }
     }
 
@@ -295,7 +298,7 @@ public class BackupWorker extends Worker {
     private static byte[] readChannel(FileChannel channel, long offset, int length) throws IOException {
         ByteBuffer buffer = ByteBuffer.allocate(length);
         channel.position(offset);
-        while (buffer.hasRemaining()) if (channel.read(buffer) < 0) break;
+        while (buffer.hasRemaining()) if (channel.read(buffer) < 0) throw new IOException("Truncated encrypted photo");
         return buffer.array();
     }
 
