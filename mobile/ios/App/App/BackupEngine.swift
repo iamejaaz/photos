@@ -7,6 +7,7 @@ import Network
 import Photos
 import Sodium
 import UniformTypeIdentifiers
+import UIKit
 
 final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = BackupEngine()
@@ -20,6 +21,9 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private var watching = false
     private var changed: DispatchWorkItem?
     private var changedWhileRunning = false
+    private var backgrounded = true
+    private var extensionID = UIBackgroundTaskIdentifier.invalid
+    private var deadline: DispatchWorkItem?
     var onStatus: (() -> Void)?
 
     var running: Bool { task != nil }
@@ -34,7 +38,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: .main) { task in
             guard let task = task as? BGProcessingTask else { return task.setTaskCompleted(success: false) }
             self.schedule()
-            let run = self.start()
+            let run = self.start(scheduled: true)
             task.expirationHandler = { run?.cancel() }
             Task {
                 await run?.value
@@ -54,10 +58,50 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         try? BGTaskScheduler.shared.submit(request)
     }
 
+    // UIKit grants a short extension to an in-flight foreground backup. Scheduled
+    // processing has its own expiration handler and can run for much longer.
+    @MainActor func enteredBackground() {
+        backgrounded = true
+        guard let run = task, extensionID == .invalid else { return }
+        let app = UIApplication.shared
+        extensionID = app.beginBackgroundTask(withName: "Photos backup") {
+            guard self.extensionID != .invalid else { return }
+            run.cancel()
+            self.endExtension()
+        }
+        guard extensionID != .invalid else { run.cancel(); return }
+        checkDeadline(run)
+    }
+
+    // UIKit may report unlimited time during the transition. Recheck until
+    // the budget is finite and leave seven seconds to remove staged files.
+    @MainActor private func checkDeadline(_ run: Task<Void, Never>) {
+        let seconds = UIApplication.shared.backgroundTimeRemaining
+        guard seconds > 7 else { run.cancel(); return }
+        let cutoff = DispatchWorkItem { self.checkDeadline(run) }
+        deadline = cutoff
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(5, seconds - 7), execute: cutoff)
+    }
+
+    @MainActor private func endExtension() {
+        deadline?.cancel()
+        deadline = nil
+        guard extensionID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(extensionID)
+        extensionID = .invalid
+    }
+
+    @MainActor func enteredForeground() {
+        backgrounded = false
+        endExtension()
+        if task?.isCancelled == true { changedWhileRunning = true }
+    }
+
     @discardableResult
-    func start() -> Task<Void, Never>? {
+    func start(scheduled: Bool = false) -> Task<Void, Never>? {
         dispatchPrecondition(condition: .onQueue(.main))
         if let task = task { return task }
+        guard scheduled || !backgrounded else { return nil }
         guard store.signedIn, store.enabled, permission == "granted" || permission == "partial" else { return nil }
         guard store.vaultKey != nil else {
             store.finished("Unlock Photos to resume backup")
@@ -68,14 +112,16 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             PHPhotoLibrary.shared().register(self)
         }
         if store.wifiOnly, path?.isExpensive == true { return nil }
+        if !scheduled { schedule() }
         let run = Task {
             await self.run()
             await MainActor.run {
+                self.endExtension()
                 self.task = nil
                 self.onStatus?()
                 if self.changedWhileRunning {
                     self.changedWhileRunning = false
-                    self.start()
+                    if !self.backgrounded { self.start() }
                 }
             }
         }
@@ -88,6 +134,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         DispatchQueue.main.async {
             self.changed?.cancel()
             let work = DispatchWorkItem {
+                guard !self.backgrounded else { return }
                 if self.task == nil { self.start() } else { self.changedWhileRunning = true }
             }
             self.changed = work
@@ -121,8 +168,12 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
             defer { try? manager.removeItem(at: staging) }
             let folder = try await client.uploadFolder()
+            try Task.checkCancellation()
             let items = assets()
-            let pending = items.filter { !store.isDone(key($0)) }
+            let pending = try items.filter {
+                try Task.checkCancellation()
+                return !store.isDone(key($0))
+            }
             var done = items.count - pending.count
             try client.ifActive { store.progress(total: items.count, done: done) }
             emit()
@@ -158,11 +209,9 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                         if wanted.contains(title) {
                             let target = staging.appendingPathComponent(UUID().uuidString)
                             defer { try? manager.removeItem(at: target) }
-                            try autoreleasepool {
-                                try VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
-                                    date: asset.creationDate ?? Date(), title: title, key: vault,
-                                    width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
-                            }
+                            try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
+                                date: asset.creationDate ?? Date(), title: title, key: vault,
+                                width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
                             try manager.removeItem(at: file)
                             try await client.confirm(folder: folder, name: title, size: size, upload: target)
                             wanted.remove(title)
@@ -184,7 +233,6 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         } catch {
             if client.active { store.finished("Backup paused. Check your connection and available space.") }
         }
-        schedule()
     }
 
     private func primaryResource(_ asset: PHAsset) -> (PHAssetResource, String)? {
@@ -203,7 +251,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         options.predicate = NSPredicate(format: "mediaType IN %@", types.map { $0.rawValue })
         let result = PHAsset.fetchAssets(with: options)
         var assets: [PHAsset] = []
-        result.enumerateObjects { asset, _, _ in
+        result.enumerateObjects { asset, _, stop in
+            if Task.isCancelled { stop.pointee = true; return }
             assets.append(asset)
         }
         return assets
@@ -219,13 +268,26 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         let file = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            PHAssetResourceManager.default().writeData(for: resource, toFile: file, options: options) { error in
-                if let error = error {
-                    try? FileManager.default.removeItem(at: file)
-                    continuation.resume(throwing: error)
-                } else { continuation.resume() }
+        let manager = PHAssetResourceManager.default()
+        guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
+            throw BackupError.failed("Cannot stage photo")
+        }
+        do {
+            let output = try FileHandle(forWritingTo: file)
+            // PhotoKit delivers serial chunks. Write each before the callback returns.
+            try await VaultPhoto.request { (finish: @escaping (Result<Void, Error>) -> Void) in
+                let id = manager.requestData(for: resource, options: options) { bytes in
+                    do { try output.write(contentsOf: bytes) }
+                    catch { finish(.failure(error)) }
+                } completionHandler: { error in
+                    if let error { finish(.failure(error)) }
+                    else { finish(Result { try output.close() }) }
+                }
+                return { manager.cancelDataRequest(id) }
             }
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
         }
         let mime = UTType(resource.uniformTypeIdentifier)?.preferredMIMEType
             ?? UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType
@@ -350,16 +412,38 @@ enum VaultPhoto {
         return true
     }
 
-    private static func thumbnail(_ file: URL, video: Bool) throws -> String {
+    // A cancelled task must not wait for a late PhotoKit or AVFoundation callback.
+    static func request<T>(_ start: (@escaping (Result<T, Error>) -> Void) -> @Sendable () -> Void) async throws -> T {
+        try Task.checkCancellation()
+        let result = AsyncThrowingStream<T, Error> { stream in
+            let cancel = start { value in
+                stream.yield(with: value)
+                stream.finish()
+            }
+            stream.onTermination = { reason in
+                if case .finished(nil) = reason { return }
+                cancel()
+            }
+        }
+        var iterator = result.makeAsyncIterator()
+        guard let value = try await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        return value
+    }
+
+    private static func thumbnail(_ file: URL, video: Bool) async throws -> String {
         let image: CGImage
         if video {
             let frames = AVAssetImageGenerator(asset: AVURLAsset(url: file))
             frames.appliesPreferredTrackTransform = true
             frames.maximumSize = CGSize(width: 480, height: 480)
-            guard let frame = try? frames.copyCGImage(at: .zero, actualTime: nil) else {
-                throw BackupError.rejected("Cannot read a video frame")
+            image = try await request { finish in
+                frames.generateCGImagesAsynchronously(forTimes: [NSValue(time: .zero)]) { _, frame, _, _, _ in
+                    if let frame { finish(.success(frame)) }
+                    else { finish(.failure(BackupError.rejected("Cannot read a video frame"))) }
+                }
+                return { frames.cancelAllCGImageGeneration() }
             }
-            image = frame
         } else {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -381,7 +465,8 @@ enum VaultPhoto {
         return jpeg.base64EncodedString()
     }
 
-    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double) throws {
+    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double) async throws {
+        try Task.checkCancellation()
         let video = mime.hasPrefix("video/")
         let input = try FileHandle(forReadingFrom: file)
         defer { try? input.close() }
@@ -390,7 +475,7 @@ enum VaultPhoto {
         guard formats.contains(mime), size > 0, size <= 9_007_199_254_740_991 else {
             throw BackupError.rejected("Unsupported media")
         }
-        let previewData = Preview(name: name, mime: mime, thumb: try thumbnail(file, video: video),
+        let previewData = Preview(name: name, mime: mime, thumb: try await thumbnail(file, video: video),
                                   size: Int(size), width: width, height: height,
                                   date: Int(date.timeIntervalSince1970 * 1000), duration: video ? duration : 0)
         guard validPreview(previewData, size: Int(size)) else { throw BackupError.rejected("Invalid preview metadata") }

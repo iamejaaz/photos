@@ -64,6 +64,23 @@ final class FixtureSession {
 
 @main struct TestConfirmation {
     static func main() async throws {
+        // A stalled media request must release the backup even without a callback.
+        let (events, signal) = AsyncStream.makeStream(of: String.self)
+        let blocked = Task<Void, Error> {
+            try await VaultPhoto.request { _ in
+                signal.yield("started")
+                return { signal.yield("cancelled"); signal.finish() }
+            }
+        }
+        var event = events.makeAsyncIterator()
+        let first = await event.next()
+        precondition(first == "started")
+        blocked.cancel()
+        do { try await blocked.value; fatalError("Cancelled export succeeded") }
+        catch is CancellationError {}
+        let last = await event.next()
+        precondition(last == "cancelled")
+
         let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
         let cases = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
         for (index, row) in cases.enumerated() {
@@ -80,7 +97,7 @@ final class FixtureSession {
         bytes.append(Data(repeating: 7, count: 4194304))
         try bytes.write(to: source)
         fixture.title = try VaultPhoto.title(VaultPhoto.digest(source), key)
-        try VaultPhoto.encrypt(source, to: target, name: "photo.png", mime: "image/png", date: Date(),
+        try await VaultPhoto.encrypt(source, to: target, name: "photo.png", mime: "image/png", date: Date(),
             title: fixture.title, key: key, width: 1, height: 1, duration: 0)
         let original = try Data(contentsOf: target)
         let size = bytes.count

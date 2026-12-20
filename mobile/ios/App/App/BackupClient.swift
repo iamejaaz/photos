@@ -186,6 +186,7 @@ final class BackupClient {
             defer { try? handle.close() }
             var offset = 0
             while offset < size {
+                try Task.checkCancellation()
                 try handle.seek(toOffset: UInt64(offset))
                 guard let chunk = try handle.read(upToCount: min(Self.chunkSize, size - offset)), !chunk.isEmpty else { throw BackupError.failed("Upload interrupted") }
                 let reply = try Self.data(try await call(path + "/chunk?offset=\(offset)", method: "PUT", body: chunk, contentType: "application/octet-stream"))
