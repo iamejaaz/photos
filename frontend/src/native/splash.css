@@ -1,0 +1,63 @@
+.photos-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: #fff;
+}
+
+[data-theme='dark'] .photos-launch {
+  background: #171717;
+}
+
+.photos-launch svg {
+  width: 88px;
+  height: 88px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .photos-launch svg {
+    --rally: 1.4s;
+  }
+
+  /* Separate horizontal travel from the rise and fall between the two peaks. */
+  .photos-launch g > g {
+    animation: photos-pass var(--rally) linear -180ms infinite;
+  }
+
+  .photos-launch circle {
+    animation: photos-bounce var(--rally) ease-in-out -180ms infinite;
+  }
+
+  .photos-launch path {
+    transform-origin: 22px 30.4px;
+    animation: photos-catch var(--rally) ease-in-out -180ms infinite;
+  }
+
+  .photos-launch path:first-of-type {
+    animation-delay: calc(-180ms - var(--rally) / 2);
+  }
+}
+
+@keyframes photos-pass {
+  0%, 5%, 95%, 100% { transform: translateX(0.25px); }
+  45%, 55% { transform: translateX(-8.5px); }
+}
+
+@keyframes photos-bounce {
+  0%, 100% { transform: translateY(4.65px); }
+  5% { transform: translateY(2.55px); animation-timing-function: ease-out; }
+  28%, 72% { transform: translateY(-2.25px); animation-timing-function: ease-in; }
+  45% { transform: translateY(0.95px); }
+  50% { transform: translateY(2.9px); }
+  55% { transform: translateY(0.1px); animation-timing-function: ease-out; }
+  95% { transform: translateY(3.2px); }
+}
+
+@keyframes photos-catch {
+  0%, 100% { transform: scaleY(0.78); }
+  5% { transform: scaleY(1.1); }
+  14%, 95% { transform: scaleY(1); }
+}
