@@ -18,35 +18,46 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Only the sun and landscape move inside the original 44 × 44 mark. */
+  .photos-launch svg {
+    --rally: 1.4s;
+  }
+
+  /* Separate horizontal travel from the rise and fall between the two peaks. */
+  .photos-launch g > g {
+    animation: photos-pass var(--rally) linear -180ms infinite;
+  }
+
   .photos-launch circle {
-    transform-origin: 27.5px 18px;
-    animation: photos-sunrise 900ms ease-in-out;
+    animation: photos-bounce var(--rally) ease-in-out -180ms infinite;
   }
 
   .photos-launch path {
     transform-origin: 22px 30.4px;
-    animation: photos-mountains 760ms ease-in-out;
+    animation: photos-catch var(--rally) ease-in-out -180ms infinite;
+  }
+
+  .photos-launch path:first-of-type {
+    animation-delay: calc(-180ms - var(--rally) / 2);
   }
 }
 
-@keyframes photos-sunrise {
-  32% {
-    transform: translate(-6px, 10px) scale(0.45);
-  }
-  46% {
-    transform: translate(-9px, 10px) scale(0.45);
-  }
-  78% {
-    transform: translate(-2px, -1px);
-  }
+@keyframes photos-pass {
+  0%, 5%, 95%, 100% { transform: translateX(0.25px); }
+  45%, 55% { transform: translateX(-8.5px); }
 }
 
-@keyframes photos-mountains {
-  34% {
-    transform: translateX(2px) scale(0.8, 0.5);
-  }
-  76% {
-    transform: scaleY(1.15);
-  }
+@keyframes photos-bounce {
+  0%, 100% { transform: translateY(4.65px); }
+  5% { transform: translateY(2.55px); animation-timing-function: ease-out; }
+  28%, 72% { transform: translateY(-2.25px); animation-timing-function: ease-in; }
+  45% { transform: translateY(0.95px); }
+  50% { transform: translateY(2.9px); }
+  55% { transform: translateY(0.1px); animation-timing-function: ease-out; }
+  95% { transform: translateY(3.2px); }
+}
+
+@keyframes photos-catch {
+  0%, 100% { transform: scaleY(0.78); }
+  5% { transform: scaleY(1.1); }
+  14%, 95% { transform: scaleY(1); }
 }
