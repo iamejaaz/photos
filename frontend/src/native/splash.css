@@ -1,0 +1,71 @@
+.photos-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: #fff;
+}
+
+[data-theme='dark'] .photos-launch {
+  background: #171717;
+}
+
+.photos-launch span,
+.photos-launch::before,
+.photos-launch::after {
+  content: '';
+  grid-area: 1 / 1;
+  width: 88px;
+  height: 88px;
+  border-radius: 28%;
+}
+
+.photos-launch span {
+  z-index: 1;
+  background: url('../assets/photos.svg?inline') center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .photos-launch::before,
+  .photos-launch::after {
+    background: #ffbb55;
+    transform-origin: 50% 90%;
+    animation: photos-fan 640ms cubic-bezier(0.2, 0.85, 0.25, 1.25) both;
+  }
+
+  .photos-launch::before {
+    --tilt: -16deg;
+    --shift: -18px;
+  }
+
+  .photos-launch::after {
+    --tilt: 16deg;
+    --shift: 18px;
+    background: #9c8af8;
+    animation-delay: 55ms;
+  }
+
+  .photos-launch span {
+    animation: photos-lift 640ms ease-in-out both;
+  }
+}
+
+@keyframes photos-fan {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: translate(var(--shift), -16px) rotate(var(--tilt)) scale(0.9);
+  }
+}
+
+@keyframes photos-lift {
+  45% {
+    transform: translateY(-7px) scale(1.05);
+  }
+  to {
+    transform: translateY(4px);
+  }
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Center an 88dp Photos mark in Android's 288dp splash icon canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="144" android:viewportHeight="144">
+    <group android:translateX="50" android:translateY="50">
+        <path android:fillColor="#E8613C"
+            android:pathData="M12.375,0 H31.625 A12.375,12.375 0,0 1,44 12.375 V31.625 A12.375,12.375 0,0 1,31.625 44 H12.375 A12.375,12.375 0,0 1,0 31.625 V12.375 A12.375,12.375 0,0 1,12.375 0 Z"/>
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="3.12"
+            android:pathData="M12.5,11 H31.5 A3.5,3.5 0,0 1,35 14.5 V29.5 A3.5,3.5 0,0 1,31.5 33 H12.5 A3.5,3.5 0,0 1,9 29.5 V14.5 A3.5,3.5 0,0 1,12.5 11 Z"/>
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M24.9,18 a2.6,2.6 0,1 0,5.2 0 a2.6,2.6 0,1 0,-5.2 0 M10.6,30.4 l7.2,-8.3 a1.6,1.6 0,0 1,2.4 0 l4.1,4.6 2.3,-2.4 a1.6,1.6 0,0 1,2.3 0 l4.6,4.9 v1.2 H10.6 Z"/>
+    </group>
+</vector>
