@@ -116,7 +116,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   const photo = page.locator('img[alt="Legacy-edited.jpg"][src^="blob:"]')
   await photo.waitFor()
   assert.ok(refreshed)
-  assert.equal(packet.subarray(0, 4).toString(), 'PHE2')
+  assert.equal(packet.subarray(0, 4).toString(), 'PHS1')
   assert.match(copy.file_name, /^[a-f0-9]{64}\.penc$/)
   assert.equal(await photo.evaluate((i) => i.naturalWidth), 384)
   const original = async (image) => image.evaluate(async (i) => {

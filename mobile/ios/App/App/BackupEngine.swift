@@ -5,6 +5,7 @@ import Foundation
 import ImageIO
 import Network
 import Photos
+import Sodium
 import UniformTypeIdentifiers
 
 final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
@@ -258,19 +259,24 @@ enum VaultPhoto {
     }
 
     static func title(_ hash: String, _ key: SymmetricKey) -> String {
-        let mac = HMAC<SHA256>.authenticationCode(for: Data(("PHE2:dedup:" + hash).utf8), using: key)
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(("PHS1:dedup:" + hash).utf8), using: key)
         return mac.map { String(format: "%02x", $0) }.joined() + ".penc"
     }
 
-    private static func seal(_ data: Data, key: SymmetricKey, context: String) throws -> Data {
-        guard let packet = try AES.GCM.seal(data, using: key, authenticating: Data(("PHE2:" + context).utf8)).combined else {
+    private typealias Stream = SecretStream.XChaCha20Poly1305
+    private static let stream = Sodium().secretStream.xchacha20poly1305
+    private static let aead = Sodium().aead.xchacha20poly1305ietf
+    private static let wrappedSize = aead.NonceBytes + Stream.KeyBytes + aead.ABytes
+
+    private static func seal(_ data: [UInt8], key: [UInt8], context: String) throws -> Data {
+        guard let packet: [UInt8] = aead.encrypt(message: data, secretKey: key, additionalData: Array(("PHS1:" + context).utf8)) else {
             throw BackupError.rejected("Cannot encrypt media")
         }
-        return packet
+        return Data(packet)
     }
 
     static func maximumLength(_ size: Int) -> Int64 {
-        Int64(size + 8 + 524288 + 28 * ((size + block - 1) / block))
+        Int64(size + 8 + 524288 + Stream.HeaderBytes + Stream.ABytes * ((size + block - 1) / block))
     }
 
     static func verify(_ file: URL, title: String, size: Int, key: SymmetricKey) throws {
@@ -281,30 +287,40 @@ enum VaultPhoto {
             guard let bytes = try handle.read(upToCount: count), bytes.count == count else { throw failure }
             return bytes
         }
-        func open(_ packet: Data, _ key: SymmetricKey, _ context: String) throws -> Data {
-            try AES.GCM.open(AES.GCM.SealedBox(combined: packet), using: key, authenticating: Data(("PHE2:" + context).utf8))
+        func open(_ packet: Data, _ key: [UInt8], _ context: String) throws -> [UInt8] {
+            guard let bytes = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet), secretKey: key,
+                                           additionalData: Array(("PHS1:" + context).utf8)) else { throw failure }
+            return bytes
         }
         try Task.checkCancellation()
         let id = String(title.dropLast(5))
-        guard size > 0, try read(4) == Data("PHE2".utf8) else { throw failure }
+        guard size > 0, try read(4) == Data("PHS1".utf8) else { throw failure }
         let length = try read(4).reduce(0) { $0 * 256 + Int($1) }
-        guard (152...524288).contains(length), try read(64) == Data(id.utf8) else { throw failure }
-        let fileKey = try SymmetricKey(data: open(read(60), key, "key:" + id))
-        let preview = try open(read(length - 124), fileKey, "preview:" + id)
-        guard validPreview(preview, size: size) else { throw failure }
-        let checksum = try hashChunks(id: id, size: size) { length, context in
-            try open(read(length + 28), fileKey, context)
+        let prefix = 64 + wrappedSize
+        guard length > prefix + aead.NonceBytes + aead.ABytes, length <= 524288,
+              try read(64) == Data(id.utf8) else { throw failure }
+        var master = key.withUnsafeBytes { Array($0) }
+        defer { Sodium().utils.zero(&master) }
+        var fileKey = try open(read(wrappedSize), master, "key:" + id)
+        defer { Sodium().utils.zero(&fileKey) }
+        let preview = try open(read(length - prefix), fileKey, "preview:" + id)
+        guard validPreview(Data(preview), size: size),
+              let reader = stream.initPull(secretKey: fileKey, header: Array(try read(Stream.HeaderBytes))) else { throw failure }
+        let checksum = try hashChunks(size: size) { length, expected in
+            guard let (bytes, tag) = reader.pull(cipherText: Array(try read(length + Stream.ABytes))),
+                  tag == expected else { throw failure }
+            return Data(bytes)
         }
         guard try handle.read(upToCount: 1)?.isEmpty != false, Self.title(checksum, key) == title else { throw failure }
     }
 
-    private static func hashChunks(id: String, size: Int, process: (Int, String) throws -> Data) throws -> String {
+    private static func hashChunks(size: Int, process: (Int, Stream.Tag) throws -> Data) throws -> String {
         var hash = SHA256()
         for offset in stride(from: 0, to: size, by: block) {
             try Task.checkCancellation()
             try autoreleasepool {
-                let context = "chunk:\(id):\(offset / block):\(size)"
-                hash.update(data: try process(min(block, size - offset), context))
+                let count = min(block, size - offset)
+                hash.update(data: try process(count, offset + count == size ? .FINAL : .MESSAGE))
             }
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
@@ -380,21 +396,31 @@ enum VaultPhoto {
         guard validPreview(previewData, size: Int(size)) else { throw BackupError.rejected("Invalid preview metadata") }
         let metadata = try JSONEncoder().encode(previewData)
         let id = String(title.dropLast(5))
-        let fileKey = SymmetricKey(size: .bits256)
+        var master = key.withUnsafeBytes { Array($0) }
+        var fileKey = aead.key()
+        defer {
+            Sodium().utils.zero(&master)
+            Sodium().utils.zero(&fileKey)
+        }
+        guard let writer = stream.initPush(secretKey: fileKey) else {
+            throw BackupError.rejected("Cannot encrypt media")
+        }
         var preview = Data(id.utf8)
-        try preview.append(seal(fileKey.withUnsafeBytes { Data($0) }, key: key, context: "key:" + id))
-        try preview.append(seal(metadata, key: fileKey, context: "preview:" + id))
+        try preview.append(seal(fileKey, key: master, context: "key:" + id))
+        try preview.append(seal(Array(metadata), key: fileKey, context: "preview:" + id))
         guard preview.count <= 524288 else { throw BackupError.rejected("Thumbnail is too large") }
-        var header = Data("PHE2".utf8)
+        var header = Data("PHS1".utf8)
         withUnsafeBytes(of: UInt32(preview.count).bigEndian) { header.append(contentsOf: $0) }
         header.append(preview)
+        header.append(contentsOf: writer.header())
         try header.write(to: target)
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }
         try output.seekToEnd()
-        let checksum = try hashChunks(id: id, size: Int(size)) { length, context in
+        let checksum = try hashChunks(size: Int(size)) { length, tag in
             guard let data = try input.read(upToCount: length), data.count == length else { throw BackupError.rejected("Media changed during backup") }
-            try output.write(contentsOf: seal(data, key: fileKey, context: context))
+            guard let packet = writer.push(message: Array(data), tag: tag) else { throw BackupError.rejected("Cannot encrypt media") }
+            try output.write(contentsOf: Data(packet))
             return data
         }
         guard try input.seekToEnd() == size, Self.title(checksum, key) == title else { throw BackupError.rejected("Media changed during backup") }

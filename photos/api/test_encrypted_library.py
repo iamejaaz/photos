@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,13 +25,14 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.file = self.node(self.title, vault.BINARY)
 
     def enroll(self):
-        frappe.get_doc({"doctype": "Photo Vault", "user": self.owner, "envelope": "{}"}).insert(
+        envelope = {"v": 3, "salt": "A" * 22 + "==", "pass": "A" * 96, "recovery": "B" * 96}
+        frappe.get_doc({"doctype": "Photo Vault", "user": self.owner, "envelope": json.dumps(envelope)}).insert(
             ignore_permissions=True
         )
 
     def node(self, title, mime):
         if vault.TITLE.fullmatch(title):
-            packet = b"PHE2" + (152).to_bytes(4, "big") + title[:64].encode() + bytes(88) + b"content"
+            packet = b"PHS1" + (176).to_bytes(4, "big") + title[:64].encode() + bytes(112 + 42)
             return drive.store(self.folder, title, packet)
         name = create_empty_file(principals_for(self.owner), self.folder, title)
         frappe.db.set_value(drive.NODE, name, "mime", mime)
@@ -193,7 +195,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
 
     def test_owner_hidden_and_other_account_reads(self):
         self.assertEqual(vault.missing([self.title, self.title]), [])
-        self.assertEqual(len(vault.preview(self.file).data), 152)
+        self.assertEqual(len(vault.preview(self.file).data), 176)
         hidden.set_hidden([self.file])
         with self.assertRaises(frappe.PermissionError):
             vault.preview(self.file)
@@ -229,17 +231,16 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertFalse(frappe.db.exists(drive.NODE, self.file))
         self.assertTrue(frappe.db.exists(drive.NODE, unrelated))
 
-    def test_earlier_encrypted_upload_is_readable_but_never_bulk_purged(self):
+    def test_unregistered_upload_is_never_read_counted_or_purged(self):
         frappe.db.delete("Photo Metadata", {"file": self.file})
-        self.assertEqual([row.name for row in vault.library()], [self.file])
-        self.assertEqual(photos.timeline(encrypted=1)["rows"][0].name, self.file)
-        self.assertEqual(len(vault.preview(self.file).data), 152)
+        self.assertEqual(vault.library(), [])
+        self.assertEqual(vault.missing([self.title]), [self.title])
+        self.assertFalse(photos.timeline(encrypted=1)["rows"])
+        with self.assertRaises(frappe.PermissionError):
+            vault.preview(self.file)
         drive.trash([self.file])
         self.assertEqual(photos.empty_trash(encrypted=1)["count"], 0)
         self.assertTrue(frappe.db.exists(drive.NODE, self.file))
-        frappe.db.delete("Photo Vault", {"user": self.owner})
-        with self.assertRaises(frappe.ValidationError):
-            vault.status()
 
     def test_partial_purge_keeps_surviving_privacy_rows(self):
         removed = self.node("removed.jpg", "image/jpeg")

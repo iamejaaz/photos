@@ -5,13 +5,21 @@ src="$here/../../mobile/ios/App/App"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
+mkdir -p Sources/Fixture
+cat > Package.swift <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Fixture", platforms: [.macOS(.v13)],
+    dependencies: [.package(url: "https://github.com/jedisct1/swift-sodium.git", exact: "0.12.0")],
+    targets: [.executableTarget(name: "Fixture", dependencies: [.product(name: "Sodium", package: "swift-sodium")])])
+SWIFT
 {
     echo 'import AVFoundation
+import Sodium
 import ImageIO'
     sed -e 's/private let session: URLSession/private let session: FixtureSession/' \
         -e 's/^        session = PhotosTransport.makeSession()/        session = store.fixture/' "$src/BackupClient.swift"
     sed -n '/^enum VaultPhoto/,$p' "$src/BackupEngine.swift"
     cat "$here/ios-confirm.swift"
-} > Fixture.swift
-swiftc -parse-as-library -module-cache-path "$scratch/modules" Fixture.swift -o fixture
-./fixture "$here/../../mobile/android/app/src/androidTest/resources/phe2-previews.json"
+} > Sources/Fixture/Fixture.swift
+swift run Fixture "$here/../../mobile/android/app/src/androidTest/resources/phs1-previews.json"

@@ -46,7 +46,10 @@ def register_upload(doc, method=None):
         return
     stream, _ = storage.read_file(doc.name)
     with stream:
-        _packet(stream, doc.title)
+        preview = _packet(stream, doc.title)
+        # A nonempty original needs a secretstream header, a tag and at least one byte.
+        if doc.size <= 8 + len(preview) + 24 + 17:
+            raise frappe.ValidationError
     frappe.get_doc({
         "doctype": "Photo Metadata",
         "file": doc.name,
@@ -54,43 +57,11 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
 
 
-def _previous_uploads(node, scope, root):
-    """Earlier builds did not mark uploads. Verify the container for reads only."""
-    folder = frappe.qb.DocType(drive.NODE).as_("library")
-    folders = frappe.qb.from_(folder).select(folder.name).where(
-        (folder.parent_node == root) & (folder.title == drive.LIBRARY_FOLDER) & (folder.kind == "folder")
-    )
-    marker = frappe.qb.DocType("Photo Metadata")
-    query = (
-        frappe.qb.from_(node)
-        .left_join(marker).on(marker.file == node.name)
-        .select(node.name, node.title)
-        .where(scope)
-        .where(node.parent_node.isin(folders))
-        .where(node.title.like("%.penc"))
-        .where(marker.source.isnull())
-    )
-    names = []
-    for name, title in query.run():
-        if not TITLE.fullmatch(title):
-            continue
-        stream, _ = storage.read_file(name)
-        with stream:
-            try:
-                _packet(stream, title)
-            except frappe.ValidationError:
-                continue
-        names.append(name)
-    return names
-
-
-def encrypted_condition(node, *, registered_only=False, root=None, match=None):
+def encrypted_condition(node, *, root=None):
     """Use the same owner, root and blob restrictions for the timeline and direct reads."""
     user = _user()
     root = root or drive.personal_root(user, create=False)
     scope = (node.root == (root or "")) & (node.owner == user) & (node.kind == "file") & (node.mime == BINARY)
-    if match is not None:
-        scope &= match
     marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
     registered = node.name.isin(
         frappe.qb.from_(marker)
@@ -98,27 +69,20 @@ def encrypted_condition(node, *, registered_only=False, root=None, match=None):
         .where(marker.file == node.name)
         .where(marker.source == fn.Concat("vault:", node.blob))
     )
-    if root and not registered_only:
-        previous = _previous_uploads(node, scope, root)
-        if previous:
-            registered |= node.name.isin(previous)
     return scope & registered
 
 
-def _files(states=("Active",), *, match=None, registered_only=False, root=None):
+def _files(states=("Active",), *, root=None):
     node = frappe.qb.DocType(drive.NODE)
-    scope = node.state.isin(states)
-    if match is not None:
-        scope &= match
-    return frappe.qb.from_(node).where(
-        encrypted_condition(node, registered_only=registered_only, root=root, match=scope)
-    )
+    return frappe.qb.from_(node).where(node.state.isin(states)).where(encrypted_condition(node, root=root))
 
 
 @frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
     envelope = frappe.db.get_value("Photo Vault", {"user": user}, "envelope")
+    if envelope is not None and not _valid(envelope):
+        frappe.throw("Invalid wrapped keys")
     if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
     return {"user": user, "envelope": envelope}
@@ -130,10 +94,10 @@ def _valid(envelope):
         return (
             isinstance(data, dict)
             and set(data) == {"v", "salt", "pass", "recovery"}
-            and data["v"] == 1
+            and data["v"] == 3
             and all(
                 len(base64.b64decode(data[field], validate=True)) == size
-                for field, size in (("salt", 16), ("pass", 60), ("recovery", 60))
+                for field, size in (("salt", 16), ("pass", 72), ("recovery", 72))
             )
         )
     except (ValueError, TypeError):
@@ -163,7 +127,7 @@ def missing(names: list[str] | str):
     if not names:
         return []
     node = frappe.qb.DocType(drive.NODE)
-    found = _files(match=node.title.isin(names)).select(node.title).run(pluck=True)
+    found = _files().where(node.title.isin(names)).select(node.title).run(pluck=True)
     return sorted(set(names) - set(found))
 
 
@@ -172,7 +136,9 @@ def library(start: int = 0, title: str | None = None):
     node = frappe.qb.DocType(drive.NODE)
     if title is not None and not TITLE.fullmatch(title):
         frappe.throw("Invalid encrypted filename")
-    query = _files(match=node.title == title if title is not None else None)
+    query = _files()
+    if title is not None:
+        query = query.where(node.title == title)
     return (
         query.select(node.name, node.title)
         .orderby(node.creation, node.name, order=Order.desc)
@@ -185,14 +151,13 @@ def library(start: int = 0, title: str | None = None):
 def _packet(stream, title=None):
     header = stream.read(8)
     length = int.from_bytes(header[4:], "big")
-    if len(header) != 8 or header[:4] not in (b"PHE1", b"PHE2") or not 28 <= length <= MAX_PREVIEW:
-        raise frappe.ValidationError
-    if header[:4] == b"PHE2" and length < 152:
+    # Hex ID, wrapped file key and encrypted preview (nonce + MAC).
+    if len(header) != 8 or header[:4] != b"PHS1" or not 176 <= length <= MAX_PREVIEW:
         raise frappe.ValidationError
     data = stream.read(length)
-    if title and header[:4] == b"PHE2" and data[:64] != title[:64].encode("ascii"):
+    if len(data) != length or not re.fullmatch(rb"[a-f0-9]{64}", data[:64]):
         raise frappe.ValidationError
-    if len(data) != length:
+    if title and data[:64] != title[:64].encode("ascii"):
         raise frappe.ValidationError
     return data
 
@@ -201,12 +166,8 @@ def _read(node):
     if not isinstance(node, str) or not node:
         raise frappe.PermissionError
     table = frappe.qb.DocType(drive.NODE)
-    # Fast path for registered files avoids reading the old container twice.
-    for registered_only in (True, False):
-        query = _files(("Active", "Trashed"), match=table.name == node, registered_only=registered_only)
-        if query.select(table.name).limit(1).run():
-            break
-    else:
+    query = _files(("Active", "Trashed")).where(table.name == node)
+    if not query.select(table.name).limit(1).run():
         raise frappe.PermissionError
     if frappe.db.exists("Photo Hidden", {"user": _user(), "file": node}):
         from photos.api.hidden import _require_unlocked

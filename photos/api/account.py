@@ -91,7 +91,7 @@ def purge_library(user, email=None):
                 frappe.throw(_("Cannot locate the deleted account's Drive. Recovery keys retained."))
         files = library_media(user, root=root)
         if erasing:
-            protected = _files(("Active", "Trashed"), registered_only=True, root=root)
+            protected = _files(("Active", "Trashed"), root=root)
             files.extend(protected.select("name").run(pluck=True))
         failed = set()
         for start in range(0, len(files), drive.BATCH_SIZE):
@@ -104,7 +104,6 @@ def purge_library(user, email=None):
             _forget_deleted(list(deleted))
             frappe.db.commit()
         if erasing:
-            # Keep the envelope for previous builds' readable but unregistered files as well.
             remaining = _files(("Active", "Trashed"), root=root)
             failed.update(remaining.select("name").run(pluck=True))
         if not failed:

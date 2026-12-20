@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import { photosBackup } from '../native/backup'
-import { exportMaster, type VaultKey } from './crypto'
+import { base64, type VaultKey } from './crypto'
 
 // Locked accounts still require encrypted uploads. Unknown status must fail closed.
 const enrollment = ref<{ site: string; user: string; enabled: boolean } | null>(null)
@@ -43,6 +43,7 @@ export async function vaultStatus() {
 }
 
 export function lock() {
+  active?.key.fill(0)
   active = null
   unlocked.value = false
   backupFailed.value = false
@@ -59,9 +60,8 @@ export async function provisionBackup() {
   if (!key) return false
   try {
     const { plugin } = await photosBackup()
-    const encoded = await exportMaster(key)
     if (!active || currentKey() !== key) return false
-    await plugin.setVaultKey({ key: encoded, user: active.user, site: active.site })
+    await plugin.setVaultKey({ key: base64(key), user: active.user, site: active.site })
     if (active?.key !== key) return false
     backupFailed.value = false
     return true

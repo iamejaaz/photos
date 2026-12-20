@@ -85,7 +85,7 @@ def media_base(
         .where(Node.kind == "file")
         .where(Node.is_template == 0)
         .where(Container.kind != "document")
-        .where(_is_media(encrypted, registered_only=state == TRASHED))
+        .where(_is_media(encrypted))
         .where(Metadata.live_of.isnull())
     )
     if check_permission:
@@ -99,13 +99,13 @@ def media_base(
     return query
 
 
-def _is_media(encrypted=False, registered_only=False):
+def _is_media(encrypted=False):
     media = Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
     if not encrypted:
         return media
     from photos.api.vault import encrypted_condition
 
-    return media | encrypted_condition(Node, registered_only=registered_only)
+    return media | encrypted_condition(Node)
 
 
 def _scope(shared=True, libraries=False):

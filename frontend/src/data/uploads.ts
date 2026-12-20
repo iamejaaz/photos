@@ -63,6 +63,7 @@ async function knownUploads(files: File[]) {
   for (let start = 0; start < files.length; start += 500) {
     const names: string[] = []
     for (const file of files.slice(start, start + 500)) names.push(await encryptedName(key, file))
+    if (key !== currentKey()) throw new Error(__('Account changed'))
     const result = await vaultCall<string[]>('missing', { names })
     if (!Array.isArray(result) || result.some((name) => !names.includes(name))) throw new Error(__('Invalid backup response'))
     const missing = new Set(result)

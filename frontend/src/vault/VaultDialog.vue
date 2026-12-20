@@ -129,9 +129,11 @@ async function submit() {
         return
       }
       pending.value = await createVault(secret.value)
+      if (disposed) pending.value.key.fill(0)
     } else {
       const key = await unlockVault(account.value.envelope, secret.value, recovery.value)
       if (!disposed) activate(key, account.value.user)
+      else key.fill(0)
     }
     secret.value = repeat.value = ''
   } catch {
@@ -178,6 +180,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  pending.value?.key.fill(0)
   dialog.value?.close()
 })
 </script>

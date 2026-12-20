@@ -127,12 +127,22 @@ final class FixtureSession {
             fixture.matches = 1
         }
         let id = String(fixture.title.dropLast(5))
-        let wrapped = try AES.GCM.SealedBox(combined: original.subdata(in: 72..<132))
-        let raw = try AES.GCM.open(wrapped, using: key, authenticating: Data(("PHE2:key:" + id).utf8))
-        let aad = Data("PHE2:chunk:\(id):1:\(size)".utf8)
-        let changed = try AES.GCM.seal(Data(repeating: 9, count: size - 4194304), using: SymmetricKey(data: raw), authenticating: aad).combined!
-        fixture.bytes = Data(original.dropLast(changed.count)) + changed
-        try await check(upload: nil, valid: false)
+        let sodium = Sodium()
+        let raw = sodium.aead.xchacha20poly1305ietf.decrypt(
+            nonceAndAuthenticatedCipherText: Array(original[72..<144]), secretKey: key.withUnsafeBytes { Array($0) },
+            additionalData: Array(("PHS1:key:" + id).utf8))!
+        let length = original[4..<8].reduce(0) { $0 * 256 + Int($1) }
+        // Authenticated packets must still have the right final tag and content digest.
+        for invalidTag in [true, false] {
+            let writer = sodium.secretStream.xchacha20poly1305.initPush(secretKey: raw)!
+            fixture.bytes = original.prefix(8 + length)
+            fixture.bytes.append(contentsOf: writer.header())
+            fixture.bytes.append(contentsOf: writer.push(message: Array(bytes.prefix(4194304)))!)
+            var tail = Array(bytes.dropFirst(4194304))
+            if !invalidTag { tail[0] ^= 1 }
+            fixture.bytes.append(contentsOf: writer.push(message: tail, tag: invalidTag ? .MESSAGE : .FINAL)!)
+            try await check(upload: nil, valid: false)
+        }
         fixture.bytes = original
         let cancelled = Task {
             withUnsafeCurrentTask { $0?.cancel() }

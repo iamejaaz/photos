@@ -12,39 +12,39 @@ from photos.api import vault
 class TestPhotoVault(TestCase):
     def test_wrapped_keys_only(self):
         envelope = {
-            "v": 1,
+            "v": 3,
             "salt": base64.b64encode(bytes(16)).decode(),
-            "pass": base64.b64encode(bytes(60)).decode(),
-            "recovery": base64.b64encode(bytes(60)).decode(),
+            "pass": base64.b64encode(bytes(72)).decode(),
+            "recovery": base64.b64encode(bytes(72)).decode(),
         }
         self.assertTrue(vault._valid(json.dumps(envelope)))
-        for change in ({"v": 2}, {"pass": ""}, {"salt": "!"}, {"recovery": None}, {"master": ""}):
+        for change in ({"v": 1}, {"v": 2}, {"pass": "A" * 80}, {"salt": "!"}, {"recovery": None}, {"master": ""}):
             self.assertFalse(vault._valid(json.dumps(envelope | change)))
 
     def test_preview_stops_before_original(self):
-        packet = bytes(100)
-        stream = io.BytesIO(b"PHE1" + len(packet).to_bytes(4, "big") + packet + b"original")
-        self.assertEqual(vault._packet(stream), packet)
+        packet = b"a" * 64 + bytes(112)
+        stream = io.BytesIO(b"PHS1" + len(packet).to_bytes(4, "big") + packet + b"original")
+        self.assertEqual(vault._packet(stream, "a" * 64 + ".penc"), packet)
         self.assertEqual(stream.read(), b"original")
 
     def test_invalid_previews(self):
-        for data in (b"", b"ABCD", b"PHE1" + bytes(4), b"PHE1" + bytes.fromhex("ffffffff"), b"PHE1\0\0\0a"):
+        packet = b"a" * 64 + bytes(112)
+        body = len(packet).to_bytes(4, "big") + packet
+        for data in (
+            b"", b"PHE1" + body, b"PHE2" + body, b"PHS1" + body[:-1],
+            b"PHS1" + (175).to_bytes(4, "big") + packet,
+            b"PHS1" + (vault.MAX_PREVIEW + 1).to_bytes(4, "big") + bytes(vault.MAX_PREVIEW + 1),
+            b"PHS1" + body.replace(b"a", b"Z"),
+        ):
             with self.assertRaises(frappe.ValidationError):
                 vault._packet(io.BytesIO(data))
+        with self.assertRaises(frappe.ValidationError):
+            vault._packet(io.BytesIO(b"PHS1" + body), "b" * 64 + ".penc")
 
     def test_refuse_cross_account_key_creation(self):
         with patch.object(vault, "_user", return_value="owner@example.com"):
             with self.assertRaises(frappe.PermissionError):
                 vault.create("{}", "other@example.com")
-
-    def test_v2_packet_bounds(self):
-        data = b"a" * 64 + bytes(120)
-        stream = io.BytesIO(b"PHE2" + len(data).to_bytes(4, "big") + data + b"tail")
-        self.assertEqual(vault._packet(stream), data)
-        self.assertEqual(stream.read(), b"tail")
-        for length in (0, 151, vault.MAX_PREVIEW + 1):
-            with self.assertRaises(frappe.ValidationError):
-                vault._packet(io.BytesIO(b"PHE2" + length.to_bytes(4, "big") + data))
 
     def test_server_generated_plaintext_blocked(self):
         from types import SimpleNamespace
