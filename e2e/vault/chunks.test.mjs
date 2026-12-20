@@ -30,6 +30,11 @@ test('multi-chunk verification, substitution, order, length, MIME, key rotation 
   const bad = (blob) => assert.rejects(api.decryptBlob(key, file.name, blob))
   await assert.rejects(api.decryptPreview(key, wrong, packet))
   await assert.rejects(api.decryptBlob(key, wrong, file))
+  const altered = new Uint8Array(await file.arrayBuffer())
+  altered[altered.length - 1] ^= 1
+  await bad(pack(altered))
+  new Uint8Array(packet)[packet.byteLength - 1] ^= 1
+  await assert.rejects(api.decryptPreview(key, file.name, packet))
   await bad(file.slice(0, -1))
   await bad(pack(file, 'x'))
   await bad(pack('PHE1', file.slice(4)))
