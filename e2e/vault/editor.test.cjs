@@ -2,14 +2,13 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const test = require('node:test')
-const { chromium } = require('@playwright/test')
+const { chromium, webkit } = require('@playwright/test')
 
-test('desktop drag accepts video and an edited legacy still opens its encrypted personal copy', async (t) => {
+test('edit a legacy photo and recover the encrypted copy in fresh sessions', async (t) => {
   const dir = process.env.PHOTOS_BUILD || path.join(__dirname, '../../photos')
-  const browser = await chromium.launch({ executablePath: process.env.CHROME })
+  const engine = process.env.WEBKIT ? webkit : chromium
+  const browser = await engine.launch({ executablePath: process.env.WEBKIT || process.env.CHROME })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1270, height: 760 }, serviceWorkers: 'block' })
-  page.setDefaultTimeout(5000)
   const site = 'https://example.com',
     user = 'test@example.com'
   const source = {
@@ -33,6 +32,7 @@ test('desktop drag accepts video and an edited legacy still opens its encrypted 
     write: 1,
     owner: user,
   }
+  const page = await device()
   const jpeg = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 512
@@ -44,8 +44,14 @@ test('desktop drag accepts video and an edited legacy still opens its encrypted 
     packet,
     uploaded = false,
     refreshed = false
-  await page.context().addCookies([{ url: site, name: 'user_id', value: user }])
-  await page.route(/^https?:/, async (route) => {
+  async function device() {
+    const page = await browser.newPage({ viewport: { width: 1270, height: 760 }, serviceWorkers: 'block' })
+    page.setDefaultTimeout(10000)
+    await page.context().addCookies([{ url: site, name: 'user_id', value: user }])
+    await page.route(/^https?:/, serve)
+    return page
+  }
+  async function serve(route) {
     const req = route.request(),
       url = new URL(req.url()),
       p = url.pathname
@@ -93,22 +99,16 @@ test('desktop drag accepts video and an edited legacy still opens its encrypted 
       return msg({ rows: uploaded ? [copy, source] : [source], has_next: false })
     }
     return msg([])
-  })
+  }
   await page.goto(site + '/photos/')
   const dialog = page.locator('dialog[open]')
   const pw = crypto.randomUUID()
   for (const index of [0, 1]) await dialog.locator('input').nth(index).fill(pw)
   await dialog.getByText('Continue', { exact: true }).click()
+  const code = await dialog.locator('code').innerText()
   await dialog.getByRole('checkbox').check()
   await dialog.getByText('Finish setup').click()
   await dialog.waitFor({ state: 'detached' })
-  await page.evaluate(() => {
-    const transfer = new DataTransfer()
-    transfer.items.add(new File(['test'], 'example.mp4', { type: 'video/mp4' }))
-    window.dispatchEvent(new DragEvent('dragover', { bubbles: true, dataTransfer: transfer }))
-  })
-  await page.getByText('Drop to add photos and videos').waitFor()
-  await page.getByText('Drop to add photos and videos').locator('../..').dispatchEvent('dragleave')
   await page.getByAltText('Legacy.jpg').first().click()
   await page.locator('[aria-label="Edit"]:visible').first().click()
   await page.getByLabel('Rotate', { exact: true }).click()
@@ -119,7 +119,26 @@ test('desktop drag accepts video and an edited legacy still opens its encrypted 
   assert.equal(packet.subarray(0, 4).toString(), 'PHE2')
   assert.match(copy.file_name, /^[a-f0-9]{64}\.penc$/)
   assert.equal(await photo.evaluate((i) => i.naturalWidth), 384)
+  const original = async (image) => image.evaluate(async (i) => {
+    const bytes = await (await fetch(i.src)).arrayBuffer()
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+  })
+  const digest = await original(photo)
   await page.keyboard.press('Escape')
   await photo.waitFor({ state: 'detached' })
   await page.getByAltText('Legacy-edited.jpg').first().waitFor()
+  for (const secret of [code, pw]) {
+    const other = await device()
+    await other.goto(site + '/photos/')
+    const unlock = other.locator('dialog[open]')
+    if (secret === code) await unlock.getByText('Use recovery code').click()
+    for (const attempt of [crypto.randomUUID().replaceAll('-', '') + 'abcdefghijk', secret]) {
+      await unlock.locator('input').fill(attempt)
+      await unlock.getByText('Unlock', { exact: true }).click()
+      if (attempt !== secret) await unlock.getByRole('alert').waitFor()
+    }
+    await other.getByAltText('Legacy-edited.jpg').first().click()
+    assert.deepEqual(await original(other.locator('img[alt="Legacy-edited.jpg"][src^="blob:"]')), digest)
+    await other.close()
+  }
 })

@@ -14,26 +14,18 @@ export const installFetch = () => {
     const url = new URL(target, window.location.href)
     const omit = (init.credentials ?? request?.credentials) === 'omit'
     if (url.protocol === 'http:' || url.username || url.password) throw new Error('Insecure request')
+    const headers = new Headers(init.headers ?? request?.headers)
+    headers.delete('X-Frappe-CSRF-Token')
+    const options: RequestInit = { ...init, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' }
     if (url.origin !== origin || !secureSite(origin) || omit) {
       if (!omit && !/^https?:$/.test(url.protocol)) return original(input, init)
-      const headers = new Headers(init.headers ?? request?.headers)
       headers.delete('Authorization')
-      headers.delete('X-Frappe-CSRF-Token')
-      return original(request ?? target, { ...init, headers, credentials: 'omit', redirect: 'error' })
+      return original(request ?? target, options)
     }
+    for (const [key, value] of Object.entries(APP_HEADERS)) headers.set(key, value)
     const send = () => {
-      const headers = new Headers(init.headers ?? request?.headers)
-      headers.delete('X-Frappe-CSRF-Token')
       headers.set('Authorization', bearer(accessToken()))
-      for (const [key, value] of Object.entries(APP_HEADERS)) headers.set(key, value)
-      return original(request?.clone() ?? target, {
-        ...init,
-        headers,
-        credentials: 'omit',
-        redirect: 'error',
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-      })
+      return original(request?.clone() ?? target, { ...options, cache: 'no-store' })
     }
     const body = typeof init.body === 'string' ? init.body : ''
     return readThrough(url.href, body, async () => {

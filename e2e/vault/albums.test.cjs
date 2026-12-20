@@ -6,24 +6,19 @@ const load = require('./load-client.cjs')
 test('only unenrolled accounts can opt into legacy album uploads', async () => {
   const user = vue.ref('owner')
   let message = { user: user.value, envelope: null }
-  const session = load('vault/session', {
-    vue,
+  const identity = {
     '@/boot/session': { getSessionUser: () => user.value },
     '../native/site': { siteOrigin: () => 'https://fixture.invalid' },
-    './transport': { privateFetch: async () => Response.json({ message }) },
-  })
+  }
+  const session = load('vault/session', { vue, ...identity, './transport': { privateCall: async () => message } })
   const sent = []
   let allowed = true
   const albums = load('resources/albums', {
+    ...identity,
     '../vault/session': session,
-    '@/boot/session': { getSessionUser: () => user.value },
-    '../native/site': { siteOrigin: () => 'https://fixture.invalid' },
     '../vault/transport': {
+      privateCall: async (_, params) => allowed && { user: user.value, ...params },
       privateFetch: async (path, options) => {
-        if (path.endsWith('.album_upload_access')) {
-          const { album, operation } = JSON.parse(options.body)
-          return Response.json({ message: allowed && { user: user.value, operation, album } })
-        }
         sent.push(path)
         assert.ok(options.body instanceof FormData)
         return Response.json({ message: [] })
@@ -82,7 +77,7 @@ test('personal uploads stay encrypted and album uploads need explicit consent an
       getAlbumFiles: async () => events.flatMap(([, files]) => files),
     },
     '../resources/drive': {
-      uploadUnencryptedAlbumFile: async () => { copies++; return 'legacy' },
+      uploadLegacyFile: async () => { copies++; return 'legacy' },
       uploadFile: async () => 'encrypted',
     },
     '../resources/photos': { getUploadFolder: async () => 'photos' },
@@ -119,4 +114,32 @@ test('personal uploads stay encrypted and album uploads need explicit consent an
   session.enrolled.value = true
   assert.deepEqual(await client.uploadPhotos([file], 'album'), [])
   assert.deepEqual(events, [['album', ['legacy']]])
+})
+
+test('Takeout requires consent and current confirmation of a legacy account for each part', async () => {
+  const sent = []
+  let consent = false
+  let enabled = null
+  const { startTakeout, takeout } = load('data/imports', {
+    '../resources/takeout': { createImport: async (files) => ({ files }) },
+    vue,
+    '../vault/session': { enrolled: vue.ref(false), checkEnrollment: async () => enabled },
+    '../resources/photos': { getUploadFolder: async () => 'photos' },
+    '../resources/drive': {
+      errorText: String,
+      uploadLegacyFile(file) { sent.push(file.name); enabled = true; return 'node' },
+    },
+  }, { confirm: () => consent })
+  const zip = new File(['fixture'], 'part.zip')
+  await startTakeout([zip])
+  consent = true
+  await startTakeout([zip])
+  assert.deepEqual(sent, [])
+  enabled = false
+  await startTakeout([zip, zip])
+  assert.deepEqual(sent, ['part.zip'])
+  assert.equal(takeout.job, null)
+  enabled = false
+  await startTakeout([zip])
+  assert.deepEqual(takeout.job.files, ['node'])
 })

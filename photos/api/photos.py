@@ -103,12 +103,9 @@ def _is_media(encrypted=False, registered_only=False):
     media = Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
     if not encrypted:
         return media
-    from photos.api.vault import _user, encrypted_condition, readable_condition
+    from photos.api.vault import encrypted_condition
 
-    user = _user()
-    root = drive.personal_root(user, create=False) or ""
-    protected = encrypted_condition(Node) if registered_only else readable_condition(Node, user, root)
-    return media | ((Node.root == root) & (Node.owner == user) & protected)
+    return media | encrypted_condition(Node, registered_only=registered_only)
 
 
 def _scope(shared=True, libraries=False):
@@ -298,10 +295,7 @@ def page(query, start, limit, favourites_only=False):
         cursor += len(batch)
         exhausted = len(batch) < need
         rows.extend(_visible(batch, root))
-    for row in rows:
-        if row.get("mime_type") == "application/octet-stream":
-            row["encrypted"] = 1
-    protected = [row for row in rows if row.get("encrypted")]
+    protected = [row for row in rows if row.get("mime_type") == "application/octet-stream"]
     if protected:
         archived = set(frappe.get_all(
             "Photo Archive",
@@ -309,6 +303,7 @@ def page(query, start, limit, favourites_only=False):
             pluck="file",
         ))
         for row in protected:
+            row["encrypted"] = 1
             row["archived"] = row["name"] in archived
     missing = [row["name"] for row in rows if not row.get("metadata") and not row.get("encrypted")]
     if missing:

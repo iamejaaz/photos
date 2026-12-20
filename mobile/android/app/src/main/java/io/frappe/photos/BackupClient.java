@@ -31,8 +31,7 @@ final class BackupClient {
     }
 
     static final class Conflict extends Refused {
-        final String freeTitle;
-        Conflict(String message, String freeTitle) { super(message); this.freeTitle = freeTitle; }
+        Conflict(String message) { super(message); }
     }
 
     static final class Dropped extends IOException {
@@ -246,8 +245,6 @@ final class BackupClient {
         byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
         HttpURLConnection connection = SecureTransport.open(session.optString("url"));
         connection.setRequestMethod("POST");
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
         checkAccount();
@@ -293,7 +290,7 @@ final class BackupClient {
         if (response.status == 429) throw new ServerError(429);
         if (response.status == 400 || response.status == 413 || response.status == 415 || response.status == 417) throw new Rejected(serverMessage(response));
         if (response.status >= 500) throw new ServerError(response.status);
-        if (response.status == 409) throw new Conflict(serverMessage(response), freeTitle(response));
+        if (response.status == 409) throw new Conflict(serverMessage(response));
         if (response.status >= 400) throw new Refused(serverMessage(response));
         try { return new JSONObject(response.body.isEmpty() ? "{}" : response.body); } catch (JSONException e) { throw new IOException(e); }
     }
@@ -301,8 +298,6 @@ final class BackupClient {
     private HttpURLConnection authenticated(String method, String path) throws IOException {
         HttpURLConnection connection = SecureTransport.open(site + path);
         connection.setRequestMethod(method);
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
         synchronized (BackupStore.class) {
             checkAccount();
             connection.setRequestProperty("Authorization", "Bearer " + store.accessToken());
@@ -341,14 +336,7 @@ final class BackupClient {
             checkAccount();
             form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
         }
-        HttpURLConnection connection = SecureTransport.open(site + TOKEN);
-        connection.setRequestMethod("POST");
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(30_000);
-        connection.setDoOutput(true);
-        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        try (OutputStream out = connection.getOutputStream()) { out.write(form.getBytes(StandardCharsets.UTF_8)); }
-        Response response = Response.read(connection);
+        Response response = postForm(site + TOKEN, form);
         checkAccount();
         if (response.status >= 500) throw new ServerError(response.status);
         try {
@@ -369,16 +357,20 @@ final class BackupClient {
 
     static void revoke(String site, String clientId, String refreshToken) {
         try {
-            HttpURLConnection connection = SecureTransport.open(site + "/api/method/frappe.integrations.oauth2.revoke_token");
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(20_000);
-            connection.setReadTimeout(30_000);
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            try (OutputStream out = connection.getOutputStream()) { out.write(("token=" + encode(refreshToken) + "&token_type_hint=refresh_token&client_id=" + encode(clientId)).getBytes(StandardCharsets.UTF_8)); }
-            Response.read(connection);
+            postForm(site + "/api/method/frappe.integrations.oauth2.revoke_token",
+                "token=" + encode(refreshToken) + "&token_type_hint=refresh_token&client_id=" + encode(clientId));
         } catch (IOException ignored) {
         }
+    }
+
+    private static Response postForm(String url, String form) throws IOException {
+        HttpURLConnection connection = SecureTransport.open(url);
+        connection.setRequestMethod("POST");
+        connection.setReadTimeout(30_000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        try (OutputStream out = connection.getOutputStream()) { out.write(form.getBytes(StandardCharsets.UTF_8)); }
+        return Response.read(connection);
     }
 
     private static String encode(String value) {
@@ -396,12 +388,6 @@ final class BackupClient {
         } catch (JSONException e) {
             return null;
         }
-    }
-
-    private static String freeTitle(Response response) {
-        JSONObject error = firstError(response);
-        String title = error == null ? "" : error.optString("free_title", "");
-        return title.isEmpty() ? null : title;
     }
 
     private static String serverMessage(Response response) {

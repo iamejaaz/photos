@@ -37,9 +37,16 @@ test('verify duplicate contents on reselect, retry, conflict and within the same
     if (url.endsWith('/finish')) return Response.json({ data: { ...row, size: remote.size } })
     assert.ok(url.endsWith('vault.original?node=node'))
     reads++
-    return new Response(remote)
+    return new Response(remote, { headers: { 'Content-Type': 'application/octet-stream' } })
   }
+  const media = load('vault/media', {
+    vue: { watch() {} },
+    './session': session,
+    './transport': { privateFetch },
+    './crypto': codec,
+  })
   const drive = load('resources/drive', {
+    '../vault/media': media,
     '../vault/session': session,
     '../vault/crypto': codec,
     '../vault/transport': { privateFetch },

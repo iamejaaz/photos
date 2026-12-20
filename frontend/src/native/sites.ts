@@ -13,7 +13,7 @@ export const normalizeSiteUrl = (input: string): string | null => {
   if (!trimmed || /[\\\s]/.test(trimmed)) return null
   try {
     const url = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`)
-    if (url.username || url.password || !secureSite(url.origin) || url.protocol !== 'https:') return null
+    if (url.username || url.password || url.protocol !== 'https:') return null
     return url.origin
   } catch {
     return null
@@ -41,15 +41,19 @@ export const siteProblem = (url: string, status: number | null) => {
   return __('{0} answered with an error ({1}).', [host, status])
 }
 
-export const siteStatus = async (url: string): Promise<number | null> => {
+async function probe(url: string, method: string) {
   const { CapacitorHttp } = await import('@capacitor/core')
+  return CapacitorHttp.get({
+    disableRedirects: true,
+    url: `${requireSite(url)}/api/method/${method}`,
+    connectTimeout: 8000,
+    readTimeout: 8000,
+  })
+}
+
+export const siteStatus = async (url: string): Promise<number | null> => {
   try {
-    const res = await CapacitorHttp.get({
-      disableRedirects: true,
-      url: `${requireSite(url)}/api/method/ping`,
-      connectTimeout: 8000,
-      readTimeout: 8000,
-    })
+    const res = await probe(url, 'ping')
     return res.status >= 400 ? res.status : null
   } catch {
     return null
@@ -57,15 +61,9 @@ export const siteStatus = async (url: string): Promise<number | null> => {
 }
 
 export const probeSite = async (url: string): Promise<ProbeResult> => {
-  const { CapacitorHttp } = await import('@capacitor/core')
   let res
   try {
-    res = await CapacitorHttp.get({
-      disableRedirects: true,
-      url: `${requireSite(url)}/api/method/photos.api.native.get_client_id`,
-      connectTimeout: 8000,
-      readTimeout: 8000,
-    })
+    res = await probe(url, 'photos.api.native.get_client_id')
   } catch {
     return { error: 'unreachable' }
   }

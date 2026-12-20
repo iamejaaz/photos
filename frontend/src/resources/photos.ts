@@ -213,10 +213,4 @@ export const folderLink = (folder: string) => `${siteOrigin()}/photos/folders/${
 export const getLibraryFolder = () => call(`${PHOTOS}.library_folder`) as Promise<Record<string, unknown>>
 export const saveToLibrary = (files: string[], album?: string) =>
   call(`${PHOTOS}.save_to_library`, { files, album }) as Promise<string[]>
-export const existingUploads = (files: File[]) =>
-  call(`${PHOTOS}.existing_uploads`, {
-    items: files.map((file, index) => ({ key: String(index), name: file.name, size: file.size })),
-  }) as Promise<string[]>
 export const getUploadFolder = () => call(`${PHOTOS}.get_upload_folder`) as Promise<string>
-export const missingHashes = (hashes: string[]) =>
-  call('photos.api.backup.missing', { hashes }) as Promise<string[]>

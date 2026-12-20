@@ -1,7 +1,7 @@
 <template>
   <PhotosHeader account :title="__('Photos')" searchable :hide-upload="handle.feed.loaded && !handle.feed.rows.length">
     <template v-if="native" #title>
-      <BackupChip class="sm:hidden" />
+      <BackupChip v-if="backup" :status="backup" class="sm:hidden" />
       <h1 class="truncate text-lg font-semibold text-ink-gray-9 max-sm:hidden">{{ __('Photos') }}</h1>
     </template>
     <template #actions>
@@ -64,6 +64,10 @@
                 <template #prefix><LucideUpload class="size-4" /></template>
                 {{ __('Upload photos') }}
               </Button>
+              <Button v-if="enrolled === false" variant="subtle" size="md" @click="openSettings('import')">
+                <template #prefix><LucideHardDriveDownload class="size-4" /></template>
+                {{ __('Import from Google Photos') }}
+              </Button>
             </div>
             <div v-if="!native" class="text-sm text-ink-gray-5 max-sm:hidden">
               {{ __('You can also drop photos anywhere on this page.') }}
@@ -81,8 +85,9 @@ import { computed, onActivated, onBeforeUnmount, ref, useTemplateRef, watch } fr
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
+import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
+import { enrolled, unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
@@ -99,7 +104,7 @@ import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
 import { isUnread } from '../utils'
-import { type BackupStatus, startBackup, useBackupStatus, waitingFor } from '../native/backup'
+import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '../native/backup'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
@@ -149,21 +154,13 @@ const backup = native ? useBackupStatus() : ref<BackupStatus | null>(null)
 const backupPercent = computed(() =>
   backup.value?.total ? Math.round((backup.value.done / backup.value.total) * 100) : 0,
 )
-const backupLine = computed(() => {
-  const value = backup.value!
-  if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])
-  if (value.running) return __('Backing up')
-  if (waitingFor(value) === 'wifi') return __('Backup is waiting for Wi-Fi.')
-  if (waitingFor(value) === 'internet') return __('Backup is waiting for an internet connection.')
-  if (value.permission === 'prompt' || value.permission === 'denied')
-    return __('Backup is waiting for photo access.')
-  if (value.lastError) return __('Backup is paused.')
-  return __('Backup is on. Backups appear here.')
-})
+const backupLine = computed(() => backup.value && (backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
 watch(() => backup.value?.done, refreshSoon)
 
 async function backUpPhone() {
-  if (await unlockBackup()) await startBackup()
+  if (!(await unlockBackup())) return
+  await startBackup()
+  openSettings('backup')
 }
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))

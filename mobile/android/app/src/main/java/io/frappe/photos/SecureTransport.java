@@ -26,6 +26,8 @@ final class SecureTransport {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setInstanceFollowRedirects(false);
         connection.setUseCaches(false);
+        connection.setConnectTimeout(20_000);
+        connection.setReadTimeout(120_000);
         return connection;
     }
 
@@ -43,8 +45,6 @@ final class SecureTransport {
         connection.setRequestProperty("Authorization", auth);
         connection.setRequestProperty("X-Photos-App", "1");
         for (int i = 0; i < 2; i++) {
-            connection.setConnectTimeout(20_000);
-            connection.setReadTimeout(120_000);
             if (range != null) connection.setRequestProperty("Range", range);
             int status = connection.getResponseCode();
             if (!site.equals(PhotosMediaHandler.origin) || !token.equals(PhotosMediaHandler.token)) {

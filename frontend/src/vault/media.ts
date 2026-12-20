@@ -42,7 +42,7 @@ export function localSource(name: string, thumb = false) {
   return entry.url || 'data:,'
 }
 
-async function read(kind: 'preview' | 'original', name: string, signal: AbortSignal) {
+export async function readEncrypted(kind: 'preview' | 'original', name: string, signal?: AbortSignal) {
   const response = await privateFetch(
     '/api/method/photos.api.vault.' + kind + '?node=' + encodeURIComponent(name),
     { signal }
@@ -80,7 +80,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       }
       try {
         if (!entry.meta) {
-          const packet = await (await read('preview', row.name, signal)).arrayBuffer()
+          const packet = await (await readEncrypted('preview', row.name, signal)).arrayBuffer()
           const meta = await decryptPreview(key, entry.title, packet)
           if (key !== currentKey()) throw new Error()
           entry.digest = await fingerprint(packet)
@@ -154,7 +154,7 @@ export async function prepareOriginal(name: string): Promise<string> {
   if (existing) return existing
   const size = entry.packetSize
   const job = (async () => {
-    const file = await (await read('original', name, controller.signal)).blob()
+    const file = await (await readEncrypted('original', name, controller.signal)).blob()
     const header = await file.slice(8, 8 + size).arrayBuffer()
     if ((await fingerprint(header)) !== entry.digest) throw new Error(__('Preview changed'))
     const plain = await decryptBlob(key, entry.title, file)

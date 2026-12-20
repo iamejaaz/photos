@@ -4,7 +4,7 @@ import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../
 import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
 import { encryptedName, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
-import { uploadFile, uploadUnencryptedAlbumFile, verifyUpload } from '../resources/drive'
+import { uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
@@ -93,6 +93,10 @@ const online = () =>
     window.addEventListener('online', wake)
   })
 
+export async function savePersonalCopy(file: File) {
+  if (await requestUnlock()) return uploadFile(file, await getUploadFolder(), () => {})
+}
+
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   if (album) {
     if (enrolled.value !== false) {
@@ -168,7 +172,7 @@ async function run() {
             if (task.account !== albumAccount()) throw new Error(__('Account changed'))
             await requireAlbumUpload(task.album, 'write')
             // A failed album insert must not resend an already stored original on retry.
-            task.uploadedNode ??= await uploadUnencryptedAlbumFile(file, folder, progress, signal)
+            task.uploadedNode ??= await uploadLegacyFile(file, folder, progress, signal)
             name = task.uploadedNode
             if (task.account !== albumAccount()) throw new Error(__('Account changed'))
             const added = await addToAlbum(task.album, [name])

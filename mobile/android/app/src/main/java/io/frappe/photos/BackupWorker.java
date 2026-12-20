@@ -147,8 +147,7 @@ public class BackupWorker extends Worker {
     private void uploadPhoto(String folder, String filename, VaultPhoto.Source source, String name, String mime,
                              long size, long modified) throws IOException {
         client.checkAccount();
-        if (!mime.matches("image/(jpeg|jpg|png|gif|bmp|webp|avif|heic|heif|heic-sequence|heif-sequence|tiff|x-adobe-dng|dng)"
-                + "|video/(mp4|quicktime|webm|x-matroska|x-m4v|mpeg|3gpp|3gpp2|x-msvideo|mp2t)"))
+        if (!VaultPhoto.supported(mime))
             throw new BackupClient.Rejected("Unsupported media format");
         File file = File.createTempFile("vault", ".penc", getApplicationContext().getCacheDir());
         try {

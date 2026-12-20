@@ -84,12 +84,25 @@ export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
   return null
 }
 
+export function backupLabel(value: BackupStatus) {
+  if (!value.enabled) return __('Backup is off')
+  if (!canBackUp(value)) return __('Allow photo access')
+  if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])
+  if (value.running) return __('Backing up')
+  if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
+  if (waitingFor(value) === 'internet') return __('No internet')
+  if (value.lastError) return __('Backup paused')
+  if (value.done < value.total) return __('{0} items waiting', [value.total - value.done])
+  if (value.permission === 'partial') return __('Some photos backed up')
+  return ''
+}
+
 export function useBackupStatus() {
   const status = ref<BackupStatus | null>(null)
   onBeforeUnmount(
     listenNative(async () => {
       const { plugin } = await photosBackup()
-      status.value = await plugin.getStatus()
+      status.value = await plugin.getStatus().catch(() => null)
       return plugin.addListener('status', (next) => (status.value = next))
     }),
   )

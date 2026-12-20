@@ -8,7 +8,7 @@ from suite.drive.framework import principals_for
 from suite.tests.utils import ensure_user
 
 from photos import drive
-from photos.api import account, hidden, photos, vault
+from photos.api import account, albums, hidden, photos, vault
 
 
 class TestEncryptedLibrary(IntegrationTestCase):
@@ -20,10 +20,13 @@ class TestEncryptedLibrary(IntegrationTestCase):
         frappe.set_user(self.owner)
         self.folder = drive.library_folder()
         self.title = "a" * 64 + ".penc"
+        self.enroll()
+        self.file = self.node(self.title, vault.BINARY)
+
+    def enroll(self):
         frappe.get_doc({"doctype": "Photo Vault", "user": self.owner, "envelope": "{}"}).insert(
             ignore_permissions=True
         )
-        self.file = self.node(self.title, "application/octet-stream")
 
     def node(self, title, mime):
         if vault.TITLE.fullmatch(title):
@@ -52,17 +55,17 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertEqual({row.name for row in rows}, {self.file, legacy})
         self.assertEqual([row.name for row in photos.timeline(local_search=1)["rows"]], [legacy])
 
+    def queue_trash(self):
+        with patch.object(photos, "EMPTY_TRASH_INLINE", 0), patch.object(frappe, "enqueue") as enqueue:
+            self.assertTrue(photos.empty_trash(encrypted=1)["queued"])
+        return enqueue.call_args.kwargs
+
     def test_queued_trash_keeps_authorized_scope_after_session_change(self):
-        later = self.node("b" * 64 + ".penc", "application/octet-stream")
+        later = self.node("b" * 64 + ".penc", vault.BINARY)
         hidden.set_hidden([self.file])
         drive.trash([self.file])
-        with (
-            patch.object(hidden, "_unlocked", return_value=True),
-            patch.object(photos, "EMPTY_TRASH_INLINE", 0),
-            patch.object(frappe, "enqueue") as enqueue,
-        ):
-            self.assertTrue(photos.empty_trash(encrypted=1)["queued"])
-        args = enqueue.call_args.kwargs
+        with patch.object(hidden, "_unlocked", return_value=True):
+            args = self.queue_trash()
         drive.trash([later])
         frappe.set_user(self.owner)
         self.assertFalse(hidden._unlocked())
@@ -83,13 +86,11 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertTrue(frappe.db.exists(drive.NODE, document))
 
     def test_queued_recheck_preserves_restored_hidden_and_new_items(self):
-        later = self.node("b" * 64 + ".penc", "application/octet-stream")
-        private = self.node("c" * 64 + ".penc", "application/octet-stream")
+        later = self.node("b" * 64 + ".penc", vault.BINARY)
+        private = self.node("c" * 64 + ".penc", vault.BINARY)
         hidden.set_hidden([private])
         drive.trash([self.file, private])
-        with patch.object(photos, "EMPTY_TRASH_INLINE", 0), patch.object(frappe, "enqueue") as enqueue:
-            self.assertTrue(photos.empty_trash(encrypted=1)["queued"])
-        args = enqueue.call_args.kwargs
+        args = self.queue_trash()
         self.assertEqual(args["names"], [self.file])
         self.assertEqual(args["encrypted"], 1)
         drive.restore([self.file])
@@ -122,19 +123,19 @@ class TestEncryptedLibrary(IntegrationTestCase):
         create("notes.pdf", "application/pdf")
         create("trip.jpg", "image/jpeg")
         with self.assertRaises(frappe.PermissionError):
-            create(self.title, "application/octet-stream")
-        frappe.get_doc({"doctype": "Photo Vault", "user": self.owner, "envelope": "{}"}).insert(ignore_permissions=True)
+            create(self.title, vault.BINARY)
+        self.enroll()
         create("notes.pdf", "application/pdf")
-        create(self.title, "application/octet-stream")
+        create(self.title, vault.BINARY)
         for filename, mime in (
-            ("trip.jpg", "application/octet-stream"),
+            ("trip.jpg", vault.BINARY),
             ("trip", "video/mp4"),
-            ("bad.penc", "application/octet-stream"),
+            ("bad.penc", vault.BINARY),
         ):
             with self.assertRaises(frappe.PermissionError):
                 create(filename, mime)
         with self.assertRaises(frappe.PermissionError):
-            create(self.title, "application/octet-stream", replaces=self.file)
+            create(self.title, vault.BINARY, replaces=self.file)
 
     def test_local_search_metadata_scope(self):
         legacy = self.node("trip.mp4", "video/mp4")
@@ -207,20 +208,6 @@ class TestEncryptedLibrary(IntegrationTestCase):
         with self.assertRaises(frappe.ValidationError):
             vault.status()
 
-    def test_plaintext_deletion_preserves_encrypted_privacy(self):
-        legacy = self.node("old.jpg", "image/jpeg")
-        hidden.set_hidden([self.file, legacy])
-        photos.set_archived([self.file, legacy])
-        with patch.object(frappe.db, "commit"):
-            account.purge_library(self.owner)
-        self.assertFalse(frappe.db.exists(drive.NODE, legacy))
-        self.assertTrue(vault.enrolled(self.owner))
-        self.assertTrue(frappe.db.exists(drive.NODE, self.file))
-        for doctype in ("Photo Hidden", "Photo Archive"):
-            self.assertTrue(frappe.db.exists(doctype, {"file": self.file}))
-            self.assertFalse(frappe.db.exists(doctype, {"file": legacy}))
-        self.assertEqual(photos.timeline(encrypted=1)["rows"], [])
-
     def test_confirmed_account_cleanup_keeps_keys_until_purged(self):
         email = "old-" + self.owner
         with self.assertRaises(frappe.PermissionError):
@@ -274,4 +261,41 @@ class TestEncryptedLibrary(IntegrationTestCase):
         for doctype in ("Photo Hidden", "Photo Archive"):
             rows = frappe.get_all(doctype, filters={"user": self.owner}, pluck="file")
             self.assertEqual(set(rows), {kept, self.file})
+        # Retry the remaining plaintext item and exercise the full-success cleanup path.
+        with patch.object(frappe.db, "commit"):
+            account.purge_library(self.owner)
         self.assertTrue(vault.enrolled(self.owner))
+        for doctype in ("Photo Hidden", "Photo Archive"):
+            self.assertEqual(frappe.get_all(doctype, filters={"user": self.owner}, pluck="file"), [self.file])
+        self.assertFalse(frappe.db.exists(drive.NODE, kept))
+        self.assertFalse(frappe.db.exists(drive.NODE, removed))
+        self.assertTrue(frappe.db.exists(drive.NODE, self.file))
+        self.assertEqual(photos.timeline(encrypted=1)["rows"], [])
+
+    def test_album_picker_and_writes_exclude_ciphertext(self):
+        legacy = self.node("ordinary.jpg", "image/jpeg")
+        album = albums.create_album("Fixture")
+        self.assertFalse(albums.get_album(album).allow_plaintext_upload)
+        for op in ("write", "selfie"):
+            with self.assertRaises(frappe.PermissionError):
+                albums.album_upload_access(album, op)
+        self.assertEqual([row.name for row in albums.album_candidates()["rows"]], [legacy])
+        for invalid in (self.file, self.node("notes.penc", vault.BINARY)):
+            with self.assertRaises(frappe.PermissionError):
+                albums.add_to_album(album, [legacy, invalid])
+        hidden.set_hidden([legacy])
+        with self.assertRaises(frappe.PermissionError):
+            albums.add_to_album(album, [legacy])
+        hidden.set_hidden([legacy], False)
+        self.assertFalse(frappe.db.exists("Photo Album Item", {"album": album}))
+        self.assertEqual(albums.add_to_album(album, [legacy]), 1)
+        self.assertEqual(albums.album_files(album), [legacy])
+
+    def test_legacy_album_upload_access(self):
+        frappe.db.delete("Photo Vault", {"user": self.owner})
+        album = albums.create_album("Fixture")
+        self.assertTrue(albums.get_album(album).allow_plaintext_upload)
+        for op in ("write", "selfie"):
+            self.assertEqual(albums.album_upload_access(album, op)["user"], self.owner)
+        with self.assertRaises(frappe.PermissionError):
+            albums.album_upload_access(album, "unknown")

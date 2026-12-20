@@ -68,7 +68,7 @@
           ref="searchForm"
           class="hidden sm:block"
           data-photos-search
-          @submit.prevent="search"
+          @submit.prevent="openSearch"
         >
           <TextInput
             v-model="query"
@@ -236,6 +236,7 @@ interface Action {
   icon: Component
   keepSelection?: boolean
   more?: boolean
+  requiresPlaintext?: boolean
   run: (names: string[]) => unknown
 }
 
@@ -309,7 +310,7 @@ const writable = () =>
     .filter((row) => row.write)
     .map((row) => row.name)
 
-const actions = computed<Action[]>(() => {
+const selectionActions = computed<Action[]>(() => {
   const addToAlbum: Action = {
     label: __('Add to album'),
     icon: LucideImagePlus,
@@ -331,6 +332,7 @@ const actions = computed<Action[]>(() => {
   const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
   const movie: Action = {
     label: __('Create movie'),
+    requiresPlaintext: true,
     icon: LucideClapperboard,
     keepSelection: true,
     more: true,
@@ -339,32 +341,6 @@ const actions = computed<Action[]>(() => {
         names.filter((name) => !isVideo(rowFor(name))),
         props.album?.name,
       ),
-  }
-
-  const animation: Action = {
-    label: __('Create animation'),
-    icon: LucideImagePlay,
-    more: true,
-    run: once('animation', async (names) => {
-      const photos = names.filter((name) => !isVideo(rowFor(name)))
-      if (photos.length < 2) return toast.warning(__('Pick at least two photos for an animation'))
-      try {
-        const created = await createAnimation(photos.slice(0, 50), props.album?.name)
-        notifyUploaded()
-        toast.success(__('Animation saved to your photos'), {
-          duration: 8000,
-          action: {
-            label: __('View'),
-            onClick: async () => {
-              const row = await getPhotoRow(created)
-              if (row) openLightbox(createStaticFeed([row]), row.name)
-            },
-          },
-        })
-      } catch (error) {
-        toast.error(errorText(error) || __('Could not create the animation'))
-      }
-    }),
   }
 
   if (props.mode === 'trash')
@@ -390,7 +366,7 @@ const actions = computed<Action[]>(() => {
         icon: LucideUserX,
         run: (names) => emit('remove-from-person', names),
       },
-      ...(enrolled.value === false ? [movie] : []),
+      movie,
       toTrash,
     ]
   if (props.mode === 'hidden')
@@ -404,13 +380,14 @@ const actions = computed<Action[]>(() => {
   if (props.mode === 'album') {
     const canDownload = props.album?.access?.download !== 0
     const list: Action[] = loggedIn.value
-      ? [addToAlbum, ...(canDownload ? (enrolled.value === false ? [save, movie] : [save]) : [])]
+      ? [addToAlbum, ...(canDownload ? [save, movie] : [])]
       : canDownload
         ? [save]
         : []
-    if (enrolled.value === false && loggedIn.value && canDownload && !props.album?.access?.owner)
+    if (loggedIn.value && canDownload && !props.album?.access?.owner)
       list.push({
         label: __('Save to your photos'),
+        requiresPlaintext: true,
         icon: LucideImageDown,
         run: once('save-to-library', async (names) => {
           const saved = await saveToLibrary(names, props.album?.name)
@@ -441,7 +418,33 @@ const actions = computed<Action[]>(() => {
     favourite,
     addToAlbum,
     save,
-    ...(enrolled.value === false ? [movie, animation] : []),
+    movie,
+    {
+      label: __('Create animation'),
+      requiresPlaintext: true,
+      icon: LucideImagePlay,
+      more: true,
+      run: once('animation', async (names) => {
+        const photos = names.filter((name) => !isVideo(rowFor(name)))
+        if (photos.length < 2) return toast.warning(__('Pick at least two photos for an animation'))
+        try {
+          const created = await createAnimation(photos.slice(0, 50), props.album?.name)
+          notifyUploaded()
+          toast.success(__('Animation saved to your photos'), {
+            duration: 8000,
+            action: {
+              label: __('View'),
+              onClick: async () => {
+                const row = await getPhotoRow(created)
+                if (row) openLightbox(createStaticFeed([row]), row.name)
+              },
+            },
+          })
+        } catch (error) {
+          toast.error(errorText(error) || __('Could not create the animation'))
+        }
+      }),
+    },
     {
       label: __('Create collage'),
       icon: LucideLayoutGrid,
@@ -474,6 +477,9 @@ const actions = computed<Action[]>(() => {
   ]
 })
 
+const actions = computed(() =>
+  selectionActions.value.filter((action) => !action.requiresPlaintext || enrolled.value === false),
+)
 const overflow = computed(() => actions.value.filter((action) => action.more))
 const inlineActions = computed(() =>
   overflow.value.length > 1 ? actions.value.filter((action) => !action.more) : actions.value,
@@ -526,12 +532,6 @@ async function deleteSelected() {
   confirmDelete.value = false
   if ((await removeForever([...selection])) === false) return
   clearSelection()
-}
-
-function search() {
-  const term = query.value.trim()
-  if (!term) return
-  if (route.name !== 'photos-search') openSearch()
 }
 
 const pickFiles = () => pickAndUpload(props.album?.name)

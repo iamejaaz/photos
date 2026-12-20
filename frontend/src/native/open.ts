@@ -37,7 +37,7 @@ export async function watchSharedItems() {
   await plugin.addListener('shared', ({ count }) =>
     toast.info(
       count === 1 ? __('Adding 1 item to your library') : __('Adding {0} items to your library', [count]),
-      { duration: 8000, action: { label: __('View'), onClick: () => show('/') } },
+      { duration: 8000, action: { label: __('View'), onClick: () => show({ name: 'photos-recent' }) } },
     ),
   )
 }

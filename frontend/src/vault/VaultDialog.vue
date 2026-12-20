@@ -68,12 +68,7 @@
         <Button type="submit" variant="solid" :loading="busy">{{
           account.envelope ? __('Unlock') : __('Continue')
         }}</Button>
-        <Button
-          v-if="account.envelope"
-          type="button"
-          variant="ghost"
-          @click="toggleRecovery"
-        >
+        <Button v-if="account.envelope" type="button" variant="ghost" @click="toggleRecovery">
           {{ recovery ? __('Use passphrase') : __('Use recovery code') }}
         </Button>
       </form>
@@ -86,10 +81,9 @@ import { Button } from 'frappe-ui'
 import LucideArrowLeft from '~icons/lucide/arrow-left'
 import LucideLock from '~icons/lucide/lock'
 import { useBackClose } from '../composables/useBackClose'
-import { activate, backupFailed, closeVault, finishUnlock, provisionBackup, unlocked, vaultCall } from './session'
+import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked, vaultCall } from './session'
 import { createVault, unlockVault } from './crypto'
-type Account = { user: string; envelope: string | null }
-const native = Boolean(import.meta.env.VITE_NATIVE)
+type Account = Awaited<ReturnType<typeof vaultStatus>>
 const dialog = ref<HTMLDialogElement>()
 const account = ref<Account>()
 const secret = ref('')
@@ -102,7 +96,6 @@ const error = ref('')
 const loading = ref(false)
 let disposed = false
 async function load() {
-
   account.value = undefined
   confirmed.value = recovery.value = false
   loading.value = true
@@ -112,7 +105,7 @@ async function load() {
       error.value = __('Encryption requires HTTPS and a browser with Web Crypto support.')
       return
     }
-    account.value = await vaultCall<Account>('status')
+    account.value = await vaultStatus()
   } catch {
     error.value = __('Cannot load encryption settings. Check your secure connection and site version.')
   } finally {
@@ -157,7 +150,7 @@ async function register() {
       envelope: pending.value.envelope,
       user: account.value?.user,
     })
-    const stored = await vaultCall<Account>('status')
+    const stored = await vaultStatus()
     if (disposed) return
     if (user !== account.value?.user || user !== stored.user || stored.envelope !== pending.value.envelope)
       throw new Error()
@@ -174,17 +167,8 @@ async function register() {
 }
 
 async function ready() {
-  if (native) await connect()
+  if (import.meta.env.VITE_NATIVE) await provisionBackup()
   if (!disposed && unlocked.value) finishUnlock()
-}
-
-async function connect() {
-  try {
-    await provisionBackup()
-    backupFailed.value = false
-  } catch {
-    backupFailed.value = true
-  }
 }
 
 useBackClose(() => true, closeVault)

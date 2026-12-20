@@ -1,4 +1,4 @@
-import { privateFetch } from './transport'
+import { privateCall } from './transport'
 import { computed, ref } from 'vue'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
@@ -14,7 +14,7 @@ export const enrolled = computed(() => {
 
 export async function checkEnrollment() {
   try {
-    await vaultCall('status')
+    await vaultStatus()
     return enrolled.value
   } catch {
     enrollment.value = null
@@ -28,24 +28,18 @@ export const backupFailed = ref(false)
 let active: { user: string; site: string; key: VaultKey } | null = null
 let waiting: ((ok: boolean) => void)[] = []
 
-export async function vaultCall<T>(method: string, data: object = {}): Promise<T> {
+export const vaultCall = <T>(method: string, data?: object) =>
+  privateCall<T>('photos.api.vault.' + method, data)
+
+export async function vaultStatus() {
   const site = siteOrigin()
-  const response = await privateFetch('/api/method/photos.api.vault.' + method, {
-    method: 'POST',
-    cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
-    body: JSON.stringify(data),
-  })
-  if (!response.ok) throw new Error(__('Could not reach Photos. Try again.'))
-  const { message } = await response.json()
-  if (message === undefined) throw new Error(__('Unexpected response from Photos'))
-  if (method === 'status') {
-    if (!message?.user || message.user !== getSessionUser() || site !== siteOrigin() ||
-        (message.envelope !== null && !message.envelope)) throw new Error(__('Invalid encryption status'))
-    if (message.envelope || !enrolled.value)
-      enrollment.value = { site, user: message.user, enabled: !!message.envelope }
-  }
-  return message
+  const account = await vaultCall<{ user: string; envelope: string | null }>('status')
+  if (!account?.user || account.user !== getSessionUser() || site !== siteOrigin() ||
+      (account.envelope !== null && !account.envelope)) throw new Error(__('Invalid encryption status'))
+  // Never downgrade an enrolled session based on a stale response.
+  if (account.envelope || !enrolled.value)
+    enrollment.value = { site, user: account.user, enabled: !!account.envelope }
+  return account
 }
 
 export function lock() {
@@ -61,24 +55,24 @@ export function currentKey() {
 }
 
 export async function provisionBackup() {
-  const key = currentKey()
-  const { plugin } = await photosBackup()
-  const encoded = await exportMaster(key)
-  if (!active || currentKey() !== key) throw new Error(__('Account changed'))
-  await plugin.setVaultKey({ key: encoded, user: active.user, site: active.site })
+  const key = active?.key
+  if (!key) return false
+  try {
+    const { plugin } = await photosBackup()
+    const encoded = await exportMaster(key)
+    if (!active || currentKey() !== key) return false
+    await plugin.setVaultKey({ key: encoded, user: active.user, site: active.site })
+    if (active?.key !== key) return false
+    backupFailed.value = false
+    return true
+  } catch {
+    if (active?.key === key) backupFailed.value = true
+    return false
+  }
 }
 
 export async function unlockBackup() {
-  if (!(await requestUnlock())) return false
-  if (backupFailed.value) {
-    try {
-      await provisionBackup()
-      backupFailed.value = false
-    } catch {
-      return false
-    }
-  }
-  return true
+  return (await requestUnlock()) && (!backupFailed.value || provisionBackup())
 }
 
 export function activate(key: VaultKey, user: string) {
@@ -88,15 +82,13 @@ export function activate(key: VaultKey, user: string) {
   unlocked.value = true
 }
 
-export function finishUnlock() {
-  waiting.splice(0).forEach((resolve) => resolve(true))
-  closeVault()
+function settleUnlock(ok: boolean) {
+  visible.value = false
+  waiting.splice(0).forEach((resolve) => resolve(ok))
 }
 
-export function closeVault() {
-  visible.value = false
-  waiting.splice(0).forEach((resolve) => resolve(false))
-}
+export const closeVault = () => settleUnlock(false)
+export const finishUnlock = () => settleUnlock(true)
 
 export async function requestUnlock() {
   if (unlocked.value) {

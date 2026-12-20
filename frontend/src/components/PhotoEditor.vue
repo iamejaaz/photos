@@ -168,14 +168,13 @@ import LucideFlipHorizontal2 from '~icons/lucide/flip-horizontal-2'
 import LucideRotateCw from '~icons/lucide/rotate-cw'
 import LucideX from '~icons/lucide/x'
 
-import { type Photo, getUploadFolder } from '../resources/photos'
+import type { Photo } from '../resources/photos'
 import { originalUrl, thumbnailUrl } from '../resources/media'
-import { requestUnlock } from '../vault/session'
-import { uploadFile } from '../resources/drive'
+import { savePersonalCopy } from '../data/uploads'
 import { useBackClose } from '../composables/useBackClose'
 import { applyFilter } from '../data/canvasFilter'
 
-const props = defineProps<{ photo: Photo | null; folder?: string | null; album?: string | null }>()
+const props = defineProps<{ photo: Photo | null }>()
 const emit = defineEmits<{ close: []; saved: [name: string] }>()
 const root = ref<HTMLElement>()
 providePortalTarget(root)
@@ -448,8 +447,8 @@ async function save() {
       type: 'image/jpeg',
       lastModified: new Date(props.photo.taken).getTime(),
     })
-    if (!(await requestUnlock())) return
-    const name = await uploadFile(file, await getUploadFolder(), () => {})
+    const name = await savePersonalCopy(file)
+    if (!name) return
     toast.success(__('Saved to Photos'))
     emit('close')
     emit('saved', name)

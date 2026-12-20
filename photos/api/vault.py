@@ -1,5 +1,4 @@
 import base64
-import binascii
 import json
 import mimetypes
 import re
@@ -16,6 +15,7 @@ from photos.utils.privacy import impersonating
 
 TITLE = re.compile(r"[a-f0-9]{64}\.penc")
 MAX_PREVIEW = 512 * 1024
+BINARY = "application/octet-stream"
 
 
 def _user():
@@ -32,7 +32,7 @@ def register_upload(doc, method=None):
     """Record the node and immutable blob together, never a filename-based ownership claim."""
     if (
         doc.kind != "file"
-        or doc.mime != "application/octet-stream"
+        or doc.mime != BINARY
         or not doc.blob
         or not TITLE.fullmatch(doc.title or "")
         or doc.owner != frappe.session.user
@@ -54,43 +54,22 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
 
 
-def encrypted_condition(node):
-    marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
-    registered = (
-        frappe.qb.from_(marker)
-        .select(marker.file)
-        .where(marker.file == node.name)
-        .where(marker.source == fn.Concat("vault:", node.blob))
-    )
-    return (node.kind == "file") & (node.mime == "application/octet-stream") & node.name.isin(registered)
-
-
-def _previous_uploads(user, root, only=None):
+def _previous_uploads(node, scope, root):
     """Earlier builds did not mark uploads. Verify the container for reads only."""
-    if not root:
-        return []
-    folder = frappe.db.get_value(
-        drive.NODE, {"parent_node": root, "title": drive.LIBRARY_FOLDER, "kind": "folder"}, "name"
+    folder = frappe.qb.DocType(drive.NODE).as_("library")
+    folders = frappe.qb.from_(folder).select(folder.name).where(
+        (folder.parent_node == root) & (folder.title == drive.LIBRARY_FOLDER) & (folder.kind == "folder")
     )
-    if not folder:
-        return []
-    node = frappe.qb.DocType(drive.NODE)
     marker = frappe.qb.DocType("Photo Metadata")
     query = (
         frappe.qb.from_(node)
-        .left_join(marker)
-        .on(marker.file == node.name)
+        .left_join(marker).on(marker.file == node.name)
         .select(node.name, node.title)
-        .where(node.root == root)
-        .where(node.parent_node == folder)
-        .where(node.owner == user)
-        .where(node.kind == "file")
-        .where(node.mime == "application/octet-stream")
+        .where(scope)
+        .where(node.parent_node.isin(folders))
         .where(node.title.like("%.penc"))
         .where(marker.source.isnull())
     )
-    if only:
-        query = query.where(node.name == only)
     names = []
     for name, title in query.run():
         if not TITLE.fullmatch(title):
@@ -105,34 +84,42 @@ def _previous_uploads(user, root, only=None):
     return names
 
 
-def readable_condition(node, user, root, only=None):
-    registered = encrypted_condition(node)
-    previous = _previous_uploads(user, root, only)
-    return registered | node.name.isin(previous) if previous else registered
-
-
-def _files(states=("Active",), *, only=None, registered_only=False, root=None):
+def encrypted_condition(node, *, registered_only=False, root=None, match=None):
+    """Use the same owner, root and blob restrictions for the timeline and direct reads."""
     user = _user()
     root = root or drive.personal_root(user, create=False)
-    node = frappe.qb.DocType(drive.NODE)
-    return (
-        frappe.qb.from_(node)
-        .where(node.root == (root or ""))
-        .where(node.owner == user)
-        .where(node.state.isin(states))
-        .where(encrypted_condition(node) if registered_only else readable_condition(node, user, root, only))
+    scope = (node.root == (root or "")) & (node.owner == user) & (node.kind == "file") & (node.mime == BINARY)
+    if match is not None:
+        scope &= match
+    marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
+    registered = node.name.isin(
+        frappe.qb.from_(marker)
+        .select(marker.file)
+        .where(marker.file == node.name)
+        .where(marker.source == fn.Concat("vault:", node.blob))
     )
+    if root and not registered_only:
+        previous = _previous_uploads(node, scope, root)
+        if previous:
+            registered |= node.name.isin(previous)
+    return scope & registered
 
 
-def _has_files():
-    return bool(_files(("Active", "Trashed")).select("name").limit(1).run())
+def _files(states=("Active",), *, match=None, registered_only=False, root=None):
+    node = frappe.qb.DocType(drive.NODE)
+    scope = node.state.isin(states)
+    if match is not None:
+        scope &= match
+    return frappe.qb.from_(node).where(
+        encrypted_condition(node, registered_only=registered_only, root=root, match=scope)
+    )
 
 
 @frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
     envelope = frappe.db.get_value("Photo Vault", {"user": user}, "envelope")
-    if not envelope and _has_files():
+    if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
     return {"user": user, "envelope": envelope}
 
@@ -149,7 +136,7 @@ def _valid(envelope):
                 for field, size in (("salt", 16), ("pass", 60), ("recovery", 60))
             )
         )
-    except (ValueError, TypeError, binascii.Error):
+    except (ValueError, TypeError):
         return False
 
 
@@ -176,19 +163,16 @@ def missing(names: list[str] | str):
     if not names:
         return []
     node = frappe.qb.DocType(drive.NODE)
-    found = _files().where(node.title.isin(names)).select(node.title).run(pluck=True)
+    found = _files(match=node.title.isin(names)).select(node.title).run(pluck=True)
     return sorted(set(names) - set(found))
 
 
 @frappe.whitelist(methods=["POST"])
 def library(start: int = 0, title: str | None = None):
     node = frappe.qb.DocType(drive.NODE)
-    query = _files()
-    if title is not None:
-        if not TITLE.fullmatch(title):
-            frappe.throw("Invalid encrypted filename")
-        query = query.where(node.title == title)
-
+    if title is not None and not TITLE.fullmatch(title):
+        frappe.throw("Invalid encrypted filename")
+    query = _files(match=node.title == title if title is not None else None)
     return (
         query.select(node.name, node.title)
         .orderby(node.creation, node.name, order=Order.desc)
@@ -217,11 +201,13 @@ def _read(node):
     if not isinstance(node, str) or not node:
         raise frappe.PermissionError
     table = frappe.qb.DocType(drive.NODE)
-    registered = _files(("Active", "Trashed"), registered_only=True)
-    if not registered.where(table.name == node).select(table.name).limit(1).run():
-        prior = _files(("Active", "Trashed"), only=node)
-        if not prior.where(table.name == node).select(table.name).limit(1).run():
-            raise frappe.PermissionError
+    # Fast path for registered files avoids reading the old container twice.
+    for registered_only in (True, False):
+        query = _files(("Active", "Trashed"), match=table.name == node, registered_only=registered_only)
+        if query.select(table.name).limit(1).run():
+            break
+    else:
+        raise frappe.PermissionError
     if frappe.db.exists("Photo Hidden", {"user": _user(), "file": node}):
         from photos.api.hidden import _require_unlocked
 
@@ -233,7 +219,7 @@ def _read(node):
 def _binary(data):
     return Response(
         data,
-        mimetype="application/octet-stream",
+        mimetype=BINARY,
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
 
@@ -255,6 +241,7 @@ def original(node: str):
 PLAINTEXT_METHODS = {
     "photos.api.collect.upload",
     "photos.api.google.import_picked",
+    "photos.api.takeout.create_import",
     "photos.api.takeout.start_import",
     "photos.api.photos.save_to_library",
     "photos.api.edit.trim_video",
@@ -303,7 +290,7 @@ def guard_upload():
     if (
         row.owner != _user()
         or not TITLE.fullmatch(title)
-        or fields.get("mime") != "application/octet-stream"
+        or fields.get("mime") != BINARY
         or fields.get("replaces")
         or not protected
     ):

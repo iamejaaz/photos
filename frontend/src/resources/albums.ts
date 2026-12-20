@@ -1,6 +1,6 @@
 import { call } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
-import { privateFetch } from '../vault/transport'
+import { privateCall, privateFetch } from '../vault/transport'
 import { enrolled } from '../vault/session'
 import { errorMessage } from './drive'
 import { siteOrigin } from '../native/site'
@@ -104,30 +104,33 @@ export const albumAccount = () => JSON.stringify([siteOrigin(), getSessionUser()
 export async function requireAlbumUpload(album: string, operation: 'collect' | 'write' | 'selfie') {
   // get_album can be served from the native offline cache. Never send bytes based on that response.
   const account = albumAccount()
-  const response = await privateFetch(`/api/method/${ALBUMS}.album_upload_access`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
-    body: JSON.stringify({ album, operation }),
-  })
-  const result = response.ok && (await response.json()).message
+  const result = await privateCall<{ user: string; album: string; operation: string }>(
+    `${ALBUMS}.album_upload_access`, { album, operation }
+  )
   if (!result || result.album !== album || result.operation !== operation ||
       result.user !== (getSessionUser() ?? 'Guest') || account !== albumAccount() || enrolled.value)
     throw new Error(__('Unencrypted uploads are unavailable for this album.'))
 }
 
-export async function collectUpload(album: string, file: File, name?: string) {
-  const form = new FormData()
-  form.append('album', album)
-  await requireAlbumUpload(album, 'collect')
-  if (name) form.append('name', name)
-  form.append('file', file, file.name)
-  const response = await privateFetch('/api/method/photos.api.collect.upload', {
+async function submitAlbumForm(method: string, form: FormData) {
+  const response = await privateFetch(`/api/method/${method}`, {
     method: 'POST',
     body: form,
     headers: { 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
   })
   if (!response.ok) throw new Error(await errorMessage(response))
+  return response
 }
+
+export async function collectUpload(album: string, file: File, name?: string) {
+  await requireAlbumUpload(album, 'collect')
+  const form = new FormData()
+  form.append('album', album)
+  if (name) form.append('name', name)
+  form.append('file', file, file.name)
+  await submitAlbumForm('photos.api.collect.upload', form)
+}
+
 export async function findMe(album: string, selfie?: File) {
   const form = new FormData()
   form.append('album', album)
@@ -135,11 +138,6 @@ export async function findMe(album: string, selfie?: File) {
     await requireAlbumUpload(album, 'selfie')
     form.append('selfie', selfie, selfie.name)
   }
-  const response = await privateFetch(`/api/method/${ALBUMS}.find_me`, {
-    method: 'POST',
-    body: form,
-    headers: { 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
-  })
-  if (!response.ok) throw new Error(await errorMessage(response))
+  const response = await submitAlbumForm(`${ALBUMS}.find_me`, form)
   return (await response.json()).message as string[]
 }

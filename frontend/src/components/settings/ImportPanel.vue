@@ -1,9 +1,14 @@
 <template>
   <SettingsHeader
     :title="__('Import from Google Photos')"
-    :description="__('Bring your photos, videos, albums and favourites over from Google Photos.')"
+    :description="enrolled === false ? __('Bring your photos, videos, albums and favourites over from Google Photos.') : undefined"
   />
-  <SettingsBody>
+  <SettingsBody v-if="enrolled !== false">
+    <p class="text-p-base text-ink-gray-7">
+      {{ __('Server imports require unencrypted originals. Download your photos and upload them from this device instead.') }}
+    </p>
+  </SettingsBody>
+  <SettingsBody v-else>
     <GooglePicker class="border-b border-outline-gray-1 py-6" />
     <h3 class="mt-6 text-base font-semibold text-ink-gray-8">{{ __('Import a Google Takeout export') }}</h3>
     <div v-if="takeout.uploading" class="flex flex-col gap-3 pt-2">
@@ -164,6 +169,7 @@ import type { ImportOptions } from '../../resources/takeout'
 import GooglePicker from './GooglePicker.vue'
 import LoadFailed from '../LoadFailed.vue'
 import { discardImport, loadImport, runImport, startTakeout, takeout } from '../../data/imports'
+import { enrolled } from '../../vault/session'
 import { chooseFiles } from '../../data/uploads'
 
 const job = computed(() => takeout.job)
@@ -190,7 +196,9 @@ async function load() {
     loading.value = false
   }
 }
-if (!takeout.job && !takeout.uploading) load()
+watch(enrolled, (enabled) => {
+  if (enabled === false && !takeout.job && !takeout.uploading) load()
+}, { immediate: true })
 watch(
   () => job.value?.name,
   () => Object.assign(options, { mode: 'all', albums: [], years: [], archived: true, favourites: true }),

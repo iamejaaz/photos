@@ -1,3 +1,4 @@
+import { readEncrypted } from '../vault/media'
 import { privateFetch, sendSigned } from '../vault/transport'
 import { enrolled, currentKey, vaultCall } from '../vault/session'
 import { decryptBlob, encryptedName, encryptMedia } from '../vault/crypto'
@@ -13,12 +14,6 @@ interface BatchResult {
   failed: { node: string; type: string; message: string }[]
 }
 
-export class DriveRequestError extends Error {
-  constructor(message: string, readonly status: number, readonly type?: string, readonly freeTitle?: string) {
-    super(message)
-  }
-}
-
 async function drive<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const bytes = body instanceof Blob
   const response = await privateFetch(`${DRIVE}/${path}`, {
@@ -30,10 +25,7 @@ async function drive<T>(method: string, path: string, body?: unknown, signal?: A
       'X-Frappe-CSRF-Token': window.csrf_token ?? '',
     },
   })
-  if (!response.ok) {
-    const { message, first } = await readError(response)
-    throw new DriveRequestError(message, response.status, first?.type, first?.free_title)
-  }
+  if (!response.ok) throw new Error(await errorMessage(response))
   const text = await response.text()
   return (text ? JSON.parse(text).data : undefined) as T
 }
@@ -47,23 +39,17 @@ const batch = async (path: string, body: unknown) => {
 export const setFavourite = (names: string[], value: boolean) =>
   Promise.all(
     names.map((name) =>
-      drive(value ? 'PUT' : 'DELETE', `nodes/${encodeURIComponent(name)}/favourite`, value ? {} : undefined)
-    )
+      drive(value ? 'PUT' : 'DELETE', `nodes/${encodeURIComponent(name)}/favourite`, value ? {} : undefined),
+    ),
   )
-export const trashNodes = (names: string[]) =>
-  batch('nodes/batch', { nodes: names, patch: { state: 'Trashed' } })
-export const restoreNodes = (names: string[]) =>
-  batch('nodes/batch', { nodes: names, patch: { state: 'Active' } })
+export const trashNodes = (names: string[]) => batch('nodes/batch', { nodes: names, patch: { state: 'Trashed' } })
+export const restoreNodes = (names: string[]) => batch('nodes/batch', { nodes: names, patch: { state: 'Active' } })
 export async function deleteForever(names: string[]) {
   await drive('POST', 'nodes/batch', { nodes: names, patch: { state: 'Trashed' } })
   return batch('nodes/batch/purge', { nodes: names })
 }
 
-async function sendDirect(
-  session: Extract<UploadSession, { mode: 'direct' }>,
-  file: File,
-  signal?: AbortSignal
-) {
+async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, file: File, signal?: AbortSignal) {
   const form = new FormData()
   for (const [key, value] of Object.entries(session.fields)) {
     if (typeof value !== 'string' || key.toLowerCase() === 'file') throw new Error(__('Invalid storage form'))
@@ -74,12 +60,7 @@ async function sendDirect(
   if (!response.ok) throw new Error(__('Upload failed. Try again.'))
 }
 
-async function sendFile(
-  file: File,
-  parent: string,
-  onProgress: (loaded: number) => void,
-  signal?: AbortSignal
-) {
+async function sendFile(file: File, parent: string, onProgress: (loaded: number) => void, signal?: AbortSignal) {
   const session = await drive<UploadSession>(
     'POST',
     'uploads',
@@ -94,12 +75,7 @@ async function sendFile(
     let offset = 0
     while (offset < file.size) {
       const chunk = file.slice(offset, offset + CHUNK_SIZE)
-      const reply = await drive<{ received: number }>(
-        'PUT',
-        `uploads/${id}/chunk?offset=${offset}`,
-        chunk,
-        signal
-      )
+      const reply = await drive<{ received: number }>('PUT', `uploads/${id}/chunk?offset=${offset}`, chunk, signal)
       if (reply.received !== offset + chunk.size) throw new Error(__('Upload failed. Try again.'))
       offset = reply.received
       onProgress(Math.min(file.size, offset))
@@ -120,13 +96,13 @@ async function sendFile(
   return node.name
 }
 
-export function uploadUnencryptedAlbumFile(
+export function uploadLegacyFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
   signal?: AbortSignal
 ) {
-  if (enrolled.value !== false) throw new Error(__('Album uploads require an unencrypted library.'))
+  if (enrolled.value !== false) throw new Error(__('This upload requires an unencrypted library.'))
   return sendFile(file, parent, onProgress, signal)
 }
 
@@ -138,11 +114,7 @@ export async function verifyUpload(file: File, title: string, signal?: AbortSign
   if (!Array.isArray(rows) || key !== currentKey() || signal?.aborted) throw invalid
   if (!rows.length) return undefined
   if (rows.length !== 1 || rows[0].title !== title) throw invalid
-  const response = await privateFetch(
-    '/api/method/photos.api.vault.original?node=' + encodeURIComponent(rows[0].name),
-    { signal }
-  )
-  if (!response.ok) throw invalid
+  const response = await readEncrypted('original', rows[0].name, signal)
   const plain = await decryptBlob(key, title, await response.blob()).catch(() => {
     throw invalid
   })
@@ -166,43 +138,35 @@ export async function uploadFile(
     const key = currentKey()
     const encrypted = await encryptMedia(key, file)
     if (key !== currentKey()) throw new Error(__('Account changed'))
-    try {
-      const name = await sendFile(
-        encrypted,
-        parent,
-        (bytes) => onProgress(Math.min(bytes, file.size)),
-        signal
-      )
-      if (key !== currentKey()) throw new Error(__('Account changed'))
-      return name
-    } catch (error) {
+    const progress = (bytes: number) => onProgress(Math.min(bytes, file.size))
+    const name = await sendFile(encrypted, parent, progress, signal).catch(async (error) => {
       if (signal?.aborted || key !== currentKey()) throw error
-      const verified = await verifyUpload(file, encrypted.name, signal).catch(() => {
-        throw error
-      })
+      // A conflict or lost finish response counts only after a verified readback.
+      const verified = await verifyUpload(file, encrypted.name, signal).catch(() => undefined)
       if (!verified) throw error
       return verified
-    }
+    })
+    if (key !== currentKey()) throw new Error(__('Account changed'))
+    return name
   } catch (error) {
     if (error instanceof TypeError) throw new Error(__('Upload failed. Try again.'))
     throw error
   }
 }
 
-async function readError(response: Response) {
+export async function errorMessage(response: Response) {
   const fallback = response.status === 413 ? __('This file is too large') : __('Upload failed. Try again.')
   try {
     const body = await response.json()
-    const first = Array.isArray(body.errors) ? body.errors[0] : undefined
-    if (first?.message) return { message: first.message as string, first }
+    if (body.errors?.[0]?.message) return body.errors[0].message
     const messages = JSON.parse(body._server_messages || '[]')
-    if (messages.length) return { message: JSON.parse(messages[0]).message as string, first }
-    return { message: (response.status < 500 && body.exception) || fallback, first }
+    if (messages.length) return JSON.parse(messages[0]).message
+    return (response.status < 500 && body.exception) || fallback
   } catch {
-    return { message: fallback, first: undefined }
+    return fallback
   }
 }
-export const errorMessage = async (response: Response) => (await readError(response)).message
+
 const OLDER_SITE = /Failed to get method for command|has no attribute|Method not found/
 
 const NETWORK_FAILURE = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/
@@ -210,8 +174,7 @@ export const CHUNK_FAILURE = /dynamically imported module|Importing a module scr
 
 export const errorText = (error: unknown) => {
   const text = (error as { messages?: string[] }).messages?.find(Boolean) || (error as Error)?.message
-  if (text && (NETWORK_FAILURE.test(text) || CHUNK_FAILURE.test(text)))
-    return __("You're offline. Connect to the internet and try again.")
+  if (text && (NETWORK_FAILURE.test(text) || CHUNK_FAILURE.test(text))) return __("You're offline. Connect to the internet and try again.")
   return text && OLDER_SITE.test(text)
     ? __('Your site needs a newer version of Photos for this. Ask your administrator to update it.')
     : text

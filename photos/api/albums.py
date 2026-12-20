@@ -12,7 +12,7 @@ from frappe.utils.password import delete_all_passwords_for, get_decrypted_passwo
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import ACTIVE, PAGE_SIZE, Hidden, media_query
+from photos.api.photos import ACTIVE, PAGE_SIZE, Hidden, media_base, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
@@ -197,6 +197,10 @@ def can_take(file, album=None):
     return can_access(file, "read") or bool(album and album_access(album)["download"])
 
 
+def _visible_to_album():
+    return Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner))
+
+
 def visible_files(album, order=Order.asc):
     return (
         frappe.qb.from_(AlbumItem)
@@ -205,7 +209,7 @@ def visible_files(album, order=Order.asc):
         .select(AlbumItem.file)
         .where(AlbumItem.album == album)
         .where(Node.state == ACTIVE)
-        .where(Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)))
+        .where(_visible_to_album())
         .orderby(AlbumItem.creation, order=order)
         .run(pluck=True)
     )
@@ -470,14 +474,20 @@ def _allow_plaintext_upload(owner):
     return bool(owner) and not frappe.db.exists("Photo Vault", {"user": ["in", list(users)]})
 
 
+def _require_plaintext_upload(album):
+    owner = frappe.db.get_value(ALBUM, album, "owner")
+    if not _allow_plaintext_upload(owner):
+        frappe.throw("Unencrypted uploads are unavailable for this album.", frappe.PermissionError)
+    return owner
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def album_upload_access(album: str, operation: str):
     permission = {"collect": "upload", "selfie": "read", "write": "write"}.get(operation)
     if not permission:
         frappe.throw("Invalid album operation.", frappe.PermissionError)
     _require(album, permission)
-    if not _allow_plaintext_upload(frappe.db.get_value(ALBUM, album, "owner")):
-        frappe.throw("Unencrypted uploads are unavailable for this album.", frappe.PermissionError)
+    _require_plaintext_upload(album)
     return {"user": frappe.session.user, "album": album, "operation": operation}
 
 
@@ -531,9 +541,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         .limit(limit + 1)
         .offset(start)
     )
-    query = query.where(
-        Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner))
-    )
+    query = query.where(_visible_to_album())
     if only is not None:
         only = json.loads(only) if isinstance(only, str) else only
         query = query.where(Node.name.isin(only or [""]))
@@ -581,8 +589,7 @@ def find_me(album: str):
         return sorted(faces.find_known(person, visible_files(album)))
     if not upload:
         frappe.throw("Take a selfie first.")
-    if not _allow_plaintext_upload(frappe.db.get_value(ALBUM, album, "owner")):
-        frappe.throw("Selfie upload is unavailable with encryption.", frappe.PermissionError)
+    _require_plaintext_upload(album)
     content = upload.stream.read(SELFIE_MAX_SIZE + 1)
     if len(content) > SELFIE_MAX_SIZE:
         frappe.throw("That photo is too large.")
@@ -656,8 +663,6 @@ def album_candidates(start: int = 0, limit: int | None = None):
 
 @frappe.whitelist(methods=["POST"])
 def add_to_album(album: str, files: list[str] | str):
-    from photos.api.photos import media_base
-
     _require(album, "write")
     files = _as_list(files)
     if files:
@@ -666,7 +671,7 @@ def add_to_album(album: str, files: list[str] | str):
             media_base(check_permission=False, archived=None)
             .select(Node.name)
             .where(Node.name.isin(files))
-            .where(Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)))
+            .where(_visible_to_album())
             .run(pluck=True)
         )
         if set(eligible) != set(files):

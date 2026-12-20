@@ -95,6 +95,11 @@ final class VaultPhoto {
         return number >= minimum && number <= 9007199254740991L && number == Math.rint(number);
     }
 
+    static boolean supported(String mime) {
+        return mime.matches("image/(jpeg|jpg|png|gif|bmp|webp|avif|heic|heif|heic-sequence|heif-sequence|tiff|x-adobe-dng|dng)")
+            || mime.matches("video/(mp4|quicktime|webm|x-matroska|x-m4v|mpeg|3gpp|3gpp2|x-msvideo|mp2t)");
+    }
+
     static boolean validPreview(JSONObject data, long size) {
         if (!(data.opt("name") instanceof String) || !(data.opt("mime") instanceof String)
                 || !(data.opt("thumb") instanceof String) || !(data.opt("duration") instanceof Number)
@@ -106,10 +111,7 @@ final class VaultPhoto {
                 || !thumb.startsWith("/9j/")) return false;
         double duration = data.optDouble("duration");
         if (!Double.isFinite(duration)) return false;
-        if (mime.matches("image/(jpeg|jpg|png|gif|bmp|webp|avif|heic|heif|heic-sequence|heif-sequence|tiff|x-adobe-dng|dng)")) {
-            if (duration != 0) return false;
-        } else if (!mime.matches("video/(mp4|quicktime|webm|x-matroska|x-m4v|mpeg|3gpp|3gpp2|x-msvideo|mp2t)")
-                || duration <= 0) return false;
+        if (!supported(mime) || (mime.startsWith("video/") ? duration <= 0 : duration != 0)) return false;
         try {
             byte[] jpeg = Base64.decode(thumb, Base64.NO_WRAP);
             int n = jpeg.length;

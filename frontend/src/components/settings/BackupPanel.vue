@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import {
   Button,
@@ -99,22 +99,13 @@ import {
 } from 'frappe-ui'
 import dayjs from 'dayjs'
 
-import { type BackupStatus, canBackUp, photosBackup, startBackup, waitingFor } from '../../native/backup'
+import { type BackupStatus, canBackUp, photosBackup, startBackup, useBackupStatus, waitingFor } from '../../native/backup'
 import { nativePlatform } from '../../native/platform'
 import { useRouter } from 'vue-router'
 import { requestUnlock, unlockBackup } from '../../vault/session'
 import { settings } from '../../data/dialogs'
 
-
-const status = ref<BackupStatus | null>(null)
-let stop: (() => void) | undefined
-
-photosBackup().then(async ({ plugin }) => {
-  status.value = await plugin.getStatus()
-  const handle = await plugin.addListener('status', (next) => (status.value = next))
-  stop = () => handle.remove()
-})
-onBeforeUnmount(() => stop?.())
+const status = useBackupStatus()
 
 useEventListener(document, 'visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return

@@ -34,7 +34,7 @@
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && photo.write && !photo.encrypted" :text="__('Share')">
+            <Tooltip v-if="inDrive && canWriteMetadata" :text="__('Share')">
               <button
                 class="flex lightbox-button max-sm:hidden"
                 @click="openShare([photo.name])"
@@ -43,7 +43,7 @@
                 <LucideShare2 class="size-5" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && photo.write && !photo.encrypted && (!isVideo(photo) || enrolled === false)" :text="isVideo(photo) ? __('Trim') : __('Edit')">
+            <Tooltip v-if="inDrive && canEdit" :text="isVideo(photo) ? __('Trim') : __('Edit')">
               <button
                 class="flex lightbox-button max-sm:hidden"
                 @click="editing = true"
@@ -272,11 +272,11 @@
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
         >
-          <button v-if="inDrive && photo.write && !photo.encrypted" class="viewer-action" @click="openShare([photo.name])">
+          <button v-if="inDrive && canWriteMetadata" class="viewer-action" @click="openShare([photo.name])">
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive && photo.write && !photo.encrypted && (!isVideo(photo) || enrolled === false)" class="viewer-action" @click="editing = true">
+          <button v-if="inDrive && canEdit" class="viewer-action" @click="editing = true">
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>
@@ -343,7 +343,7 @@
           </div>
           <div v-if="details" class="flex flex-col gap-5 px-5 pb-8 text-base max-sm:pb-4">
             <Textarea
-              v-if="photo.write && !photo.encrypted"
+              v-if="canWriteMetadata"
               v-model="caption"
               :placeholder="__('Add a caption')"
               :rows="2"
@@ -360,7 +360,7 @@
               </div>
               <dl class="flex flex-col gap-3">
                 <InfoRow :icon="LucideCalendar" :title="takenTitle" :subtitle="takenSubtitle">
-                  <template v-if="photo.write && !photo.encrypted" #action>
+                  <template v-if="canWriteMetadata" #action>
                     <Button
                       variant="ghost"
                       :aria-label="__('Edit date')"
@@ -396,7 +396,7 @@
                   "
                   :href="`https://www.openstreetmap.org/?mlat=${meta.latitude}&mlon=${meta.longitude}#map=14/${meta.latitude}/${meta.longitude}`"
                 >
-                  <template v-if="photo.write && !photo.encrypted" #action>
+                  <template v-if="canWriteMetadata" #action>
                     <Button
                       variant="ghost"
                       :aria-label="__('Edit location')"
@@ -407,7 +407,7 @@
                   </template>
                 </InfoRow>
                 <button
-                  v-else-if="photo.write && !photo.encrypted"
+                  v-else-if="canWriteMetadata"
                   class="flex items-center gap-3 text-left text-ink-gray-5 hover:text-ink-gray-8"
                   @click="editMetadata('location', [photo.name])"
                 >
@@ -440,7 +440,7 @@
                   <router-link v-else :to="{ name: 'photos-person', params: { person: entry.person } }">
                     <FaceAvatar :face="entry.face" class="size-12" />
                   </router-link>
-                  <Dropdown v-if="photo.write && !photo.encrypted" :options="faceMenu(entry)" class="w-full">
+                  <Dropdown v-if="canWriteMetadata" :options="faceMenu(entry)" class="w-full">
                     <button class="w-full truncate text-xs text-ink-gray-7 hover:underline">
                       {{ entry.person_name || __('Add a name') }}
                     </button>
@@ -521,8 +521,6 @@
     />
     <PhotoEditor
       :photo="editing && photo && !isVideo(photo) ? photo : null"
-      :folder="details?.folder"
-      :album="writableAlbum"
       @close="editing = false"
       @saved="openCopy"
     />
@@ -638,6 +636,8 @@ const router = useRouter()
 const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
 const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
+const canWriteMetadata = computed(() => photo.value?.write && !photo.value.encrypted)
+const canEdit = computed(() => canWriteMetadata.value && (!isVideo(photo.value!) || enrolled.value === false))
 const loaded = ref(false)
 const broken = ref(false)
 const sharp = ref(false)

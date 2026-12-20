@@ -13,6 +13,9 @@ export type Preview = {
 }
 
 const utf8 = new TextEncoder()
+const strictText = new TextDecoder('utf-8', { fatal: true })
+const packetOverhead = 12 + 16 // AES-GCM nonce and authentication tag
+const keyEnd = 64 + 32 + packetOverhead // identifier and wrapped file key
 const random = (size: number) => crypto.getRandomValues(new Uint8Array(size))
 export const chunkBytes = 4194304
 const maxPreview = 524288
@@ -54,30 +57,17 @@ async function passwordKey(passphrase: string, salt: Uint8Array<ArrayBuffer>) {
   )
 }
 
+const parameters = (iv: Uint8Array<ArrayBuffer>, context: string) =>
+  ({ name: 'AES-GCM', iv, additionalData: utf8.encode(context) })
+
 async function seal(key: CryptoKey, data: BufferSource, context: string) {
   const iv = random(12)
-  const body = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8.encode(context) },
-    key,
-    data
-  )
-  return { iv, body }
+  const body = await crypto.subtle.encrypt(parameters(iv, context), key, data)
+  return new Blob([iv, body])
 }
 
 function open(key: CryptoKey, packet: Uint8Array<ArrayBuffer>, context: string) {
-  return crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: packet.subarray(0, 12), additionalData: utf8.encode(context) },
-    key,
-    packet.subarray(12)
-  )
-}
-
-async function wrap(key: CryptoKey, master: Uint8Array<ArrayBuffer>, context: string) {
-  const { iv, body } = await seal(key, master, context)
-  const packet = new Uint8Array(60)
-  packet.set(iv)
-  packet.set(new Uint8Array(body), 12)
-  return base64(packet.buffer)
+  return crypto.subtle.decrypt(parameters(packet.subarray(0, 12), context), key, packet.subarray(12))
 }
 
 export async function createVault(passphrase: string) {
@@ -85,11 +75,13 @@ export async function createVault(passphrase: string) {
   const master = random(32)
   const salt = random(16)
   const code = random(32)
+  const wrap = async (key: CryptoKey, kind: string) =>
+    base64(await (await seal(key, master, 'PHE1:' + kind)).arrayBuffer())
   const envelope = JSON.stringify({
     v: 1,
     salt: base64(salt.buffer),
-    pass: await wrap(await passwordKey(passphrase, salt), master, 'PHE1:pass'),
-    recovery: await wrap(await aes(code), master, 'PHE1:recovery'),
+    pass: await wrap(await passwordKey(passphrase, salt), 'pass'),
+    recovery: await wrap(await aes(code), 'recovery'),
   })
   const recovery = base64(code.buffer).replaceAll('+', '-').replaceAll('/', '_').slice(0, -1)
   return { key: await aes(master, true), envelope, recovery }
@@ -264,34 +256,32 @@ export async function encryptMedia(
   const fileKey = await aes(raw)
   const wrapped = await seal(key, raw, 'PHE2:key:' + id)
   const preview = await seal(fileKey, utf8.encode(JSON.stringify(metadata)), 'PHE2:preview:' + id)
-  const length = 124 + 12 + preview.body.byteLength
+  const length = keyEnd + preview.size
   if (length > maxPreview) throw new Error('Thumbnail too large')
   const header = new Uint8Array(8)
   header.set(utf8.encode('PHE2'))
   new DataView(header.buffer).setUint32(4, length)
-  const parts: BlobPart[] = [header, utf8.encode(id), wrapped.iv, wrapped.body, preview.iv, preview.body]
+  const parts: BlobPart[] = [header, utf8.encode(id), wrapped, preview]
   for (let offset = 0; offset < file.size; offset += chunkBytes) {
     const plain = await file.slice(offset, offset + chunkBytes).arrayBuffer()
-    const chunk = await seal(fileKey, plain, chunkAAD(id, offset / chunkBytes, file.size))
-    parts.push(new Blob([chunk.iv, chunk.body]))
+    parts.push(await seal(fileKey, plain, chunkAAD(id, offset / chunkBytes, file.size)))
   }
   return new File(parts, name, { type: 'application/octet-stream' })
 }
 
-
 async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer) {
-  if (packet.byteLength < 28 || packet.byteLength > maxPreview) throw new Error('Invalid preview')
+  if (packet.byteLength < packetOverhead || packet.byteLength > maxPreview) throw new Error('Invalid preview')
   const bytes = new Uint8Array(packet)
   const id = new TextDecoder().decode(bytes.subarray(0, 64))
   const v2 = /^[a-f0-9]{64}$/.test(id)
   if (v2 && /^[a-f0-9]{64}\.penc$/.test(filename) && id + '.penc' !== filename)
     throw new Error('Unexpected media identity')
-  if (v2 && bytes.length < 152) throw new Error('Invalid key packet')
-  const fileKey = v2 ? await aes(await open(key, bytes.subarray(64, 124), 'PHE2:key:' + id)) : key
+  if (v2 && bytes.length < keyEnd + packetOverhead) throw new Error('Invalid key packet')
+  const fileKey = v2 ? await aes(await open(key, bytes.subarray(64, keyEnd), 'PHE2:key:' + id)) : key
   const raw = v2
-    ? await open(fileKey, bytes.subarray(124), 'PHE2:preview:' + id)
+    ? await open(fileKey, bytes.subarray(keyEnd), 'PHE2:preview:' + id)
     : await open(key, bytes, 'PHE1:preview:' + filename)
-  const metadata = validate(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)), !v2)
+  const metadata = validate(JSON.parse(strictText.decode(raw)), !v2)
   return { metadata, fileKey, id: v2 ? id : null }
 }
 
@@ -302,19 +292,19 @@ export async function decryptPreview(key: VaultKey, filename: string, packet: Ar
 export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Blob): Promise<Blob> {
   const header = new DataView(await wholeFile.slice(0, 8).arrayBuffer())
   const length = header.getUint32(4)
-  if (length < 28 || length > maxPreview) throw new Error('Invalid preview length')
+  if (length < packetOverhead || length > maxPreview) throw new Error('Invalid preview length')
   const start = 8 + length
   const { metadata, fileKey, id } = await unpack(key, filename, await wholeFile.slice(8, start).arrayBuffer())
   const chunks = id ? Math.ceil(metadata.size / chunkBytes) : 1
   if (
     header.getUint32(0) !== (id ? 0x50484532 : 0x50484531) ||
-    wholeFile.size !== start + metadata.size + 28 * chunks
+    wholeFile.size !== start + metadata.size + packetOverhead * chunks
   )
     throw new Error('Invalid media length or version')
   const parts: Blob[] = []
   for (let index = 0; index < chunks; index++) {
-    const offset = start + index * (chunkBytes + 28)
-    const packet = await wholeFile.slice(offset, id ? offset + chunkBytes + 28 : undefined).arrayBuffer()
+    const offset = start + index * (chunkBytes + packetOverhead)
+    const packet = await wholeFile.slice(offset, id ? offset + chunkBytes + packetOverhead : undefined).arrayBuffer()
     const aad = id ? chunkAAD(id, index, metadata.size) : 'PHE1:original:' + filename
     parts.push(new Blob([await open(fileKey, new Uint8Array(packet), aad)]))
   }
