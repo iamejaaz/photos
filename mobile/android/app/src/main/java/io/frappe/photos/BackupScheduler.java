@@ -33,7 +33,7 @@ final class BackupScheduler {
             .setConstraints(network(store))
             .build();
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic);
-        watch(context, store);
+        watch(context, store, ExistingWorkPolicy.REPLACE);
         runNow(context, store, false);
     }
 
@@ -53,7 +53,15 @@ final class BackupScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(SOON, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
     }
 
-    static void watch(Context context, BackupStore store) {
+    // A content trigger is one-shot. Queue its successor before handing the
+    // scan to NOW so changes during upload can trigger another scan.
+    static void mediaChanged(Context context, BackupStore store) {
+        if (!store.signedIn() || !store.enabled()) return;
+        watch(context, store, ExistingWorkPolicy.APPEND_OR_REPLACE);
+        runNow(context, store, false);
+    }
+
+    private static void watch(Context context, BackupStore store, ExistingWorkPolicy policy) {
         if (!store.signedIn() || !store.enabled()) return;
         Constraints.Builder constraints = new Constraints.Builder()
             .setRequiredNetworkType(store.wifiOnly() ? NetworkType.UNMETERED : NetworkType.CONNECTED)
@@ -61,8 +69,9 @@ final class BackupScheduler {
             .setTriggerContentUpdateDelay(10, TimeUnit.SECONDS)
             .setTriggerContentMaxDelay(2, TimeUnit.MINUTES);
         if (store.includeVideos()) constraints.addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true);
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class).setConstraints(constraints.build()).build();
-        WorkManager.getInstance(context).enqueueUniqueWork(WATCH, ExistingWorkPolicy.REPLACE, request);
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
+            .addTag(WATCH).setConstraints(constraints.build()).build();
+        WorkManager.getInstance(context).enqueueUniqueWork(WATCH, policy, request);
     }
 
     private static Constraints network(BackupStore store) {

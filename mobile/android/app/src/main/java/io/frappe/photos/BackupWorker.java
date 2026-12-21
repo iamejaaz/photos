@@ -39,6 +39,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 import org.json.JSONArray;
 
 public class BackupWorker extends Worker {
@@ -75,6 +76,10 @@ public class BackupWorker extends Worker {
     public Result doWork() {
         if (store == null) return Result.retry();
         if (!store.signedIn() || !client.account.equals(store.account())) return Result.success();
+        if (getTags().contains(BackupScheduler.WATCH)) {
+            BackupScheduler.mediaChanged(getApplicationContext(), store);
+            return Result.success();
+        }
         if (!LOCK.tryLock()) return Result.retry();
         skipped = null;
         running = true;
@@ -87,7 +92,12 @@ public class BackupWorker extends Worker {
             key = android.util.Base64.decode(client.vaultKey, android.util.Base64.NO_WRAP);
             String folder = client.uploadFolder();
             uploadShared(folder);
-            if (store.enabled() && hasPermission(getApplicationContext())) backupGallery(folder);
+            if (store.enabled() && hasPermission(getApplicationContext())) {
+                scanGallery(store, this::generation, () -> {
+                    client.checkAccount();
+                    if (!isStopped() && store.enabled()) backupGallery(folder);
+                });
+            }
             synchronized (BackupStore.class) {
                 client.checkAccount();
                 if (isStopped()) return Result.retry();
@@ -108,7 +118,6 @@ public class BackupWorker extends Worker {
                 running = false;
                 LOCK.unlock();
                 PhotosBackupPlugin.emit(getApplicationContext());
-                BackupScheduler.watch(getApplicationContext(), store);
             }
         }
     }
@@ -163,6 +172,23 @@ public class BackupWorker extends Worker {
         }
     }
 
+    private long generation() {
+        if (Build.VERSION.SDK_INT < 30) return 0;
+        return MediaStore.getGeneration(getApplicationContext(), MediaStore.VOLUME_EXTERNAL_PRIMARY);
+    }
+
+    interface Scan { void run() throws IOException; }
+
+    // MediaStore can temporarily omit a file while it is being indexed.
+    // Reconcile once, even if the first snapshot looked complete. Further
+    // changes are handled by the independent media watcher.
+    static void scanGallery(BackupStore store, LongSupplier generation, Scan scan) throws IOException {
+        int previous = store.total();
+        long before = generation.getAsLong();
+        scan.run();
+        if (store.total() < previous || generation.getAsLong() != before) scan.run();
+    }
+
     private void backupGallery(String folder) throws IOException {
         List<Item> items = new ArrayList<>();
         if (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_IMAGES)
@@ -176,6 +202,7 @@ public class BackupWorker extends Worker {
         for (Item item : items) if (!store.isDone(item.key)) pending.add(item);
         AtomicInteger done = new AtomicInteger(items.size() - pending.size());
         AtomicInteger dropsInRow = new AtomicInteger();
+        AtomicReference<BackupClient.Dropped> dropped = new AtomicReference<>();
         AtomicReference<IOException> fatal = new AtomicReference<>();
         store.progress(items.size(), done.get());
         PhotosBackupPlugin.emit(getApplicationContext());
@@ -223,7 +250,7 @@ public class BackupWorker extends Worker {
                             return null;
                         } catch (BackupClient.Dropped e) {
                             if (BackupClient.siteDown(e) || dropsInRow.incrementAndGet() >= MAX_DROPS_IN_ROW) fatal.compareAndSet(null, e);
-                            else skipped = e.getMessage();
+                            else dropped.compareAndSet(null, e);
                             return null;
                         } catch (IOException e) {
                             fatal.compareAndSet(null, e);
@@ -243,6 +270,8 @@ public class BackupWorker extends Worker {
                 results(pool.invokeAll(uploads));
                 if (fatal.get() != null) throw fatal.get();
             }
+            // Finish unrelated items first, then schedule a retry even for a single drop.
+            if (dropped.get() != null) throw dropped.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {

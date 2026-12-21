@@ -33,6 +33,28 @@ public class BackupStoreTest {
         target.deleteSharedPreferences(prefix + "photos_backup_stops");
     }
 
+    @Test public void reconcileIncompleteMediaSnapshotBeforeReportingSuccess() throws Exception {
+        BackupStore store = provider.get(app, () -> fixture);
+        AtomicInteger generation = new AtomicInteger();
+        AtomicInteger scans = new AtomicInteger();
+        store.progress(2, 1);
+        BackupWorker.scanGallery(store, generation::get, () -> {
+            int visible = scans.incrementAndGet();
+            store.progress(visible, visible);
+        });
+        assertEquals(2, store.total());
+        assertEquals(2, store.done());
+
+        scans.set(0);
+        BackupWorker.scanGallery(store, generation::get, () -> {
+            scans.incrementAndGet();
+            generation.incrementAndGet();
+        });
+        assertEquals(2, scans.get());
+        BackupWorker.scanGallery(store, generation::get, scans::incrementAndGet);
+        assertEquals(3, scans.get());
+    }
+
     @Test public void concurrentStartsShareOneSuccessfulRetry() throws Exception {
         AtomicInteger opens = new AtomicInteger();
         Callable<BackupStore> start = () -> provider.get(app, () -> {
