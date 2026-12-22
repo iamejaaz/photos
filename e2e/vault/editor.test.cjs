@@ -10,12 +10,16 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   const browser = await engine.launch({ executablePath: process.env.WEBKIT || process.env.CHROME })
   t.after(() => browser.close())
   // WebKit can omit Blob bodies from intercepted requests. Read the actual upload.
-  const server = require('node:http').createServer(async (req, res) => {
+  const server = require('node:http').createServer((req, res) => {
+    // WebKit may finish other API requests as a context closes.
+    if (!req.url.split('?')[0].endsWith('/chunk')) return res.writeHead(404).end()
     const chunks = []
-    for await (const chunk of req) chunks.push(chunk)
-    packet = Buffer.concat(chunks)
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ data: { received: packet.length } }))
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      packet = Buffer.concat(chunks)
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ data: { received: packet.length } }))
+    })
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
