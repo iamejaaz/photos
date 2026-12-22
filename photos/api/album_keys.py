@@ -1,0 +1,223 @@
+"""Opaque file-key wraps for owner-managed, read-only encrypted albums."""
+
+import base64
+import json
+import re
+
+import frappe
+from suite import drive as storage
+
+from photos import drive
+from photos.api import albums, vault
+from photos.api.albums import ALBUM, PUBLIC, AlbumItem, Node
+from photos.utils.privacy import impersonating
+
+ITEM = "Photo Album Item"
+FIELDS = ["owner", "node", "key_epoch", "key_grants", "encrypted", "key_title"]
+
+
+def _check(condition):
+    if not condition:
+        raise frappe.PermissionError
+
+
+def _packet(value, size):
+    if isinstance(value, str) and len(value) == 4 * ((size + 2) // 3):
+        try:
+            decoded = base64.b64decode(value, validate=True)
+            if len(decoded) == size and base64.b64encode(decoded).decode() == value:
+                return value
+        except ValueError:
+            pass
+    raise frappe.ValidationError("Invalid encrypted album packet")
+
+
+def _title(value):
+    _check(isinstance(value, str) and 56 <= len(value) <= 2048)
+    return _packet(value, len(value) * 3 // 4 - value.count("="))
+
+
+@frappe.whitelist(methods=["POST"])
+def rename(album: str, epoch: str, title: str):
+    _owner(album, epoch)
+    frappe.db.set_value(ALBUM, album, "key_title", _title(title))
+    return True
+
+
+def _epoch(value):
+    if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{32}", value):
+        raise frappe.ValidationError("Invalid album version")
+    return value
+
+
+def _owner(album, epoch=None):
+    user = vault._user()
+    doc = frappe.db.get_value(ALBUM, album, FIELDS, as_dict=True, for_update=True)
+    _check(doc and doc.encrypted and doc.owner == user and vault.enrolled(user))
+    if epoch is not None:
+        _check(doc.key_epoch == _epoch(epoch))
+    return doc
+
+
+def _active(album, doc):
+    grants = json.loads(doc.key_grants or "{}")
+    if not grants:
+        return {}
+    return {
+        row.principal: grants[row.principal]
+        for row in albums._shares(list(grants), [album])
+        if row.principal in grants
+    }
+
+
+def restrict(album, doc, user, access):
+    if impersonating():
+        return albums.NO_ACCESS
+    if doc.owner == user:
+        return access | {"upload": 0}
+    active = _active(album, doc)
+    if user not in active:
+        if PUBLIC not in active or albums.link_closed(album, doc):
+            return albums.NO_ACCESS
+        access["download"] = int(doc.allow_download)
+    return access | {"share": 0, "write": 0, "upload": 0}
+
+
+@frappe.whitelist(methods=["POST"])
+def register(public_key: str):
+    user = vault._user()
+    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "sharing_key"], as_dict=True, for_update=True)
+    _check(row and (not row.sharing_key or row.sharing_key == public_key))
+    if not row.sharing_key:
+        frappe.db.set_value("Photo Vault", row.name, "sharing_key", _packet(public_key, 32))
+    return public_key
+
+
+@frappe.whitelist(methods=["POST"])
+def lookup(user: str):
+    _check(vault.enrolled(vault._user()) and user != "Guest" and not user.startswith("$"))
+    if not frappe.db.get_value("User", user, "enabled"):
+        return ""
+    return frappe.db.get_value("Photo Vault", {"user": user}, "sharing_key") or ""
+
+
+def members(album, owner):
+    return (
+        frappe.qb.from_(Node).join(AlbumItem)
+        .on((AlbumItem.file == Node.name) & (AlbumItem.album == album))
+        .where((Node.state == "Active") & vault.encrypted_condition(Node, owner=owner))
+        .where(AlbumItem.wrapped_blob == Node.blob)
+        .where(AlbumItem.wrapped_key.notnull())
+        .where(albums._visible_to_album())
+    )
+
+
+@frappe.whitelist(methods=["POST"])
+def create(title: str, items: dict, epoch: str, is_link: bool = False):
+    _check(vault.enrolled(vault._user()))
+    album = frappe.get_doc({
+        "doctype": ALBUM,
+        "title": "Encrypted album",
+        "key_title": _title(title),
+        "encrypted": 1,
+        "key_epoch": _epoch(epoch),
+        "is_link": int(is_link),
+    }).insert(ignore_permissions=True)
+    if items:
+        add(album.name, epoch, items)
+    return album.name
+
+
+@frappe.whitelist(methods=["POST"])
+def add(album: str, epoch: str, items: dict):
+    _owner(album, epoch)
+    if not items:
+        return 0
+    blobs = dict(
+        vault._files()
+        .where(Node.name.isin(list(items)))
+        .where(albums._visible_to_album())
+        .select(Node.name, Node.blob)
+        .run()
+    )
+    _check(set(blobs) == set(items))
+    existing = set(frappe.get_all(ITEM, filters={"album": album}, pluck="file"))
+    for file in items.keys() - existing:
+        frappe.get_doc({
+            "doctype": ITEM, "album": album, "file": file, "wrapped_blob": blobs[file],
+            "wrapped_key": _packet(items[file], 72),
+        }).insert(ignore_permissions=True)
+    frappe.db.set_value(ALBUM, album, "modified", frappe.utils.now_datetime())
+    return len(items.keys() - existing)
+
+
+def _items(album):
+    return dict(frappe.db.get_values(ITEM, {"album": album}, ["file", "wrapped_key"], for_update=True))
+
+
+@frappe.whitelist(methods=["POST"])
+def owner_state(album: str):
+    doc = _owner(album)
+    active = _active(album, doc)
+    public = active.pop(PUBLIC, None) is not None
+    return {"epoch": doc.key_epoch, "title": doc.key_title, "items": _items(album), "recipients": active, "public": public}
+
+
+@frappe.whitelist(methods=["POST"])
+def share(album: str, epoch: str, principal: str, packet: str):
+    doc = _owner(album, epoch)
+    _check(principal != doc.owner)
+    if principal == PUBLIC:
+        _check(packet == "")
+    else:
+        _check(lookup(principal))
+        _packet(packet, 80)
+    grants = json.loads(doc.key_grants or "{}")
+    grants[principal] = packet
+    drive.grant(doc.node, principal, drive.READ)
+    frappe.db.set_value(ALBUM, album, "key_grants", json.dumps(grants))
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
+def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, recipients: dict, title: str):
+    doc = _owner(album, epoch)
+    grants = _active(album, doc)
+    _check(principal in grants and _epoch(new_epoch) != epoch)
+    del grants[principal]
+    _check(set(recipients) == set(grants) - {PUBLIC} and set(items) == set(_items(album)))
+    for user, packet in recipients.items():
+        grants[user] = _packet(packet, 80)
+    for file, wrapped in items.items():
+        frappe.db.set_value(ITEM, {"album": album, "file": file}, "wrapped_key", _packet(wrapped, 72))
+    drive.revoke(doc.node, principal)
+    frappe.db.set_value(ALBUM, album, {"key_epoch": new_epoch, "key_grants": json.dumps(grants), "key_title": _title(title)})
+    return True
+
+
+@frappe.whitelist(methods=["POST"], allow_guest=True)
+def open_album(album: str):
+    albums._require(album, "read")
+    doc = frappe.db.get_value(ALBUM, album, FIELDS, as_dict=True)
+    _check(doc and doc.encrypted)
+    grants = _active(album, doc)
+    user = frappe.session.user
+    return {"epoch": doc.key_epoch, "packet": grants.get(user), "public": PUBLIC in grants, "owner": doc.owner == user}
+
+
+@frappe.whitelist(methods=["GET"], allow_guest=True)
+def content(album: str, node: str, kind: str = "preview"):
+    access = albums.album_access(album)
+    _check(access["read"] and (kind == "preview" or access["download"]))
+    doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
+    _check(doc and doc.encrypted and kind in ("preview", "original"))
+    rows = members(album, doc.owner).where(Node.name == node).select(Node.title).run(pluck=True)
+    _check(len(rows) == 1 and vault.TITLE.fullmatch(rows[0]))
+    with drive.as_user(doc.owner):
+        stream, _ = storage.read_file(node)
+    if kind == "preview":
+        with stream:
+            return vault._binary(vault._packet(stream, rows[0]))
+    response = vault._binary(iter(lambda: stream.read(256 * 1024), b""))
+    response.call_on_close(stream.close)
+    return response

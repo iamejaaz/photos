@@ -1,4 +1,5 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { unlocked } from '../vault/session'
 import { toast } from 'frappe-ui'
 import {
   type Album,
@@ -27,6 +28,13 @@ export async function loadAlbums() {
     throw error
   }
 }
+watch(unlocked, (ready) => {
+  if (ready) void loadAlbums().catch(() => {})
+  else for (const album of [...albums.value, ...sharedAlbums.value]) {
+    if (album.encrypted) album.title = __('Encrypted album')
+  }
+})
+
 const deleting = new Map<string, boolean>()
 window.addEventListener('pagehide', () => {
   for (const [album, trashPhotos] of deleting) deleteAlbumOnLeave(album, trashPhotos)
@@ -58,12 +66,14 @@ export function deleteAlbumWithUndo(album: Album, trashPhotos: boolean) {
     },
   })
 }
-export const albumPicker = reactive<{ open: boolean; files: string[]; create: boolean }>({
+export const albumPicker = reactive<{ open: boolean; files: string[]; create: boolean; encrypted: boolean }>({
   open: false,
   files: [],
   create: false,
+  encrypted: false,
 })
-export function pickAlbumFor(files: string[], create = false) {
+export function pickAlbumFor(files: string[], create = false, encrypted = false) {
+  albumPicker.encrypted = encrypted
   albumPicker.files = files
   albumPicker.create = create
   albumPicker.open = true

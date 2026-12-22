@@ -184,6 +184,8 @@ test('native offline storage skips search URLs and bodies but retains ordinary t
   } }
   const timeline = 'https://fixture.invalid/api/method/photos.api.photos.timeline'
   const send = async () => new Response('{}')
+  await readThrough(timeline.replace('photos.timeline', 'albums.album_photos'), '{"album":"shared"}', send)
+  await readThrough(timeline.replace('timeline', 'get_details'), '{"album":"shared"}', send)
   await readThrough(timeline, '{"local_search":1}', send)
   await readThrough(timeline, '{"search":"Ada"}', send)
   await readThrough(timeline + '?search=Ada', '', send)

@@ -34,7 +34,7 @@ export function decode(value: string, length: number) {
 }
 
 type Sodium = typeof import('libsodium-wrappers-sumo').default
-async function sodium() {
+export async function sodium() {
   const { default: s } = await import('libsodium-wrappers-sumo')
   await s.ready
   return s
@@ -55,7 +55,7 @@ async function passwordKey(password: string, salt: Uint8Array): Promise<VaultKey
   }
 }
 
-function seal(s: Sodium, key: VaultKey, data: Uint8Array, context: string) {
+export function seal(s: Sodium, key: VaultKey, data: Uint8Array, context: string) {
   const nonce = random(24)
   const body = s.crypto_aead_xchacha20poly1305_ietf_encrypt(data, 'PHS1:' + context, null, nonce, key)
   const packet = new Uint8Array(nonce.length + body.length)
@@ -64,7 +64,7 @@ function seal(s: Sodium, key: VaultKey, data: Uint8Array, context: string) {
   return packet
 }
 
-function open(s: Sodium, key: VaultKey, packet: Uint8Array, context: string) {
+export function open(s: Sodium, key: VaultKey, packet: Uint8Array, context: string) {
   return s.crypto_aead_xchacha20poly1305_ietf_decrypt(
     null, packet.subarray(24), 'PHS1:' + context, packet.subarray(0, 24), key
   )
@@ -163,7 +163,7 @@ export async function unlockVault(envelope: string, secret: string, recovery = f
 }
 
 // A lock can wipe the master while a file read or thumbnail is in flight.
-function requireKey(key: VaultKey) {
+export function requireKey(key: VaultKey) {
   if (!key.some(Boolean)) throw new Error('Photos locked')
   return key
 }
@@ -378,7 +378,9 @@ async function processStream(s: Sodium, state: State, blob: Blob, decryptFrom?: 
   }
 }
 
-async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, original?: Blob) {
+export type FileWrap = { packet: string; context: string }
+
+async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, original?: Blob, wrap?: FileWrap) {
   if (packet.byteLength < keyEnd + packetOverhead || packet.byteLength > maxPreview)
     throw new Error('Invalid preview')
   const bytes = new Uint8Array(packet)
@@ -386,7 +388,9 @@ async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, orig
   if (!/^[a-f0-9]{64}$/.test(id) || (/^[a-f0-9]{64}\.penc$/.test(filename) && id + '.penc' !== filename))
     throw new Error('Unexpected media identity')
   const s = await sodium()
-  const fileKey = open(s, requireKey(key), bytes.subarray(64, keyEnd), 'key:' + id)
+  const fileKey = wrap
+    ? open(s, requireKey(key), decode(wrap.packet, 72), wrap.context)
+    : open(s, requireKey(key), bytes.subarray(64, keyEnd), 'key:' + id)
   try {
     const raw = open(s, fileKey, bytes.subarray(keyEnd), 'preview:' + id)
     const metadata = validate(JSON.parse(strictText.decode(raw)))
@@ -406,14 +410,14 @@ async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, orig
   }
 }
 
-export async function decryptPreview(key: VaultKey, filename: string, packet: ArrayBuffer): Promise<Preview> {
-  return (await unpack(key, filename, packet)).metadata
+export async function decryptPreview(key: VaultKey, filename: string, packet: ArrayBuffer, wrap?: FileWrap): Promise<Preview> {
+  return (await unpack(key, filename, packet, undefined, wrap)).metadata
 }
 
-export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Blob): Promise<Blob> {
+export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Blob, wrap?: FileWrap): Promise<Blob> {
   const header = new DataView(await wholeFile.slice(0, 8).arrayBuffer())
   const length = header.getUint32(4)
   if (header.getUint32(0) !== 0x50485331 || length > maxPreview) throw new Error('Invalid media header')
   const packet = await wholeFile.slice(8, 8 + length).arrayBuffer()
-  return (await unpack(key, filename, packet, wholeFile)).blob!
+  return (await unpack(key, filename, packet, wholeFile, wrap)).blob!
 }

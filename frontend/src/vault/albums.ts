@@ -1,0 +1,219 @@
+import { siteOrigin } from '../native/site'
+import { base64, decode, open, requireKey, seal, sodium, type VaultKey } from './crypto'
+import { currentKey } from './session'
+import { privateCall, privateFetch } from './transport'
+
+type Packets = Record<string, string>
+type State = { title: string; epoch: string; items: Packets; recipients: Packets; public: boolean }
+type Access = { epoch: string; owner: boolean; packet: string | null; public: boolean }
+const call = <T>(name: string, data: object) => privateCall<T>('photos.api.album_keys.' + name, data)
+const epochId = () => crypto.randomUUID().replaceAll('-', '')
+export const albumContext = (epoch: string, node: string) => 'album-file:' + epoch + ':' + node
+
+async function identity(master: VaultKey) {
+  const s = await sodium()
+  const seed = s.crypto_auth_hmacsha256('PHS1:album-identity', requireKey(master))
+  try {
+    return s.crypto_box_seed_keypair(seed)
+  } finally {
+    seed.fill(0)
+  }
+}
+
+export async function registerSharing(master: VaultKey) {
+  const pair = await identity(master)
+  pair.privateKey.fill(0)
+  if (currentKey() === master) await call('register', { public_key: base64(pair.publicKey) })
+}
+
+async function ownerKey(master: VaultKey, epoch: string) {
+  if (!/^[a-f0-9]{32}$/.test(epoch)) throw new Error('Invalid album version')
+  const s = await sodium()
+  return s.crypto_auth_hmacsha256('PHS1:album:' + epoch, requireKey(master))
+}
+
+export async function openAlbum(album: string, hash: string) {
+  const access = await call<Access>('open_album', { album })
+  return resolveKey(album, hash, access)
+}
+
+async function resolveKey(album: string, hash: string, access: Access) {
+  const s = await sodium()
+  let key: VaultKey
+  if (access.public && /^#key=[A-Za-z0-9_-]{43}$/.test(hash)) {
+    key = s.from_base64(hash.slice(5), s.base64_variants.URLSAFE_NO_PADDING)
+  } else if (access.owner) {
+    key = await ownerKey(currentKey(), access.epoch)
+  } else {
+    if (!access.packet) throw new Error(__('Open the complete link from the album owner.'))
+    const pair = await identity(currentKey())
+    try {
+      key = s.crypto_box_seal_open(decode(access.packet, 80), pair.publicKey, pair.privateKey)
+    } finally {
+      pair.privateKey.fill(0)
+    }
+  }
+  return { album, key: requireKey(key), epoch: access.epoch }
+}
+
+export type OpenAlbum = Awaited<ReturnType<typeof openAlbum>>
+
+async function sealTitle(master: VaultKey, epoch: string, title: string) {
+  const s = await sodium()
+  const key = await ownerKey(master, epoch)
+  try {
+    return base64(seal(s, key, new TextEncoder().encode(title.trim()), 'album-title:' + epoch))
+  } finally {
+    key.fill(0)
+  }
+}
+
+export async function readTitle(access: OpenAlbum, packet: string) {
+  const s = await sodium()
+  const bytes = s.from_base64(packet, s.base64_variants.ORIGINAL)
+  return new TextDecoder('utf-8', { fatal: true }).decode(
+    open(s, requireKey(access.key), bytes, 'album-title:' + access.epoch)
+  )
+}
+
+type AlbumRow = {
+  name: string; title: string; encrypted?: number; key_title?: string; key_epoch?: string; key_packet?: string
+}
+
+export async function readTitles<T extends AlbumRow>(rows: T[]) {
+  await Promise.all(rows.map(async (row) => {
+    if (!row.encrypted || !row.key_title || !row.key_epoch) return
+    let access: OpenAlbum | undefined
+    try {
+      const master = currentKey()
+      access = await resolveKey(row.name, '', {
+        epoch: row.key_epoch, public: false, owner: !row.key_packet, packet: row.key_packet || null,
+      })
+      const title = await readTitle(access, row.key_title)
+      if (master === currentKey()) row.title = title
+    } catch {
+      row.title = __('Encrypted album')
+    } finally {
+      access?.key.fill(0)
+    }
+  }))
+  return rows
+}
+
+export async function renameEncryptedAlbum(album: string, name: string) {
+  const master = currentKey()
+  const { epoch } = await call<State>('owner_state', { album })
+  const title = await sealTitle(master, epoch, name)
+  if (master !== currentKey()) throw new Error()
+  await call('rename', { album, epoch, title })
+}
+
+async function wrapFiles(master: VaultKey, epoch: string, files: string[]) {
+  const s = await sodium()
+  const key = await ownerKey(master, epoch)
+  const items: Packets = Object.create(null)
+  try {
+    for (const node of new Set(files)) {
+      const response = await privateFetch('/api/method/photos.api.vault.preview?node=' + encodeURIComponent(node))
+      if (!response.ok || currentKey() !== master) throw new Error(__('Cannot share this photo.'))
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      const id = new TextDecoder().decode(bytes.subarray(0, 64))
+      const fileKey = open(s, requireKey(master), bytes.subarray(64, 136), 'key:' + id)
+      try {
+        items[node] = base64(seal(s, key, fileKey, albumContext(epoch, node)))
+      } finally {
+        fileKey.fill(0)
+      }
+    }
+    return items
+  } finally {
+    key.fill(0)
+  }
+}
+
+export async function createEncryptedAlbum(title: string, files: string[], isLink = false) {
+  const master = currentKey()
+  const epoch = epochId()
+  const items = await wrapFiles(master, epoch, files)
+  if (currentKey() !== master) throw new Error()
+  const packet = await sealTitle(master, epoch, title)
+  if (currentKey() !== master) throw new Error()
+  const album = await call<string>('create', { title: packet, epoch, items, is_link: isLink })
+  if (isLink && currentKey() === master) await shareAlbumKey(album, '$PUBLIC')
+  return album
+}
+
+export async function addEncryptedFiles(album: string, files: string[]) {
+  const master = currentKey()
+  const { epoch } = await call<State>('owner_state', { album })
+  const items = await wrapFiles(master, epoch, files)
+  if (currentKey() !== master) throw new Error()
+  return call<number>('add', { album, epoch, items })
+}
+
+async function recipientPacket(key: VaultKey, principal: string) {
+  const s = await sodium()
+  const recipient = await call<string>('lookup', { user: principal })
+  if (!recipient) throw new Error(__('Ask this person to open the updated Photos app first.'))
+  return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
+}
+
+export async function shareAlbumKey(album: string, principal: string) {
+  const master = currentKey()
+  const { epoch } = await call<State>('owner_state', { album })
+  const key = await ownerKey(master, epoch)
+  try {
+    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal)
+    if (currentKey() !== master) throw new Error()
+    await call('share', { album, epoch, principal, packet })
+  } finally {
+    key.fill(0)
+  }
+}
+
+export async function encryptedAlbumLink(album: string) {
+  const master = currentKey()
+  const { epoch, public: enabled } = await call<State>('owner_state', { album })
+  if (!enabled) throw new Error(__('Public sharing is off.'))
+  const s = await sodium()
+  const key = await ownerKey(master, epoch)
+  try {
+    if (currentKey() !== master) throw new Error()
+    return siteOrigin() + '/photos/albums/' + encodeURIComponent(album) + '#key=' +
+      s.to_base64(key, s.base64_variants.URLSAFE_NO_PADDING)
+  } finally {
+    key.fill(0)
+  }
+}
+
+export async function revokeAlbumKey(album: string, principal: string) {
+  const master = currentKey()
+  const state = await call<State>('owner_state', { album })
+  const s = await sodium()
+  const epoch = epochId()
+  const previous = await ownerKey(master, state.epoch)
+  const key = await ownerKey(master, epoch)
+  try {
+    const items: Packets = Object.create(null)
+    for (const [node, packet] of Object.entries(state.items)) {
+      const fileKey = open(s, previous, decode(packet, 72), albumContext(state.epoch, node))
+      try {
+        items[node] = base64(seal(s, key, fileKey, albumContext(epoch, node)))
+      } finally {
+        fileKey.fill(0)
+      }
+    }
+    const recipients: Packets = Object.create(null)
+    for (const user of Object.keys(state.recipients)) {
+      if (user !== principal) recipients[user] = await recipientPacket(key, user)
+    }
+    if (currentKey() !== master) throw new Error()
+    const name = await readTitle({ album, key: previous, epoch: state.epoch }, state.title)
+    const title = await sealTitle(master, epoch, name)
+    if (currentKey() !== master) throw new Error()
+    await call('revoke', { album, epoch: state.epoch, principal, new_epoch: epoch, items, recipients, title })
+  } finally {
+    previous.fill(0)
+    key.fill(0)
+  }
+}

@@ -77,7 +77,7 @@
         <template v-if="!phone">{{ __('Share') }}</template>
       </Button>
       <Button
-        v-if="album && !single"
+        v-if="album && !album.encrypted && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Activity')"
@@ -172,7 +172,7 @@
       </PhotoGrid>
     </div>
     <ActivityPanel
-      v-if="showActivity"
+      v-if="showActivity && !album.encrypted"
       class="sticky top-0 h-[calc(100vh-3rem)]"
       :album="album.name"
       :can-moderate="Boolean(album.access?.owner)"
@@ -185,7 +185,7 @@
   <ActionSheet v-model:open="menuOpen" :options="menu" />
   <ShareAlbumDialog v-if="album" v-model="sharing" :album="album" @changed="refresh" />
   <AutoPeopleDialog
-    v-if="album?.access?.owner"
+    v-if="album?.access?.owner && !album.encrypted"
     v-model="autoPeople"
     :album="album"
     @saved="(handle.reload(), refresh())"
@@ -201,7 +201,7 @@
       <TextInput v-model="guestName" :placeholder="__('Your name')" @keydown.enter="pickContributions" />
     </div>
   </Dialog>
-  <AddPhotosDialog v-if="album" v-model="adding" :album="album" @added="(handle.reload(), refresh())" />
+  <AddPhotosDialog v-if="album" :key="album.name" v-model="adding" :album="album" @added="(handle.reload(), refresh())" />
   <Dialog
     v-model:open="renaming"
     :title="__('Rename album')"
@@ -229,7 +229,7 @@
           {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
         </template>
       </div>
-      <Checkbox v-if="album?.count" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
+      <Checkbox v-if="album?.count && !album.encrypted" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
     </div>
   </Dialog>
   <Dialog
@@ -318,7 +318,9 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { enrolled } from '../vault/session'
+import { openAlbum, readTitle, renameEncryptedAlbum } from '../vault/albums'
+import { useAlbumKey } from '../vault/media'
+import { enrolled, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -382,7 +384,7 @@ const stopSingle = watch(
   },
 )
 
-const canUpload = computed(() => album.value?.allow_plaintext_upload && (!loggedIn.value || enrolled.value === false))
+const canUpload = computed(() => !album.value?.encrypted && album.value?.allow_plaintext_upload && (!loggedIn.value || enrolled.value === false))
 const camera = ref(false)
 const touchScreen = useMediaQuery('(pointer: coarse)')
 
@@ -450,19 +452,59 @@ async function retry() {
   retrying.value = false
 }
 
+let revision = 0
+watch(unlocked, (ready) => {
+  revision++
+  if (!ready && album.value?.encrypted) album.value = null
+  if (ready || router.currentRoute.value.hash.startsWith('#key=')) void refresh()
+}, { flush: 'sync' })
+onBeforeUnmount(() => {
+  revision++
+  handle.cancel()
+  useAlbumKey()
+})
+
 async function refresh() {
+  const request = ++revision
   try {
-    album.value = await getAlbum(props.album)
+    const next = await getAlbum(props.album)
+    if (request !== revision) return
+    if (next.encrypted) {
+      const access = await openAlbum(props.album, router.currentRoute.value.hash)
+      if (next.key_title) {
+        try {
+          next.title = await readTitle(access, next.key_title)
+        } catch {
+          access.key.fill(0)
+          if (request !== revision) return
+          useAlbumKey()
+          album.value = null
+          error.value = __('Cannot verify this album. Ask the owner for a current link.')
+          return
+        }
+      }
+      if (request !== revision) {
+        access.key.fill(0)
+        return
+      }
+      if (useAlbumKey(access) && album.value) await handle.reload()
+    }
+    if (request !== revision) return
+    album.value = next
     gate.value = null
     error.value = ''
     failed.value = false
   } catch (e) {
+    if (request !== revision) return
     if (!denied(e)) {
       if (!album.value) failed.value = true
       return
     }
     failed.value = false
+    useAlbumKey()
+    album.value = null
     const state = await albumGate(props.album).catch(() => null)
+    if (request !== revision) return
     if (state?.locked || state?.expired || state?.missing) {
       gateInfo.value = state
       gate.value = state.missing ? 'missing' : state.locked ? 'locked' : 'expired'
@@ -491,14 +533,14 @@ const visitorDownload = computed(
     !phone.value &&
     !native &&
     !single.value &&
-    Boolean(album.value?.count && album.value.access?.download),
+    Boolean(album.value?.count && !album.value.encrypted && album.value.access?.download),
 )
 const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
   const items: SheetOption[] = []
   if (phone.value && !single.value) {
-    items.push({
+    if (!album.value?.encrypted) items.push({
       label: __('Activity'),
       icon: LucideMessageCircle,
       onClick: () => (showActivity.value = true),
@@ -506,7 +548,7 @@ const menu = computed(() => {
     if (handle.feed.rows.length)
       items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
-  if (album.value?.count && access.download && !visitorDownload.value)
+  if (album.value?.count && !album.value.encrypted && access.download && !visitorDownload.value)
     items.push({
       label: native ? __('Save album to phone') : __('Download album'),
       icon: LucideDownload,
@@ -521,7 +563,7 @@ const menu = computed(() => {
         renaming.value = true
       },
     })
-  if (access.owner)
+  if (access.owner && !album.value?.encrypted)
     items.push({
       label: __('Auto-add people'),
       icon: LucideUsersRound,
@@ -535,6 +577,7 @@ const menu = computed(() => {
 })
 
 async function downloadAll() {
+  if (!album.value || album.value.encrypted) return
   if (!import.meta.env.VITE_NATIVE) return startExport(() => exportAlbum(props.album))
   const files = await getAlbumFiles(props.album)
   download(files.map((name) => ({ name, album: props.album }) as Photo))
@@ -638,7 +681,8 @@ async function saveTitle() {
   if (!title.value.trim() || saving.value) return
   saving.value = true
   try {
-    await renameAlbum(props.album, title.value)
+    if (album.value?.encrypted) await renameEncryptedAlbum(props.album, title.value)
+    else await renameAlbum(props.album, title.value)
   } catch (error) {
     return toast.error(errorText(error) || __('Could not rename the album. Try again.'))
   } finally {
@@ -651,7 +695,7 @@ async function saveTitle() {
 
 function remove() {
   if (!album.value) return
-  deleteAlbumWithUndo(album.value, trashPhotos.value && album.value.count > 0)
+  deleteAlbumWithUndo(album.value, !album.value.encrypted && trashPhotos.value && album.value.count > 0)
   deleting.value = false
   router.push({ name: 'photos-albums' })
 }
@@ -685,7 +729,8 @@ async function removeItems(files: string[]) {
 
 async function putBack(files: string[]) {
   try {
-    await addToAlbum(props.album, files)
+    if (!album.value) return
+    await addToAlbum(props.album, files, Boolean(album.value.encrypted))
   } catch (error) {
     return toast.error(errorText(error) || __('Could not undo. Try again.'))
   }
@@ -695,6 +740,7 @@ async function putBack(files: string[]) {
 }
 
 async function useAsCover(file: string) {
+  if (album.value?.encrypted) return
   try {
     await setCover(props.album, file)
   } catch (error) {

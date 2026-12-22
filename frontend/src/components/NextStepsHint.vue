@@ -9,7 +9,7 @@
       <template #prefix><LucideCloudUpload class="size-4" /></template>
       {{ __('Back up this phone') }}
     </Button>
-    <Button v-else @click="pickAlbumFor(fresh, true)">
+    <Button v-else @click="pickAlbumFor(fresh, true, freshEncrypted)">
       <template #prefix><LucidePlus class="size-4" /></template>
       {{ __('New album') }}
     </Button>
@@ -43,6 +43,7 @@ const native = Boolean(import.meta.env.VITE_NATIVE)
 const dismissed = ref(Boolean(readString(KEY, '')))
 const uploaded = ref(Boolean(readString(UPLOADED_KEY, '')))
 const files = ref<string[]>(storedFiles())
+const freshEncrypted = computed(() => props.feed.rows.some((row) => row.encrypted && fresh.value.includes(row.name)))
 const fresh = computed(() => {
   const names = new Set(files.value)
   return props.feed.rows.filter((row) => names.has(row.name)).map((row) => row.name)

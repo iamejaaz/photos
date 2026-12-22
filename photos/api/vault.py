@@ -79,9 +79,9 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
 
 
-def encrypted_condition(node, *, root=None):
+def encrypted_condition(node, *, root=None, owner=None):
     """Use the same owner, root and blob restrictions for the timeline and direct reads."""
-    user = _user()
+    user = owner or _user()
     root = root or drive.personal_root(user, create=False)
     scope = (node.root == (root or "")) & (node.owner == user) & (node.kind == "file") & (node.mime == BINARY)
     marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")

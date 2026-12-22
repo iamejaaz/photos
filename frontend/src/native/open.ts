@@ -17,6 +17,10 @@ async function show(to: string | { name: string }) {
 async function go(url: string | undefined) {
   if (!url?.startsWith(PREFIX)) return
   const link = new URL(url.slice(PREFIX.length) || '/', window.location.origin)
+  if (link.hash.startsWith('#key=')) {
+    toast.info(__('Open the complete album link in your browser.'))
+    return
+  }
   const site = link.searchParams.get('site')
   link.searchParams.delete('site')
   const path = `${link.pathname}${link.search}`

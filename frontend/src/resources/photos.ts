@@ -4,6 +4,7 @@ import { call, frappeRequest } from 'frappe-ui'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
+  album_key?: string
   encrypted?: number
   place?: string | null
   search_terms?: string[]
@@ -137,7 +138,9 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
-    if (include) await hydrate(page.rows, signal, matches)
+    if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
+    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted))
+      await hydrate(page.rows, signal, matches)
     if (!matches) return page
     scanned += page.rows.length
     page.rows = page.rows.filter(matches)

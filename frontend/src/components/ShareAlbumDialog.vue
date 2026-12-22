@@ -8,6 +8,9 @@
       <div v-if="library" class="text-base text-ink-gray-6">
         {{ __('People you add can see every photo in your library, and the ones you add later.') }}
       </div>
+      <div v-if="album.encrypted" class="text-base text-ink-gray-6">
+        {{ __('Invite people who have opened the latest Photos app. They can view and download these items. Removing access will also replace any public link.') }}
+      </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
           v-model:query="query"
@@ -80,7 +83,9 @@
             <div class="truncate text-base font-medium text-ink-gray-8">{{ person.name }}</div>
             <div class="truncate text-sm text-ink-gray-5">{{ person.user ? person.principal : __('Group') }}</div>
           </div>
+          <span v-if="album.encrypted" class="text-base text-ink-gray-6">{{ __('Can view') }}</span>
           <Select
+            v-else
             class="w-36 shrink-0 sm:w-40"
             :model-value="person.role"
             :options="rolesFor(person.role)"
@@ -92,13 +97,14 @@
             variant="ghost"
             :aria-label="__('Remove access for {0}', [person.name])"
             :tooltip="__('Remove access')"
+            :disabled="Boolean(busy)"
             :loading="busy === person.principal"
             @click="remove(person.principal)"
           >
             <template #icon><LucideX class="size-4" /></template>
           </Button>
         </li>
-        <li v-if="!library" class="flex items-center gap-3 py-2">
+        <li v-if="!library && !album.encrypted" class="flex items-center gap-3 py-2">
           <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
             <LucideBuilding2 class="size-4" />
           </span>
@@ -124,14 +130,14 @@
             </div>
             <Switch
               :model-value="Boolean(role(PUBLIC))"
-              :disabled="busy === PUBLIC"
+              :disabled="Boolean(busy)"
               :aria-label="__('Anyone with the link')"
               @update:model-value="(on: boolean) => setGeneral(PUBLIC, on)"
             />
           </div>
           <template v-if="role(PUBLIC)">
-            <ShareLink :link="albumLink(album.name)" />
-            <AlbumLinkSettings v-if="album.access?.owner" :album="album.name" />
+            <ShareLink v-if="url" :link="url" />
+            <AlbumLinkSettings v-if="album.access?.owner" :album="album.name" :encrypted="!!album.encrypted" />
           </template>
         </li>
       </ul>
@@ -151,14 +157,15 @@ import LucideX from '~icons/lucide/x'
 import { api, client } from '@/api'
 import { GENERAL, PUBLIC, type GrantList, groupName, groupPrincipal, nodeGrants } from '@/apps/drive/client/grants'
 import { DRIVE_ROLES } from '@/apps/drive/client/types'
-import { type Album, albumLink } from '../resources/albums'
-import { enrolled } from '../vault/session'
+import { shareAlbumKey, revokeAlbumKey } from '../vault/albums'
+import { type Album, shareUrl } from '../resources/albums'
+import { enrolled, unlocked } from '../vault/session'
 import { errorText } from '../resources/drive'
 import { loadAlbums } from '../data/albums'
 import AlbumLinkSettings from './AlbumLinkSettings.vue'
 import ShareLink from './ShareLink.vue'
 
-const props = defineProps<{ album: Pick<Album, 'node' | 'name' | 'title' | 'access' | 'allow_plaintext_upload'>; library?: boolean }>()
+const props = defineProps<{ album: Pick<Album, 'node' | 'name' | 'title' | 'access' | 'allow_plaintext_upload' | 'encrypted'>; library?: boolean }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ changed: [] }>()
 
@@ -173,7 +180,7 @@ const ROLES = [
 ]
 const MANAGE = { value: DRIVE_ROLES.manage, label: __('Can manage'), description: __('Also share the album') }
 const roles = computed(() => {
-  if (props.library) return ROLES.slice(0, 1)
+  if (props.library || props.album.encrypted) return ROLES.slice(0, 1)
   if (enrolled.value !== false || props.album.allow_plaintext_upload === false)
     return ROLES.filter((entry) => entry.value !== DRIVE_ROLES.upload)
   return ROLES
@@ -208,16 +215,33 @@ const people = computed(() =>
     }),
 )
 
+const url = ref('')
+let generation = 0
 async function load() {
+  const current = ++generation
+  url.value = ''
   try {
-    list.value = await grants.value.list()
+    const listResult = await grants.value.list()
+    if (!open.value || current !== generation) return
+    list.value = listResult
+    if (role(PUBLIC) && !props.library) {
+      const link = await shareUrl(props.album.name, Boolean(props.album.encrypted))
+      if (open.value && current === generation) url.value = link
+    }
   } catch (error) {
+    if (current !== generation) return
     toast.error(errorText(error) || __('Could not load who has access. Try again.'))
     open.value = false
   }
 }
 
+watch(unlocked, (ready) => {
+  if (!ready && props.album.encrypted) open.value = false
+}, { flush: 'sync' })
+
 watch(open, (value) => {
+  generation++
+  url.value = ''
   if (value) {
     list.value = null
     changed.value = false
@@ -229,23 +253,38 @@ watch(open, (value) => {
   }
 })
 
-async function write(principal: string, run: () => Promise<unknown>) {
+async function write(principal: string, run: () => Promise<unknown>, removing = false) {
+  if (busy.value) return
+  const current = generation
   busy.value = principal
+  url.value = ''
   try {
-    await run()
+    if (props.album.encrypted) {
+      if (removing) {
+        await revokeAlbumKey(props.album.name, principal)
+        if (principal !== PUBLIC && role(PUBLIC))
+          toast.info(__('The previous link has stopped working. Share the new link with anyone who needs it.'))
+      } else await shareAlbumKey(props.album.name, principal)
+    } else await run()
     changed.value = true
   } catch (error) {
     toast.error(errorText(error) || __('Could not save. Try again.'))
   }
-  await load()
+  if (open.value && current === generation) await load()
+  else if (changed.value) {
+    emit('changed')
+    loadAlbums().catch(() => {})
+  }
   busy.value = ''
 }
 
 const setRole = (principal: string, next: number) => write(principal, () => grants.value.put(principal, { role: next }))
-const remove = (principal: string) => write(principal, () => grants.value.remove(principal))
+const remove = (principal: string) => write(principal, () => grants.value.remove(principal), true)
 const setGeneral = (principal: string, on: boolean) =>
-  write(principal, () =>
-    on ? grants.value.put(principal, { role: DRIVE_ROLES.read }) : grants.value.remove(principal),
+  write(
+    principal,
+    () => on ? grants.value.put(principal, { role: DRIVE_ROLES.read }) : grants.value.remove(principal),
+    !on,
   )
 
 type Person = Awaited<ReturnType<typeof searchPeople>>[number]
@@ -312,6 +351,7 @@ const options = computed(() => {
     ]
   const taken = new Set([list.value?.owner?.id, ...people.value.map((person) => person.principal)])
   return found.value
+    .filter((person) => !props.album.encrypted || person.kind === 'user')
     .map((person) => ({
       principal: person.kind === 'user' ? person.email : groupPrincipal(person.name),
       label: person.kind === 'user' ? person.full_name || person.email : person.name,

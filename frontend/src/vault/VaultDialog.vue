@@ -150,6 +150,9 @@ async function ready(key: VaultKey, save = false) {
   if (native) await provisionBackup()
   if (!disposed && unlocked.value) {
     finishUnlock()
+    void import('./albums').then(({ registerSharing }) => registerSharing(key)).catch(() => {
+      if (unlocked.value) toast.warning(__('Could not register this device for encrypted album sharing.'))
+    })
     void import('./legacy').then(({ startLegacyCopy }) => startLegacyCopy(scope)).catch(() => {})
   }
 }

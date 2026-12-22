@@ -29,7 +29,7 @@
                 @click="toggle(photo.name)"
               >
                 <img
-                  :src="thumbnailUrl(photo.name)"
+                  :src="album.encrypted ? localSource(photo.name, true) : thumbnailUrl(photo.name)"
                   loading="lazy"
                   class="size-full object-cover"
                   :class="{ 'opacity-50': inAlbum.has(photo.name) }"
@@ -72,16 +72,16 @@
         <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
           <LucideImages class="size-6 text-ink-gray-6" />
         </div>
-        <div class="text-lg font-medium text-ink-gray-8">{{ __('No unencrypted photos available') }}</div>
+        <div class="text-lg font-medium text-ink-gray-8">{{ album.encrypted ? __('No encrypted photos available') : __('No unencrypted photos available') }}</div>
         <div class="max-w-sm text-base text-ink-gray-5">
-          {{ __('Encrypted photos cannot be added to albums yet.') }}
+          {{ album.encrypted ? __('Only encrypted items can be added to this album.') : __('Create a new encrypted album for encrypted photos.') }}
         </div>
       </div>
     </div>
     <template #actions>
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-3">
-          <Button v-if="album.allow_plaintext_upload && enrolled === false" @click="uploadFromComputer">
+          <Button v-if="!album.encrypted && album.allow_plaintext_upload && enrolled === false" @click="uploadFromComputer">
             <template #prefix><LucideUpload class="size-4" /></template>
             {{ __('Upload unencrypted') }}
           </Button>
@@ -103,7 +103,9 @@ import LucideImages from '~icons/lucide/images'
 import LucideUpload from '~icons/lucide/upload'
 
 import { type Album, addToAlbum, getAlbumFiles } from '../resources/albums'
-import { enrolled } from '../vault/session'
+import { localSource } from '../vault/media'
+import { errorText } from '../resources/drive'
+import { enrolled, unlocked } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
 import { createFeed } from '../data/feed'
 import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
@@ -115,7 +117,7 @@ const props = defineProps<{ album: Album }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ added: [] }>()
 
-const handle = createFeed('photos.api.albums.album_candidates')
+const handle = createFeed('photos.api.albums.album_candidates', props.album.encrypted ? { encrypted: 1 } : {})
 const groups = computed(() => dayGroups(handle.feed.rows, 'taken', true))
 const phone = useMediaQuery('(max-width: 639px)')
 const columns = computed(() => (phone.value ? 4 : 6))
@@ -140,11 +142,15 @@ const saving = ref(false)
 
 watch(open, (value) => {
   picked.clear()
-  if (!value) return
-  if (!handle.feed.loaded || handle.feed.error) handle.reload()
+  if (!value) return handle.cancel()
+  if (props.album.encrypted || !handle.feed.loaded || handle.feed.error) handle.reload()
   getAlbumFiles(props.album.name)
     .then((files) => (inAlbum.value = new Set(files)))
     .catch(() => {})
+})
+
+watch(unlocked, (ready) => {
+  if (!ready && props.album.encrypted) open.value = false
 })
 
 function toggle(name: string) {
@@ -169,11 +175,13 @@ function uploadFromComputer() {
 async function save() {
   saving.value = true
   try {
-    const added = await addToAlbum(props.album.name, [...picked])
+    const added = await addToAlbum(props.album.name, [...picked], Boolean(props.album.encrypted))
     if (!added) return toast.warning(__('No photos were added. Check your sharing permissions.'))
     toast.success(__('Added to {0}', [props.album.title]))
     open.value = false
     emit('added')
+  } catch (error) {
+    toast.error(errorText(error) || __('Could not add to the album. Try again.'))
   } finally {
     saving.value = false
   }

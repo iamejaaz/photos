@@ -35,10 +35,6 @@ const READS = new Set([
   'photos.api.people.photo_people',
   'photos.api.people.merge_suggestions',
   'photos.api.albums.albums',
-  'photos.api.albums.shared_albums',
-  'photos.api.albums.get_album',
-  'photos.api.albums.album_photos',
-  'photos.api.albums.activity',
   'photos.api.preferences.get_preferences',
   'photos.api.settings.get_settings',
   'suite.api.account.get_logged_in_user',
@@ -48,6 +44,8 @@ function cacheable(url: string, body: string) {
   const { pathname, searchParams } = new URL(url)
   const method = pathname.match(/^\/api\/method\/(.+)$/)?.[1] ?? ''
   if (!READS.has(method)) return false
+  // A link may have expired or been revoked since the last online read.
+  if (method === 'photos.api.photos.get_details' && (searchParams.has('album') || body.includes('"album"'))) return false
   if (method !== 'photos.api.photos.timeline') return true
   // Search pages may include OCR and person labels for local filtering.
   if (searchParams.has('search') || searchParams.has('local_search')) return false

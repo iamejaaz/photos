@@ -7,7 +7,9 @@
  "field_order": [
   "album",
   "file",
-  "added_by_name"
+  "added_by_name",
+  "wrapped_key",
+  "wrapped_blob"
  ],
  "fields": [
   {
@@ -32,10 +34,28 @@
    "fieldname": "added_by_name",
    "fieldtype": "Data",
    "label": "Added By Name"
+  },
+  {
+   "fieldname": "wrapped_key",
+   "label": "Wrapped Key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "wrapped_blob",
+   "label": "Wrapped Blob",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
   }
  ],
  "links": [],
- "modified": "2026-11-30 12:00:00.000000",
+ "modified": "2026-12-22 22:40:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Album Item",

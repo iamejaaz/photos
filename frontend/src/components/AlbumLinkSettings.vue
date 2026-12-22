@@ -11,7 +11,7 @@
     >
       <Switch v-model="form.allow_uploads" @update:model-value="save()" />
     </SettingsRow>
-    <SettingsRow :title="__('Allow downloads')" :description="__('Show download and export buttons.')">
+    <SettingsRow :title="__('Allow downloads')" :description="encrypted ? __('When off, visitors can only see thumbnails.') : __('Show download and export buttons.')">
       <Switch v-model="form.allow_download" @update:model-value="save()" />
     </SettingsRow>
     <SettingsRow :title="__('Link expires')" :description="__('After this, the link stops working.')">
@@ -61,7 +61,7 @@ import { enrolled } from '../vault/session'
 import { errorText } from '../resources/drive'
 import { type LinkSettings, getLinkSettings, saveLinkSettings } from '../resources/albums'
 
-const props = defineProps<{ album: string }>()
+const props = defineProps<{ album: string; encrypted?: boolean }>()
 
 const settings = ref<LinkSettings | null>(null)
 const form = reactive({ allow_uploads: false, allow_download: true, link_expires_on: '' })
