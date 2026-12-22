@@ -44,7 +44,7 @@ def upload(album: str, name: str | None = None):
         finally:
             frappe.set_user("Guest")
     else:
-        stored = _store(content, Path(upload.filename).name, album, frappe.session.user)
+        stored = _store(content, Path(upload.filename).name, album, frappe.session.user, owner)
     frappe.db.set_value("Photo Metadata", stored, "source", source, update_modified=False)
     frappe.get_doc(
         {"doctype": "Photo Album Item", "album": album, "file": stored, "added_by_name": added_by}
@@ -67,7 +67,7 @@ def _contributed(album, source):
     return found[0] if found else None
 
 
-def _store(content, file_name, album, owner):
+def _store(content, file_name, album, owner, album_owner=None):
     from photos.utils.library import store_file
     from photos.utils.metadata import extract
 
@@ -77,7 +77,7 @@ def _store(content, file_name, album, owner):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / file_name
         path.write_bytes(content)
-        name = store_file(path, owner, folder)
+        name = store_file(path, owner, folder, album_owner=album_owner)
     extract(name)
     return name
 

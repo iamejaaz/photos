@@ -3,6 +3,7 @@ import re
 import frappe
 
 from photos import drive
+from photos.api import vault
 from photos.utils.metadata import extract
 
 
@@ -16,7 +17,10 @@ def add_file(path, owner, taken, parent=None):
     return name
 
 
-def store_file(path, owner, parent=None, modified=None):
+def store_file(path, owner, parent=None, modified=None, *, album_owner=None):
+    # Jobs and album contributions may outlive the request that authorized them.
+    for user in sorted({owner, album_owner or owner}):
+        vault.check_plaintext(user, writing=True)
     parent = parent or drive.library_folder(owner)
     frappe.flags.photos_inline_extract = True
     try:

@@ -28,6 +28,28 @@ def enrolled(user):
     return bool(user and user != "Guest" and frappe.db.exists("Photo Vault", {"user": user}))
 
 
+class PlaintextBlocked(frappe.PermissionError):
+    pass
+
+
+def _lock_owner(user):
+    # The vault row may not exist yet. Both enrollment and plaintext writes
+    # must hold the same existing row until their transaction commits.
+    if not frappe.db.get_value("User", user, "name", for_update=True):
+        raise PlaintextBlocked("Media owner no longer exists.")
+
+
+def check_plaintext(user, *, writing=False):
+    if writing:
+        _lock_owner(user)
+        # Read current state even if this transaction already has a snapshot.
+        protected = frappe.db.get_value("Photo Vault", {"user": user}, "name", for_update=True)
+    else:
+        protected = enrolled(user)
+    if protected:
+        raise PlaintextBlocked("Server-side media writes are unavailable after enabling encryption.")
+
+
 def register_upload(doc, method=None):
     """Record the node and immutable blob together, never a filename-based ownership claim."""
     if (
@@ -110,6 +132,12 @@ def create(envelope: str, user: str):
         raise frappe.PermissionError
     if len(envelope) > 512 or not _valid(envelope):
         frappe.throw("Invalid wrapped keys")
+    _lock_owner(user)
+    if frappe.db.db_type == "postgres":
+        # Under PostgreSQL REPEATABLE READ, locking an unchanged user row
+        # would still let an older snapshot miss the newly inserted vault.
+        # Version the row so a stale worker fails with a serialization error.
+        frappe.db.sql('UPDATE "tabUser" SET modified = modified WHERE name = %s', (user,))
     current = status()
     if current["envelope"]:
         frappe.throw("Encryption is already set up. Reload and unlock your photos.")
