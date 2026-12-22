@@ -150,6 +150,7 @@ async function ready(key: VaultKey, save = false) {
   if (native) await provisionBackup()
   if (!disposed && unlocked.value) {
     finishUnlock()
+    void import('./legacy').then(({ startLegacyCopy }) => startLegacyCopy(scope)).catch(() => {})
   }
 }
 

@@ -27,6 +27,12 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private var deadline: DispatchWorkItem?
     var onStatus: (() -> Void)?
 
+    var network: String {
+        let path = monitor.currentPath
+        guard path.status == .satisfied else { return "none" }
+        return path.usesInterfaceType(.wifi) && !path.isExpensive && !path.isConstrained ? "wifi" : "mobile"
+    }
+
     var running: Bool { task != nil }
 
     private override init() {
