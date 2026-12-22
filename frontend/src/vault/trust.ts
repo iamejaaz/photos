@@ -5,6 +5,19 @@ import { base64, decode, type VaultKey } from './crypto'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const marker = (site: string) => 'photos.trust:' + site
+const saving = 'saving:'
+export function hasDeviceKey(site: string) {
+  const value = localStorage.getItem(marker(site))
+  return !!value && !value.startsWith(saving)
+}
+
+export function confirmForget(site = siteOrigin()) {
+  try {
+    if (!hasDeviceKey(site)) return true
+  } catch { /* Show the warning if storage is unavailable. */ }
+  return window.confirm(__('This may remove your only Photos key. Before continuing, save your recovery code in Settings → Security or link another device. Continue?'))
+}
+
 const store = createStore('photos-trust', 'keys')
 const utf8 = new TextEncoder()
 
@@ -49,7 +62,7 @@ export async function forgetDevice(site = siteOrigin()) {
   try {
     const scope = localStorage.getItem(marker(site))
     localStorage.removeItem(marker(site))
-    if (scope) await remove(scope)
+    if (scope) await remove(scope.replace(/^saving:/, ''))
   } catch {
     // Storage failures must not prevent logout.
   }
@@ -57,10 +70,12 @@ export async function forgetDevice(site = siteOrigin()) {
 
 export async function remember(site: string, scope: string, key: VaultKey, current: () => boolean) {
   // A missing or invalidated device key must not silently drop a biometric requirement.
-  if (native && localStorage.getItem(marker(site)) === scope) throw new Error()
-  await forgetDevice(site)
-  if (!current()) throw new Error()
-  localStorage.setItem(marker(site), scope)
+  const previous = localStorage.getItem(marker(site))
+  if (!current() || (hasDeviceKey(site) && (native || previous !== scope))) throw new Error()
+  // Only publish the marker after the key write completes. Interrupted first
+  // writes may be retried because no registration request has been sent yet.
+  const pending = saving + scope
+  localStorage.setItem(marker(site), pending)
   try {
     if (native) {
       await (await photosShell()).plugin.saveVaultKey({ scope, key: base64(key), biometric: false })
@@ -70,9 +85,10 @@ export async function remember(site: string, scope: string, key: VaultKey, curre
       const body = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8.encode(scope) }, wrap, key)
       await set(scope, { wrap, iv, body }, store)
     }
-    if (!current() || localStorage.getItem(marker(site)) !== scope) throw new Error()
+    if (!current() || localStorage.getItem(marker(site)) !== pending) throw new Error()
+    localStorage.setItem(marker(site), scope)
   } catch (error) {
-    if (localStorage.getItem(marker(site)) === scope) localStorage.removeItem(marker(site))
+    if (localStorage.getItem(marker(site)) === pending) localStorage.removeItem(marker(site))
     await remove(scope).catch(() => {})
     throw error
   }

@@ -30,7 +30,8 @@
   "live_of",
   "motion_photo",
   "description",
-  "edited_from"
+  "edited_from",
+  "copied_blob"
  ],
  "fields": [
   {
@@ -186,6 +187,13 @@
    "fieldtype": "Link",
    "options": "Drive Node",
    "label": "Edited From"
+  },
+  {
+   "fieldname": "copied_blob",
+   "fieldtype": "Data",
+   "label": "Encrypted Copy Source Version",
+   "read_only": 1,
+   "hidden": 1
   }
  ],
  "links": [],

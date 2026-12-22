@@ -22,10 +22,11 @@ export async function checkEnrollment() {
   }
 }
 
+export const offerRecovery = ref(false)
 export const visible = ref(false)
 export const unlocked = ref(false)
 export const backupFailed = ref(false)
-let active: { user: string; site: string; key: VaultKey } | null = null
+let active: { user: string; site: string; key: VaultKey; envelope: string } | null = null
 let waiting: ((ok: boolean) => void)[] = []
 
 export const vaultCall = <T>(method: string, data?: object) =>
@@ -45,6 +46,7 @@ export async function vaultStatus() {
 export function lock() {
   active?.key.fill(0)
   active = null
+  offerRecovery.value = false
   unlocked.value = false
   backupFailed.value = false
 }
@@ -75,10 +77,15 @@ export async function unlockBackup() {
   return (await requestUnlock()) && (!backupFailed.value || provisionBackup())
 }
 
-export function activate(key: VaultKey, user: string) {
+export function activeEnvelope() {
+  currentKey()
+  return active!.envelope
+}
+
+export function activate(key: VaultKey, user: string, envelope: string) {
   if (user !== getSessionUser()) throw new Error(__('Account changed. Reload Photos.'))
   enrollment.value = { site: siteOrigin(), user, enabled: true }
-  active = { user, site: siteOrigin(), key }
+  active = { user, site: siteOrigin(), key, envelope }
   unlocked.value = true
 }
 

@@ -10,6 +10,11 @@
       </Button>
     </template>
   </PhotosHeader>
+  <div v-if="unlocked && offerRecovery" class="mx-4 my-2 flex flex-wrap items-center gap-2 text-p-base">
+    <p class="flex-1">{{ __('This device unlocks Photos automatically. Save a recovery code in case you lose access.') }}</p>
+    <Button @click="openSettings('security')">{{ __('Review security') }}</Button>
+    <Button variant="ghost" @click="offerRecovery = false">{{ __('Dismiss') }}</Button>
+  </div>
   <button v-if="!unlocked || backupFailed" class="m-3 rounded-8 bg-surface-gray-2 p-3 text-base" @click="unlockBackup()">
     {{ backupFailed ? __('Reconnect encrypted backup') : __('Unlock photos') }}
   </button>
@@ -84,14 +89,14 @@
 </template>
 
 <script setup lang="ts">
-import { lockDevice } from '../vault/trust'
+import { confirmForget, lockDevice } from '../vault/trust'
 import { computed, onActivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
+import { enrolled, offerRecovery, unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
@@ -113,6 +118,7 @@ import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '..
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 async function lockPhotos() {
+  if (!confirmForget()) return
   lock()
   await lockDevice()
   window.location.reload()

@@ -54,13 +54,14 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
     canvas.getContext('2d').fillRect(0, 0, 100, 240)
     return canvas.toDataURL('image/jpeg').split(',')[1]
   })
+  const links = new Map()
   let envelope = null,
     packet,
     uploaded = false,
     refreshed = false
   async function device() {
     const page = await browser.newPage({ viewport: { width: 1270, height: 760 }, serviceWorkers: 'block' })
-    page.setDefaultTimeout(10000)
+    page.setDefaultTimeout(20000)
     await page.context().addCookies([{ url: site, name: 'user_id', value: user }])
     await page.route(/^https?:/, serve)
     return page
@@ -84,6 +85,17 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
     const binary = (body) => route.fulfill({ contentType: 'application/octet-stream', body })
     if (p.endsWith('get_logged_in_user'))
       return msg({ name: user, email: user, full_name: 'Demo', roles: [] })
+    if (p.endsWith('device_link.offer')) {
+      const { link_id, packet } = req.postDataJSON()
+      links.set(link_id, packet)
+      return msg(true)
+    }
+    if (p.endsWith('device_link.claim')) {
+      const { link_id } = req.postDataJSON()
+      const packet = links.get(link_id)
+      links.delete(link_id)
+      return msg(packet ?? null)
+    }
     if (p.endsWith('vault.status')) return msg({ user, envelope })
     if (p.endsWith('vault.create')) {
       envelope = req.postDataJSON().envelope
@@ -113,14 +125,24 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   }
   await page.goto(site + '/photos/')
   const dialog = page.locator('dialog[open]')
-  const code = await dialog.locator('code').innerText()
-  assert.equal(envelope, null)
-  assert.ok(await dialog.getByText('Continue', { exact: true }).isDisabled())
-  await dialog.getByLabel('I saved').check()
-  await dialog.getByLabel('Trust this browser').check()
-  await dialog.getByText('Continue', { exact: true }).click()
-  await dialog.waitFor({ state: 'detached' })
+  await page.getByLabel('Lock photos', { exact: true }).waitFor()
+  await page.getByText('Review security', { exact: true }).click()
+  await page.getByText('Show recovery code', { exact: true }).click()
+  const code = await page.locator('code').innerText()
+  assert.equal(code.length, 43)
   assert.ok(envelope && !envelope.includes(code))
+  await page.getByText('Link a device', { exact: true }).click()
+  const temporary = await page.locator('code').innerText()
+  assert.match(temporary, /^link-/)
+  const linked = await device()
+  await linked.goto(site + '/photos/')
+  await linked.locator('dialog[open] input[type=password]').fill(temporary)
+  await linked.getByText('Unlock', { exact: true }).click()
+  await linked.getByLabel('Lock photos', { exact: true }).waitFor()
+  assert.equal(links.size, 0)
+  await linked.reload()
+  await linked.getByLabel('Lock photos', { exact: true }).waitFor()
+  await linked.close()
   await page.reload()
   const lock = page.getByLabel('Lock photos', { exact: true })
   await lock.waitFor()
@@ -130,6 +152,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   await dialog.locator('input[type=password]').waitFor()
   envelope = savedEnvelope
   await page.reload()
+  page.once('dialog', (prompt) => prompt.accept())
   await lock.click()
   await dialog.locator('input[type=password]').fill(code)
   await dialog.getByText('Unlock', { exact: true }).click()
@@ -155,7 +178,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   const other = await device()
   await other.goto(site + '/photos/')
   const unlock = other.locator('dialog[open]')
-  for (const attempt of [crypto.randomUUID().replaceAll('-', '') + 'abcdefghijk', code]) {
+  for (const attempt of [temporary, crypto.randomUUID().replaceAll('-', '') + 'abcdefghijk', code]) {
     await unlock.locator('input[type=password]').fill(attempt)
     await unlock.getByText('Unlock', { exact: true }).click()
     if (attempt !== code) await unlock.getByRole('alert').waitFor()

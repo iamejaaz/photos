@@ -40,6 +40,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         [
             "enabled": store.enabled,
             "wifiOnly": store.wifiOnly,
+            "network": engine.network,
             "includeVideos": store.includeVideos,
             "permission": engine.permission,
             "running": engine.running,

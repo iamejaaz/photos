@@ -300,3 +300,38 @@ class TestEncryptedLibrary(IntegrationTestCase):
             self.assertEqual(albums.album_upload_access(album, op)["user"], self.owner)
         with self.assertRaises(frappe.PermissionError):
             albums.album_upload_access(album, "unknown")
+
+    def test_legacy_copy_requires_visible_unchanged_personal_source_and_registered_copy(self):
+        from photos.api import legacy
+
+        original = drive.store(self.folder, "source.jpg", b"jpeg-fixture")
+        frappe.db.set_value(drive.NODE, original, "mime", "image/jpeg")
+        frappe.get_doc({"doctype": "Photo Metadata", "file": original}).insert(ignore_permissions=True)
+        (item,) = legacy.pending(self.owner)
+        self.assertEqual(item.name, original)
+        with self.assertRaises(frappe.PermissionError):
+            legacy.pending("other@example.com")
+        with self.assertRaises(frappe.PermissionError):
+            legacy.original(self.owner, original, "stale")
+        with self.assertRaises(frappe.PermissionError):
+            legacy.verified(self.owner, original, item.blob, original, self.title)
+        photos.set_archived([original])
+        self.assertFalse(legacy.pending(self.owner))
+        photos.set_archived([original], False)
+        hidden.set_hidden([original])
+        self.assertFalse(legacy.pending(self.owner))
+        with self.assertRaises(frappe.PermissionError):
+            legacy.finish(self.owner, original, item.blob, "unused", "b" * 64 + ".penc")
+        hidden.set_hidden([original], False)
+        from suite.drive._core.upload import create_upload, upload_chunk
+
+        title = "b" * 64 + ".penc"
+        packet = b"PHS1" + (176).to_bytes(4, "big") + title[:64].encode() + bytes(112 + 42)
+        principals = principals_for(self.owner)
+        session = create_upload(principals, self.folder, title, len(packet), mime=vault.BINARY)
+        upload_chunk(principals, session["upload_id"], 0, packet)
+        result = legacy.finish(self.owner, original, item.blob, session["upload_id"], title)
+        self.assertEqual(result.title, title)
+        self.assertTrue(legacy.verified(self.owner, original, item.blob, result.name, title))
+        self.assertFalse(legacy.pending(self.owner))
+        self.assertEqual(frappe.db.get_value(drive.NODE, original, "blob"), item.blob)
