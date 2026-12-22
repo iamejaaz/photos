@@ -147,23 +147,33 @@ def _groups(rows):
         yield files, group
 
 
+class Deferred(Exception):
+    pass
+
+
 def _albums(user, group, names):
     plans = []
     for name in sorted(group):
         album = frappe.db.get_value(ALBUM, name, ["name", "node", "owner", "title", "encrypted", "auto_people",
                                                   "is_link", "description"], as_dict=True, for_update=True)
-        if not album or album.owner != user or album.encrypted or album.auto_people not in ("", None, "[]") or album.description:
-            return None
+        if not album or album.owner != user or album.encrypted:
+            raise Deferred("unavailable_album")
+        if album.auto_people not in ("", None, "[]"):
+            raise Deferred("automatic_album")
+        if album.description:
+            raise Deferred("album_description")
         items = frappe.db.get_values(ITEM, {"album": name}, ["name", "file"], as_dict=True, for_update=True)
         if not items or any(item.file not in names for item in items):
-            return None
+            raise Deferred("mixed_album")
         recipients = {}
         for grant in frappe.db.get_values(drive.GRANT, {"node": album.node}, ["principal", "role"], as_dict=True, for_update=True):
-            if grant.principal.startswith("$") or grant.role != drive.READ:
-                return None
+            if grant.principal.startswith("$"):
+                raise Deferred("general_access")
+            if grant.role != drive.READ:
+                raise Deferred("album_permissions")
             recipient = _recipient(grant.principal)
             if not recipient:
-                return None
+                raise Deferred("recipient_key")
             recipients[grant.principal] = recipient
         plans.append((album, items, recipients))
     return plans
@@ -210,16 +220,20 @@ def _replace(user, row, keys, collection, sealed):
 
 def _migrate(user, files, group, owner, apply):
     names = sorted(r.name for r in files)
-    if any(not r.blob or not r.size or r.live_video or r.motion_photo or r.description
-           or r.mime not in SUPPORTED for r in files):
-        return "deferred"
-    if frappe.db.exists("Drive Node Version", {"node": ["in", names]}) or frappe.db.exists(
-        drive.GRANT, {"node": ["in", names]}
-    ):
-        return "deferred"
+    for row in files:
+        if not row.blob or not row.size:
+            raise Deferred("missing_content")
+        if row.live_video or row.motion_photo:
+            raise Deferred("live_or_motion")
+        if row.description:
+            raise Deferred("caption")
+        if row.mime not in SUPPORTED:
+            raise Deferred("unsupported_format")
+    if frappe.db.exists("Drive Node Version", {"node": ["in", names]}):
+        raise Deferred("version_history")
+    if frappe.db.exists(drive.GRANT, {"node": ["in", names]}):
+        raise Deferred("file_permissions")
     plans = _albums(user, group, set(names))
-    if plans is None:
-        return "deferred"
     if not apply:
         return "eligible"
     current = frappe.db.get_values(drive.NODE, {"name": ["in", names]}, ["name", "blob", "owner", "state", "title"],
@@ -277,6 +291,7 @@ def execute(user=None, apply=False):
         raise frappe.PermissionError
     owners = [user] if user else frappe.get_all("Drive Root", filters={"kind": "Personal", "state": "Active"}, pluck="user")
     totals = Counter(verified=0, eligible=0, missing_key=0, deferred=0, failed=0, cleaned=0, cleanup_pending=0)
+    reasons = Counter()
     for account in set(filter(None, owners)):
         with drive.as_user(account):
             rows = _sources(account)
@@ -292,9 +307,13 @@ def execute(user=None, apply=False):
                     else:
                         frappe.db.rollback()
                     totals[result] += len(files)
+                except Deferred as reason:
+                    frappe.db.rollback()
+                    totals["deferred"] += len(files)
+                    reasons[str(reason)] += len(files)
                 except Exception:
                     frappe.db.rollback()
                     totals["failed"] += len(files)
                     frappe.logger("photos").exception("Could not convert library files")
             _cleanup(apply, totals)
-    return dict(totals)
+    return {**totals, "deferred_by_reason": dict(reasons)}

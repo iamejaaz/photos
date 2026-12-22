@@ -346,6 +346,20 @@ class TestEncryptedLibrary(IntegrationTestCase):
         owner = migration._recipient(self.owner)
         files, group = next(migration._groups(migration._sources(self.owner)))
         self.assertEqual(group, {album})
+        for field, value, reason in (
+            ("size", 0, "missing_content"),
+            ("motion_photo", 1, "live_or_motion"),
+            ("description", "Fixture", "caption"),
+            ("mime", "video/unknown", "unsupported_format"),
+        ):
+            with patch.dict(files[0], {field: value}), self.assertRaisesRegex(migration.Deferred, reason):
+                migration._migrate(self.owner, files, group, owner, False)
+        with patch.object(migration, "_store") as store:
+            frappe.db.set_value("Photo Album", album, "description", "Fixture")
+            with self.assertRaisesRegex(migration.Deferred, "album_description"):
+                migration._migrate(self.owner, files, group, owner, True)
+            store.assert_not_called()
+            frappe.db.set_value("Photo Album", album, "description", "")
         self.assertEqual(migration._migrate(self.owner, files, group, owner, False), "eligible")
         with patch.object(migration, "_store", side_effect=OSError()):
             self.assertRaises(OSError, migration._migrate, self.owner, files, group, owner, True)
