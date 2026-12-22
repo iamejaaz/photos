@@ -338,13 +338,21 @@ final class BackupClient {
             if (connection.getResponseCode() != 200 || !"application/octet-stream".equals(connection.getContentType()))
                 throw new IOException("Cannot read original");
             try (InputStream in = connection.getInputStream()) {
+                // TLS records may be tiny. Avoid repeated Keystore-backed
+                // preference reads per record. Always check before proceeding.
                 byte[] buffer = new byte[256 * 1024];
+                long checkAt = size - (4 << 20);
                 for (int n; (n = in.read(buffer)) != -1;) {
-                    checkAccount();
+                    if (Thread.currentThread().isInterrupted()) throw new SignedOut();
                     if (n > size) throw new IOException("Oversized original");
                     out.write(buffer, 0, n);
                     size -= n;
+                    if (size <= checkAt) {
+                        checkAccount();
+                        checkAt = size - (4 << 20);
+                    }
                 }
+                checkAccount();
                 if (size != 0) throw new IOException("Truncated original");
             }
         } finally {
