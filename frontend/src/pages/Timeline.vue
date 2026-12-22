@@ -90,7 +90,7 @@
 
 <script setup lang="ts">
 import { confirmForget, lockDevice } from '../vault/trust'
-import { computed, onActivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
@@ -175,7 +175,10 @@ async function backUpPhone() {
 }
 
 usePageMeta(() => appPageMeta(undefined, 'Photos'))
+onDeactivated(handle.pause)
+onBeforeUnmount(handle.cancel)
 onActivated(() => {
+  handle.resume()
   const title = appPageMeta(undefined, 'Photos').title
   if (title) document.title = title
 })

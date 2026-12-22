@@ -107,7 +107,7 @@ async function checkPending() {
   const request = ++scanRequest
   const before = pending.value
   const count = await getScanPending().catch(() => 0)
-  if (request !== scanRequest) return
+  if (request !== scanRequest || (before && handle.feed.loading)) return
   pending.value = count
   if (pending.value < before && hasQuery.value) handle.refresh()
 }
@@ -122,7 +122,6 @@ watch(params, (value) => {
   handle.feed.params = value
   if (hasQuery.value) handle.reload()
   else handle.cancel()
-  checkPending()
 })
 watch(() => route.query.q, q => { query.value = String(q || '') })
 

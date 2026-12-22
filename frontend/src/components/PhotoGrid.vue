@@ -258,6 +258,7 @@ const GAP = 4
 const DAY_GAP = 16
 const container = ref<HTMLElement>()
 const sentinel = ref<HTMLElement>()
+let visible = true
 const width = ref(0)
 const loadedThumbs = new Set<string>()
 const sharpThumbs = new Set<string>()
@@ -723,7 +724,7 @@ function updateView() {
 
 function onScroll() {
   lastScroll = shellScrollContainer.value?.scrollTop ?? lastScroll
-  if (!measureFrame) measureFrame = requestAnimationFrame(updateView)
+  if (visible && !measureFrame) measureFrame = requestAnimationFrame(updateView)
 }
 
 function scrollParent(element: HTMLElement | undefined) {
@@ -735,7 +736,7 @@ function scrollParent(element: HTMLElement | undefined) {
 }
 
 async function jumpToMonth(month: string, upto = 0) {
-  for (;;) {
+  while (visible) {
     const index = lines.value.findIndex((line) => line.monthKey <= month)
     if (index > -1 && (lines.value[index].monthKey === month || !props.handle.feed.hasNext)) {
       if (!container.value) return
@@ -760,14 +761,15 @@ function toggleGroup(group: Group) {
 }
 
 async function selectAll() {
-  while (props.handle.feed.hasNext) await props.handle.loadMore(5000)
+  while (visible && props.handle.feed.hasNext) await props.handle.loadMore(5000)
+  if (!visible) return
   flat.value.forEach((photo) => selection.add(photo.name))
 }
 useKeyboardShortcut({
   combo: 'Mod+A',
   description: __('Select all'),
   group: __('Grid'),
-  enabled: () => !lightbox.open && flat.value.length > 0,
+  enabled: () => visible && !lightbox.open && flat.value.length > 0,
   handler: selectAll,
 })
 
@@ -778,13 +780,14 @@ onMounted(() => {
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })
   window.addEventListener('resize', onScroll)
   updateView()
-  observer = new IntersectionObserver((entries) => entries[0].isIntersecting && props.handle.loadMore(), {
+  observer = new IntersectionObserver((entries) => visible && entries[0].isIntersecting && props.handle.loadMore(), {
     rootMargin: '1200px',
   })
   if (sentinel.value) observer.observe(sentinel.value)
   if (!props.handle.feed.loaded) props.handle.loadMore()
 })
 onBeforeUnmount(() => {
+  visible = false
   observer?.disconnect()
   lineObserver.disconnect()
   cancelAnimationFrame(bumpFrame)
@@ -797,6 +800,8 @@ onBeforeUnmount(() => {
 watch(() => lines.value.length, onScroll)
 
 onDeactivated(() => {
+  visible = false
+  observer?.disconnect()
   document.removeEventListener('scroll', onScroll, { capture: true })
   cancelAnimationFrame(measureFrame)
   measureFrame = 0
@@ -804,6 +809,8 @@ onDeactivated(() => {
   shellScrollContainer.value?.scrollTo({ top: 0 })
 })
 onActivated(async () => {
+  visible = true
+  if (sentinel.value) observer?.observe(sentinel.value)
   activeFeed.value = props.handle
   gridNav.jump = jumpToMonth
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })
@@ -815,7 +822,7 @@ onActivated(async () => {
 watch(
   () => props.handle.feed.loading,
   (loading) => {
-    if (loading || !sentinel.value || !props.handle.feed.hasNext) return
+    if (!visible || loading || !sentinel.value || !props.handle.feed.hasNext) return
     const rect = sentinel.value.getBoundingClientRect()
     if (rect.top < window.innerHeight + 1200) props.handle.loadMore()
   },

@@ -50,3 +50,27 @@ test('mixed timeline groups local capture days across server pages and refreshes
   assert.deepEqual(offsets, [0, 2, 0])
   assert.deepEqual(feed.rows.map(r => r.name), ['latest', 'recent', 'old', 'legacy'])
 })
+
+test('a hidden timeline cancels previews and coalesces migration refreshes until resumed', async () => {
+  const blocked = Promise.withResolvers()
+  const handle = timeline([
+    blocked.promise,
+    { rows: [recent], next_start: 1, has_next: false },
+    { rows: [latest, recent], next_start: 2, has_next: false },
+  ])
+  const first = handle.loadMore()
+  handle.pause()
+  await handle.loadMore()
+  await handle.refresh()
+  await handle.refresh()
+  assert.deepEqual(handle.offsets, [0])
+  await handle.resume()
+  blocked.resolve({ rows: [old], next_start: 1, has_next: false })
+  await first
+  assert.deepEqual(handle.feed.rows.map(r => r.name), ['recent'])
+  handle.pause()
+  await handle.resume()
+  assert.deepEqual(handle.offsets, [0, 0])
+  await handle.refresh()
+  assert.deepEqual(handle.feed.rows.map(r => r.name), ['latest', 'recent'])
+})

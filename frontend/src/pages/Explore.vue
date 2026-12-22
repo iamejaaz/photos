@@ -155,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useElementSize, useIntervalFn } from '@vueuse/core'
 import { Button, LoadingIndicator, shellScrollContainer, usePageMeta } from 'frappe-ui'
@@ -171,9 +171,10 @@ import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
-import PlacesMap from '../components/PlacesMap.vue'
 import { itemCount } from '../utils'
 
+// Keep Leaflet off the navigation path, especially for libraries without places.
+const PlacesMap = defineAsyncComponent(() => import('../components/PlacesMap.vue'))
 const data = ref<Awaited<ReturnType<typeof getExplore>>>()
 const allPlaces = ref<Place[]>()
 const places = computed(() => allPlaces.value ?? data.value?.places ?? [])
@@ -207,8 +208,10 @@ const scan = ref<FaceScan & { enabled?: boolean }>({})
 const looking = computed(() => Boolean(scan.value.total && (scan.value.scanned ?? 0) < scan.value.total))
 const poll = useIntervalFn(load, 10000, { immediate: false })
 const pending = ref(0)
+const active = ref(true)
+onDeactivated(() => (active.value = false))
 watch(
-  () => looking.value || pending.value > 0,
+  () => active.value && (looking.value || pending.value > 0),
   (value) => (value ? poll.resume() : poll.pause()),
 )
 
@@ -244,6 +247,7 @@ onBeforeRouteLeave(() => {
   savedScroll = shellScrollContainer.value?.scrollTop ?? 0
 })
 onActivated(async () => {
+  active.value = true
   if (!fresh) load()
   fresh = false
   await nextTick()
