@@ -100,27 +100,82 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // The original service always requires biometrics. Never fall back to the
+    // device service after cancellation, lockout or any other authentication error.
+    private func deviceItem(_ item: [String: Any]) -> [String: Any] {
+        var result = item
+        result[kSecAttrService as String] = "io.frappe.photos.trusted.device"
+        return result
+    }
+
+    private func itemExists(_ item: [String: Any]) -> Bool? {
+        var query = item
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        query[kSecUseAuthenticationContext as String] = context
+        query[kSecReturnAttributes as String] = true
+        var attributes: CFTypeRef?
+        switch SecItemCopyMatching(query as CFDictionary, &attributes) {
+        case errSecSuccess, errSecInteractionNotAllowed: return true
+        case errSecItemNotFound: return false
+        default: return nil
+        }
+    }
+
     @objc func vaultTrustStatus(_ call: CAPPluginCall) {
         withVaultItem(call) { _, item in
-            var query = item
-            let context = LAContext()
-            let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-            context.interactionNotAllowed = true
-            query[kSecUseAuthenticationContext as String] = context
-            query[kSecReturnAttributes as String] = true
-            var attributes: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &attributes)
-            call.resolve(["available": available, "saved": status == errSecSuccess || status == errSecInteractionNotAllowed])
+            guard let biometric = self.itemExists(item),
+                  let saved = biometric ? true : self.itemExists(self.deviceItem(item))
+            else { return call.reject("Could not check Photos key") }
+            let available = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+            call.resolve(["available": available, "biometric": biometric,
+                          "saved": saved])
         }
+    }
+
+    private func removeItem(_ item: [String: Any]) -> Bool {
+        let status = SecItemDelete(item as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    // Stage the replacement before retiring the previous mode.
+    private func storeKey(_ key: Data, item: [String: Any], access: SecAccessControl?, call: CAPPluginCall) {
+        let target = access == nil ? deviceItem(item) : item
+        let previous = access == nil ? item : deviceItem(item)
+        var entry = target
+        entry[kSecValueData as String] = key
+        if let access {
+            entry[kSecAttrAccessControl as String] = access
+        } else {
+            entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
+        // Keychain can outlive an app reinstall. Refresh a device entry only
+        // after manual recovery, without ever weakening a biometric entry in place.
+        var status = SecItemAdd(entry as CFDictionary, nil)
+        if access == nil && status == errSecDuplicateItem {
+            let value = [kSecValueData as String: key]
+            status = SecItemUpdate(target as CFDictionary, value as CFDictionary)
+        }
+        guard status == errSecSuccess else { return call.reject("Could not save vault key") }
+        guard removeItem(previous) else {
+            _ = removeItem(target)
+            return call.reject("Could not change biometric unlock")
+        }
+        call.resolve()
     }
 
     @objc func saveVaultKey(_ call: CAPPluginCall) {
         guard let encoded = call.getString("key"), let key = Data(base64Encoded: encoded),
               key.count == 32, key.base64EncodedString() == encoded else { return call.reject("Invalid vault key") }
+        let biometric = call.getBool("biometric") ?? true
         withVaultItem(call) { scope, item in
+            self.pendingSaves.removeValue(forKey: scope)?.invalidate()
+            guard biometric else {
+                return self.storeKey(key, item: item, access: nil, call: call)
+            }
             let context = LAContext()
             context.localizedFallbackTitle = ""
-            self.pendingSaves.updateValue(context, forKey: scope)?.invalidate()
+            self.pendingSaves[scope] = context
             context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Use biometrics to unlock Photos on this device") { ok, _ in
                 self.vaultQueue.async {
                     defer { context.invalidate() }
@@ -129,14 +184,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
                     guard ok, let access = SecAccessControlCreateWithFlags(
                         nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil
                     ) else { return call.reject("Could not confirm biometrics") }
-                    var entry = item
-                    entry[kSecAttrAccessControl as String] = access
-                    entry[kSecValueData as String] = key
-                    let status = SecItemDelete(item as CFDictionary)
-                    guard status == errSecSuccess || status == errSecItemNotFound,
-                          SecItemAdd(entry as CFDictionary, nil) == errSecSuccess
-                    else { return call.reject("Could not save vault key") }
-                    call.resolve()
+                    self.storeKey(key, item: item, access: access, call: call)
                 }
             }
         }
@@ -149,7 +197,8 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
             context.localizedFallbackTitle = ""
             let title = call.getString("title") ?? ""
             context.localizedReason = title.isEmpty ? "Unlock Photos" : title
-            var query = item
+            guard let biometric = self.itemExists(item) else { return call.reject("Could not check Photos key") }
+            var query = biometric ? item : self.deviceItem(item)
             query[kSecUseAuthenticationContext as String] = context
             query[kSecReturnData as String] = true
             var result: CFTypeRef?
@@ -162,8 +211,8 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func forgetVaultKey(_ call: CAPPluginCall) {
         withVaultItem(call) { scope, item in
             self.pendingSaves.removeValue(forKey: scope)?.invalidate()
-            let status = SecItemDelete(item as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { return call.reject("Could not forget vault key") }
+            let deviceRemoved = self.removeItem(self.deviceItem(item))
+            guard self.removeItem(item), deviceRemoved else { return call.reject("Could not forget vault key") }
             call.resolve()
         }
     }
