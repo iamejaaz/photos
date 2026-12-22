@@ -20,7 +20,10 @@ def app_association():
     if not request or request.method not in ("GET", "HEAD"):
         return
     if request.path == "/.well-known/assetlinks.json":
-        digest = (frappe.conf.photos_android_cert_sha256 or "").replace(":", "").upper()
+        fingerprint = frappe.conf.photos_android_cert_sha256
+        if fingerprint is None and frappe.local.site == "photos.m.frappe.cloud":
+            fingerprint = "67d54abaa3f01032e6f608f56b9a0c139a81c1f2c2fd4f7bdcd3e0284a0a8909"
+        digest = (fingerprint or "").replace(":", "").upper()
         if not re.fullmatch("[0-9A-F]{64}", digest):
             return
         data = [
