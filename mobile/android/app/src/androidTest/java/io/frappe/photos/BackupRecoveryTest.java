@@ -37,25 +37,6 @@ public class BackupRecoveryTest {
         assertTrue(collision.exists());
     }
 
-    @Test public void legacySourceIsSeekableAndLeavesNoPlaintextPath() throws Exception {
-        File original = folder.newFile();
-        File encrypted = folder.newFile();
-        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(original, "rw")) {
-            assertTrue(original.delete());
-            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888);
-            java.io.ByteArrayOutputStream jpeg = new java.io.ByteArrayOutputStream();
-            assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, jpeg));
-            file.write(jpeg.toByteArray());
-            VaultPhoto.Source source = LegacyCopy.source(file);
-            String title = VaultPhoto.filename(master, BackupWorker.sha256(source.open()));
-            VaultPhoto.encrypt(encrypted, master, title, source, "image.jpg", "image/jpeg", file.length(), 1);
-            try (java.io.InputStream in = new java.io.FileInputStream(encrypted)) {
-                VaultPhoto.verify(in, master, title, file.length());
-            }
-            assertFalse(original.exists());
-        }
-    }
-
     private JSONArray previews() throws Exception {
         try (java.io.InputStream input = getClass().getResourceAsStream("/phs1-previews.json");
                 java.util.Scanner scanner = new java.util.Scanner(input, "UTF-8")) {

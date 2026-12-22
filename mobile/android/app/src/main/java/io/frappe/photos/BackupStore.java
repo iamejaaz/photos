@@ -87,11 +87,6 @@ final class BackupStore {
     int total() { return prefs.getInt("total", 0); }
     int done() { return prefs.getInt("done", 0); }
 
-    boolean legacyWorker() { return signedIn() && enabled() && !vaultKey().isEmpty(); }
-
-    String copyCursor() { return prefs.getString("copy_cursor", ""); }
-    void copyCursor(String after) { prefs.edit().putString("copy_cursor", after).apply(); }
-
     String vaultKey() { return prefs.getString("vault_key", ""); }
 
     boolean setVaultKey(String site, String user, String key) {
@@ -104,7 +99,7 @@ final class BackupStore {
 
     void signIn(String site, String user, String clientId, String accessToken, String refreshToken, long expiresIn) {
         SharedPreferences.Editor editor = prefs.edit().putString("site", site).putString("user", user).putString("client_id", clientId);
-        if (!site.equals(site()) || !user.equals(user())) editor.remove("copy_cursor").remove("vault_key");
+        if (!site.equals(site()) || !user.equals(user())) editor.remove("vault_key");
         if ((site + " " + user).equals(prefs.getString("paused_for", ""))) editor.putBoolean("enabled", true).remove("paused_for");
         editor.apply();
         saveTokens(accessToken, refreshToken, expiresIn);
@@ -121,7 +116,7 @@ final class BackupStore {
     boolean signOut() {
         SharedPreferences.Editor editor = prefs.edit();
         if (enabled()) editor.putString("paused_for", account());
-        return editor.remove("copy_cursor").remove("vault_key").remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
+        return editor.remove("vault_key").remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
             .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).commit();
     }
 

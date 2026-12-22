@@ -21,8 +21,6 @@ final class FixtureSession {
     var reads = 0
     var changeAccount: (() -> Void)?
     var loseAck = false
-    var source = Data()
-    var verified = 0
 
     func invalidateAndCancel() {}
     func data(for request: URLRequest) async throws -> (Data, URLResponse) { fatalError() }
@@ -34,34 +32,8 @@ final class FixtureSession {
     }
 
     func upload(for request: URLRequest, from body: Data) async throws -> (Data, URLResponse) {
-        if !source.isEmpty {
-            let route = request.url!.lastPathComponent
-            func reply(_ message: Any) throws -> (Data, URLResponse) {
-                (try JSONSerialization.data(withJSONObject: ["message": message]), response(request, 200))
-            }
-            if route == "photos.api.legacy.pending" {
-                let row: [String: Any] = ["name": "src", "blob": "version", "mime": "image/png", "title": "photo.png",
-                                         "size": source.count, "taken": "2025-01-01 00:00:00.000", "parent_node": "photos"]
-                return try reply([row])
-            }
-            if route == "photos.api.vault.missing" { return try reply(bytes.isEmpty ? [title] : []) }
-            if route == "chunk" { bytes = body }
-            if route == "photos.api.legacy.finish" || route == "photos.api.legacy.verified" {
-                let query = try JSONSerialization.jsonObject(with: body) as! [String: String]
-                precondition(query["user"] == "fixture@example.com" && query["node"] == "src" &&
-                             query["blob"] == "version" && query["title"] == title)
-                if route.hasSuffix("finish") {
-                    precondition(query["upload_id"] == "id")
-                    if loseAck { throw URLError(.networkConnectionLost) }
-                    return try reply(["name": "node", "parent_node": "photos", "title": title, "size": bytes.count])
-                }
-                precondition(query["copy"] == "node")
-                verified += 1
-                return try reply(true)
-            }
-        }
         if request.url!.path.hasSuffix("/uploads") {
-            if source.isEmpty && !loseAck { return (Data(), response(request, 409)) }
+            if !loseAck { return (Data(), response(request, 409)) }
             let session = ["data": ["mode": "chunked", "upload_id": "id"]]
             return (try JSONSerialization.data(withJSONObject: session), response(request, 200))
         }
@@ -81,12 +53,6 @@ final class FixtureSession {
     }
 
     func download(for request: URLRequest, delegate: URLSessionTaskDelegate) async throws -> (URL, URLResponse) {
-        if request.url!.path.hasSuffix("legacy.original") {
-            precondition(request.httpMethod == "POST")
-            let file = URL(fileURLWithPath: UUID().uuidString)
-            try source.write(to: file)
-            return (file, response(request, status))
-        }
         precondition(request.url!.absoluteString == "https://photos.example.com/api/method/photos.api.vault.original?node=node")
         let path = URL(fileURLWithPath: UUID().uuidString)
         reads += 1
@@ -206,29 +172,6 @@ final class FixtureSession {
             try await check(upload: nil, valid: false)
         }
         try await cancelled.value
-        fixture.source = bytes
-        let row = try await client.pending(after: "")[0]
-        let staging = source.deletingLastPathComponent()
-        fixture.bytes = Data()
-        fixture.loseAck = true
-        do {
-            try await client.copy(row, staging: staging)
-            fatalError("Marked interrupted copy")
-        } catch is URLError {}
-        precondition(fixture.verified == 0 && !fixture.bytes.isEmpty)
-        fixture.loseAck = false
-        try await client.copy(row, staging: staging)
-        precondition(fixture.verified == 1)
-        fixture.bytes[150] ^= 1
-        do {
-            try await client.copy(row, staging: staging)
-            fatalError("Marked tampered copy")
-        } catch BackupError.rejected {}
-        precondition(fixture.verified == 1)
-        fixture.bytes = Data()
-        try await client.copy(row, staging: staging)
-        precondition(fixture.verified == 2)
-        print("PASS iOS legacy copy, interrupted finish, verified resume and tamper rejection")
         fixture.changeAccount = { store.generation = UUID() }
         try await check(upload: nil, valid: false)
         print("PASS iOS duplicate and conflict verification, interruption, tamper, truncation, ambiguity, cancellation and account change")

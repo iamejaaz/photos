@@ -39,7 +39,6 @@ final class PhotosTransport: NSObject, URLSessionTaskDelegate {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.allowsCellularAccess = !wifiOnly
         configuration.allowsExpensiveNetworkAccess = !wifiOnly
-        configuration.allowsConstrainedNetworkAccess = !wifiOnly
         configuration.timeoutIntervalForRequest = 120
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -137,10 +136,6 @@ final class BackupClient {
                 try Task.checkCancellation()
             }
         }
-        _ = try await verifyCopy(name: name, size: size)
-    }
-
-    private func verifyCopy(name: String, size: Int) async throws -> String {
         guard let key = vault, active else { throw BackupError.signedOut }
         let result = try await call("/api/method/photos.api.vault.library", json: ["title": name])
         guard let rows = result["message"] as? [[String: Any]], rows.count == 1,
@@ -148,30 +143,18 @@ final class BackupClient {
               node.range(of: "^[a-zA-Z0-9_-]{1,140}$", options: .regularExpression) != nil,
               let url = URL(string: site + "/api/method/photos.api.vault.original?node=" + node)
         else { throw BackupError.rejected("Cannot identify a unique backup") }
-        let file = try await download(URLRequest(url: url), limit: VaultPhoto.maximumLength(size))
-        defer { try? FileManager.default.removeItem(at: file) }
-        do {
-            try VaultPhoto.verify(file, title: name, size: size, key: key)
-        } catch {
-            guard active else { throw BackupError.signedOut }
-            throw BackupError.rejected("Existing backup could not be verified")
-        }
-        return node
-    }
-
-    private func download(_ initial: URLRequest, limit: Int64) async throws -> URL {
         try await ensureFresh()
         for attempt in 0...1 {
             let token = store.accessToken
             guard active, PhotosTransport.validToken(token) else { throw BackupError.signedOut }
-            var request = initial
+            var request = URLRequest(url: url)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-            let (file, response) = try await session.download(for: request, delegate: BackupDownload(limit: limit))
-            var keep = false
-            defer { if !keep { try? FileManager.default.removeItem(at: file) } }
+            let delegate = BackupDownload(limit: VaultPhoto.maximumLength(size))
+            let (file, response) = try await session.download(for: request, delegate: delegate)
+            defer { try? FileManager.default.removeItem(at: file) }
             guard active else { throw BackupError.signedOut }
-            guard let http = response as? HTTPURLResponse, http.url == request.url else { throw BackupError.failed("Unexpected backup response") }
+            guard let http = response as? HTTPURLResponse, http.url == url else { throw BackupError.failed("Unexpected backup response") }
             if http.statusCode == 401 && attempt == 0 {
                 try await refresh()
                 continue
@@ -180,73 +163,17 @@ final class BackupClient {
                 throw BackupError.rejected("Access denied. Unlock hidden photos to verify this item.")
             }
             guard http.statusCode == 200 else { throw BackupError.failed("Could not read backup") }
-            keep = true
-            return file
-        }
-        throw BackupError.signedOut
-    }
-
-    struct Source: Decodable {
-        let name, blob, mime, title, taken, parent_node: String
-        let size: Int
-    }
-
-    private static let legacy = "/api/method/photos.api.legacy."
-
-    func pending(after: String) async throws -> [Source] {
-        let result = try await call(Self.legacy + "pending", json: ["user": user, "after": after, "streaming": 1])
-        guard let rows = result["message"] as? [[String: Any]], rows.count <= 24 else {
-            throw BackupError.failed("Unexpected copy response")
-        }
-        return try JSONDecoder().decode([Source].self, from: JSONSerialization.data(withJSONObject: rows))
-    }
-
-    func copy(_ row: Source, staging: URL) async throws {
-        guard let key = vault, active else { throw BackupError.signedOut }
-        let invalid = BackupError.rejected("Invalid library source")
-        guard (1...1024 * 1024 * 1024).contains(row.size),
-              let url = URL(string: site + Self.legacy + "original") else { throw invalid }
-        // Two files at peak: source and ciphertext, or ciphertext and
-        // multipart body. Leave room for the OS and avoid a partial download.
-        let required = 2 * VaultPhoto.maximumLength(row.size) + 64 * 1024 * 1024
-        guard let free = try staging.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
-              Int64(free) >= required else {
-            throw BackupError.failed("Not enough space to encrypt this file")
-        }
-        let source = ["node": row.name, "user": user, "blob": row.blob]
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: source)
-        let file = try await download(request, limit: Int64(row.size))
-        let manager = FileManager.default
-        defer { try? manager.removeItem(at: file) }
-        guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == row.size else { throw invalid }
-        let ext = [
-            "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
-            "video/x-matroska": "mkv", "image/heic": "heic", "image/heif": "heif",
-        ][row.mime] ?? "img"
-        let original = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
-        try manager.moveItem(at: file, to: original)
-        defer { try? manager.removeItem(at: original) }
-        let name = VaultPhoto.title(try VaultPhoto.digest(original), key)
-        if try await missing([name]).contains(name) {
-            let target = staging.appendingPathComponent(UUID().uuidString)
-            defer { try? manager.removeItem(at: target) }
-            try await VaultPhoto.encryptSource(original, to: target, row: row, title: name, key: key)
-            try manager.removeItem(at: original)
-            try await sendMedia(folder: row.parent_node, name: name, file: target, source: source)
-        }
-        // Even after a successful finish, authenticate the stored copy against
-        // the digest of the original before checkpointing its exact version.
-        let node = try await verifyCopy(name: name, size: row.size)
-        let args = source.merging(["copy": node, "title": name]) { _, new in new }
-        guard try await call(Self.legacy + "verified", json: args)["message"] as? Bool == true else {
-            throw BackupError.failed("Could not checkpoint copy")
+            do {
+                try VaultPhoto.verify(file, title: name, size: size, key: key)
+            } catch {
+                guard active else { throw BackupError.signedOut }
+                throw BackupError.rejected("Existing backup could not be verified")
+            }
+            return
         }
     }
 
-    private func sendMedia(folder: String, name: String, file: URL, source: [String: String]? = nil) async throws {
+    private func sendMedia(folder: String, name: String, file: URL) async throws {
         let mime = "application/octet-stream"
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
         let session = try Self.data(try await call(Self.drive + "uploads", json: [
@@ -270,16 +197,7 @@ final class BackupClient {
                 offset = received
             }
         } else { throw BackupError.failed("Unknown upload mode") }
-        let node: [String: Any]
-        if let source {
-            let args = source.merging(["upload_id": id, "title": name]) { _, new in new }
-            guard let result = try await call(Self.legacy + "finish", json: args)["message"] as? [String: Any] else {
-                throw BackupError.failed("Copy was not committed")
-            }
-            node = result
-        } else {
-            node = try Self.data(try await call(path + "/finish", json: ["parent_node": folder, "title": name]))
-        }
+        let node = try Self.data(try await call(path + "/finish", json: ["parent_node": folder, "title": name]))
         guard let result = node["name"] as? String, !result.isEmpty, node["title"] as? String == name, node["parent_node"] as? String == folder, node["size"] as? Int == size else { throw BackupError.failed("Upload did not return a file") }
     }
 

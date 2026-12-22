@@ -1,5 +1,5 @@
 import { readEncrypted } from '../vault/media'
-import { privateCall, privateFetch, sendSigned } from '../vault/transport'
+import { privateFetch, sendSigned } from '../vault/transport'
 import { enrolled, currentKey, vaultCall } from '../vault/session'
 import { decryptBlob, encryptedName, encryptMedia } from '../vault/crypto'
 
@@ -60,15 +60,13 @@ async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, f
   if (!response.ok) throw new Error(__('Upload failed. Try again.'))
 }
 
-type LegacySource = { user: string; node: string; blob: string }
 type Uploaded = { name: string; title: string; parent_node: string; size: number }
 
 async function sendFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal,
-  source?: LegacySource
+  signal?: AbortSignal
 ) {
   const session = await drive<UploadSession>(
     'POST',
@@ -91,13 +89,7 @@ async function sendFile(
     }
   }
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-  const node = source
-    ? await privateCall<Uploaded>('photos.api.legacy.finish', {
-        ...source,
-        upload_id: session.upload_id,
-        title: file.name,
-      })
-    : await drive<Uploaded>('POST', `uploads/${id}/finish`, { parent_node: parent, title: file.name }, signal)
+  const node = await drive<Uploaded>('POST', `uploads/${id}/finish`, { parent_node: parent, title: file.name }, signal)
   if (!node?.name || node.title !== file.name || node.parent_node !== parent || node.size !== file.size)
     throw new Error(__('Could not verify the upload.'))
   onProgress(file.size)
@@ -140,15 +132,14 @@ export async function uploadFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal,
-  source?: LegacySource
+  signal?: AbortSignal
 ) {
   try {
     const key = currentKey()
     const encrypted = await encryptMedia(key, file)
     if (key !== currentKey()) throw new Error(__('Account changed'))
     const progress = (bytes: number) => onProgress(Math.min(bytes, file.size))
-    const name = await sendFile(encrypted, parent, progress, signal, source).catch(async (error) => {
+    const name = await sendFile(encrypted, parent, progress, signal).catch(async (error) => {
       if (signal?.aborted || key !== currentKey()) throw error
       // A conflict or lost finish response counts only after a verified readback.
       const verified = await verifyUpload(file, encrypted.name, signal).catch(() => undefined)

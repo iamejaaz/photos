@@ -3,7 +3,6 @@ import { onBeforeUnmount, ref } from 'vue'
 import { listenNative, nativePlugin } from './platform'
 
 export type BackupStatus = {
-  legacyWorker?: boolean
   storageUnavailable?: boolean
   enabled: boolean
   wifiOnly: boolean

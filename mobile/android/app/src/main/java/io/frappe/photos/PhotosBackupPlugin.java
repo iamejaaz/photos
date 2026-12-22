@@ -102,7 +102,6 @@ public class PhotosBackupPlugin extends Plugin {
             status.put("lastError", context.getString(R.string.backup_storage_unavailable));
             return status;
         }
-        status.put("legacyWorker", store.legacyWorker());
         status.put("enabled", store.enabled());
         status.put("wifiOnly", store.wifiOnly());
         status.put("network", network(context));
