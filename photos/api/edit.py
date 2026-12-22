@@ -68,7 +68,7 @@ def _writable(files):
 
     names = json.loads(files) if isinstance(files, str) else files
     for name in names:
-        if not drive.can(name, drive.EDIT):
+        if not drive.can(name, drive.EDIT) or frappe.db.get_value(drive.NODE, name, "mime") == "application/octet-stream":
             frappe.throw("You can only edit your own photos.", frappe.PermissionError)
         if not frappe.db.exists(METADATA, name):
             extract(name)

@@ -14,18 +14,22 @@ import java.util.List;
 import java.util.UUID;
 
 final class SharedItems {
-    static File folder(Context context) {
-        File folder = new File(context.getFilesDir(), "shared");
+    static File folder(Context context, String account) {
+        return accountFolder(new File(context.getFilesDir(), "shared"), account);
+    }
+
+    private static File accountFolder(File root, String account) {
+        File folder = new File(root, UUID.nameUUIDFromBytes(account.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
         folder.mkdirs();
         return folder;
     }
 
-    static int copy(Context context, List<Uri> uris) {
+    static int copy(Context context, String account, List<Uri> uris) {
         int copied = 0;
         for (Uri uri : uris) {
             String type = context.getContentResolver().getType(uri);
             if (type == null || !(type.startsWith("image/") || type.startsWith("video/"))) continue;
-            File target = new File(folder(context), UUID.randomUUID() + "__" + displayName(context, uri));
+            File target = new File(folder(context, account), UUID.randomUUID() + "__" + displayName(context, uri));
             File part = new File(target.getPath() + ".part");
             try (InputStream in = context.getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(part)) {
                 if (in == null) continue;
@@ -42,14 +46,29 @@ final class SharedItems {
         return copied;
     }
 
-    static List<File> list(Context context) {
-        File[] files = folder(context).listFiles();
+    static List<File> list(Context context, String account) {
+        return queued(folder(context, account));
+    }
+
+    static List<File> queued(File folder) {
+        File[] files = folder.listFiles();
         List<File> result = new ArrayList<>();
-        if (files != null) for (File file : files) if (!file.getName().endsWith(".part")) result.add(file);
+        if (files != null) for (File file : files)
+            if (file.isFile() && !file.getName().endsWith(".part")) result.add(file);
         return result;
     }
 
-    static boolean pending(Context context) { return !list(context).isEmpty(); }
+    static int claim(File root, List<File> files, String approved, String active) {
+        if (approved.isEmpty() || !approved.equals(active)) return 0;
+        File folder = accountFolder(root, approved);
+        int moved = 0;
+        for (File file : files) {
+            if (!root.equals(file.getParentFile()) || !file.isFile() || file.getName().endsWith(".part")) continue;
+            File destination = new File(folder, file.getName());
+            if (!destination.exists() && file.renameTo(destination)) moved++;
+        }
+        return moved;
+    }
 
     static String originalName(File file) {
         String name = file.getName();

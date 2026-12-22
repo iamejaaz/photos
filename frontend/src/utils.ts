@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 
-import type { Photo } from './resources/photos'
+import type { MonthCount, Photo } from './resources/photos'
 
 export const menuOpen = () => Boolean(document.querySelector('[role="menu"]'))
 
@@ -8,6 +8,29 @@ export const itemCount = (count: number) => (count === 1 ? __('1 item') : __('{0
 
 export const UNREAD = 'unread'
 export const isUnread = (photo: Photo) => photo.metadata === null
+
+// The server can only order encrypted rows by upload time. Keep pagination
+// in server coordinates and sort the loaded set using the grid's date parser.
+export function captureOrder(rows: Photo[]) {
+  return rows
+    .map((row) => ({ row, time: dayjs(row.taken).valueOf() }))
+    .sort((a, b) => b.time - a.time)
+    .map(({ row }) => row)
+}
+
+export function timelineMonths(rows: Photo[]) {
+  const months: MonthCount[] = []
+  for (const row of rows) {
+    if (isUnread(row)) continue
+    const date = dayjs(row.taken)
+    const year = date.year()
+    const month = date.month() + 1
+    const last = months[months.length - 1]
+    if (last && last.year === year && last.month === month) last.count++
+    else months.push({ year, month, count: 1 })
+  }
+  return months
+}
 
 export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHeaders?: boolean) {
   const result: { key: string; label: string; month: string | null; photos: Photo[] }[] = []

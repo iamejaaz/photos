@@ -18,7 +18,7 @@
       <template #sidebar><PhotosSidebar /></template>
       <div class="relative flex min-h-full flex-col bg-surface-base">
         <router-view v-slot="{ Component, route: current }">
-          <KeepAlive :include="KEEP_ALIVE">
+          <KeepAlive :key="Number(unlocked)" :include="KEEP_ALIVE">
             <component :is="Component" :key="current.name === 'photos-search' ? current.path : current.fullPath" />
           </KeepAlive>
         </router-view>
@@ -28,7 +28,7 @@
       <div class="relative flex min-h-full flex-col bg-surface-base pb-[calc(5rem+var(--inset-bottom,0px))]">
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">
-          <KeepAlive :include="KEEP_ALIVE">
+          <KeepAlive :key="Number(unlocked)" :include="KEEP_ALIVE">
             <component :is="Component" :key="current.name === 'photos-search' ? current.path : current.fullPath" />
           </KeepAlive>
         </router-view>
@@ -77,13 +77,14 @@
       >
         <LucideUpload class="size-8 text-ink-gray-6" />
         <div class="text-lg font-medium text-ink-gray-8">
-          {{ __('Drop to add photos') }}
+          {{ __('Drop to add photos and videos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ __('Photos and videos are added to your library') }}
+          {{ albumDrop ? __('Album uploads are unencrypted.') : __('Your device encrypts photos and videos before uploading them.') }}
         </div>
       </div>
     </div>
+    <VaultDialog v-if="loggedIn && vaultVisible" />
     <UploadPanel v-if="loggedIn" ref="uploadPanel" />
     <MovieProgress v-if="loggedIn" :upload-panel="uploadPanel" />
     <Lightbox />
@@ -124,6 +125,8 @@ import LucideCompass from '~icons/lucide/compass'
 import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
+import { enrolled, unlocked, visible as vaultVisible } from '../vault/session'
+const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
 const OfflineNotice = defineAsyncComponent(() => import('../components/OfflineNotice.vue'))
@@ -163,6 +166,7 @@ import {
   resumeExports,
   loadImport,
 } from '../data/imports'
+import { activeFeed } from '../data/feed'
 import { lightbox } from '../data/viewer'
 import { openSettings, loadSettings, shortcutsHelp } from '../data/dialogs'
 import { loadAlbums } from '../data/albums'
@@ -170,9 +174,16 @@ import { notifyUploaded, uploadPhotos } from '../data/uploads'
 import { updateMovie } from '../data/movies'
 
 setupTheme()
+watch(unlocked, () => {
+  clearSelection()
+  lightbox.open = false
+  lightbox.placeholder = null
+  activeFeed.value = null
+}, {flush:'sync'})
 useBackClose(() => selection.size > 0, clearSelection)
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 if (loggedIn.value) {
+  vaultVisible.value = !unlocked.value
   subscribe('photos-import-update', async (data: { name: string }) => {
     const job = await loadImport(data.name)
     if (job?.status === 'Done') toast.success(__('Google Photos import finished'))
@@ -299,18 +310,20 @@ watch(
   { immediate: true },
 )
 
+const albumDrop = computed(() => route.name === 'photos-album')
+const allowDrop = () => loggedIn.value && isDesktop.value && (!albumDrop.value || enrolled.value === false)
 const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
 
 useEventListener(window, 'dragover', (event: DragEvent) => {
   if (!carriesFiles(event)) return
   event.preventDefault()
-  if (loggedIn.value && isDesktop.value) dragging.value = true
+  if (allowDrop()) dragging.value = true
 })
 
 useEventListener(window, 'drop', (event: DragEvent) => {
   if (!carriesFiles(event)) return
   event.preventDefault()
-  if (loggedIn.value && isDesktop.value) onDrop(event)
+  if (allowDrop()) onDrop(event)
 })
 
 function onDrop(event: DragEvent) {
@@ -329,7 +342,7 @@ watch(
   },
 )
 
-const browsing = () => loggedIn.value && !lightbox.open
+const browsing = () => !vaultVisible.value && loggedIn.value && !lightbox.open
 useKeyboardShortcut([
   {
     combo: 'Shift+Slash',

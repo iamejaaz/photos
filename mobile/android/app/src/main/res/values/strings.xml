@@ -23,4 +23,10 @@
     <string name="movie_minutes_left">About %1$d min left</string>
     <string name="movie_minute_left">Less than a minute left</string>
     <string name="movie_finishing">Finishing…</string>
+    <string name="recover_shares">Recover pending shares?</string>
+    <string name="recover_shares_message">An older version queued %1$d files on this device without an account. Only continue if these files are yours. Encrypt and upload them to %2$s on %3$s?</string>
+    <string name="recover_later">Ask next time</string>
+    <string name="recover_upload">Encrypt and upload</string>
+    <string name="recover_failed">Some files stayed on this device. Unlock again to retry.</string>
+    <string name="backup_storage_unavailable">Backup paused. Unlock your device and try again. Secure storage is unavailable.</string>
 </resources>

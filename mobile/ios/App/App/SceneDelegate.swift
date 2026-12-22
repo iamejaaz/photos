@@ -8,6 +8,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        BackupEngine.shared.enteredBackground()
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        BackupEngine.shared.enteredForeground()
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }

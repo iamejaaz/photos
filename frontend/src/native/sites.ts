@@ -1,3 +1,5 @@
+import { stopSession } from './session'
+import { requireSite, secureSite } from './site'
 import { withPrefs } from './platform'
 
 export type Site = { url: string; name: string; sitename: string; clientId: string }
@@ -6,18 +8,13 @@ const SITE_KEY = 'site'
 const LAST_ADDRESS_KEY = 'last-site-address'
 const SIGNED_OUT_KEY = 'signed-out-site'
 
-const isLocalHost = (host: string) =>
-  /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(
-    host,
-  )
-
 export const normalizeSiteUrl = (input: string): string | null => {
   const trimmed = input.trim()
-  if (!trimmed) return null
+  if (!trimmed || /[\\\s]/.test(trimmed)) return null
   try {
-    if (/^https?:\/\//i.test(trimmed)) return new URL(trimmed).origin
-    const url = new URL(`https://${trimmed}`)
-    return isLocalHost(url.hostname) ? `http://${url.host}` : url.origin
+    const url = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`)
+    if (url.username || url.password || url.protocol !== 'https:') return null
+    return url.origin
   } catch {
     return null
   }
@@ -44,14 +41,19 @@ export const siteProblem = (url: string, status: number | null) => {
   return __('{0} answered with an error ({1}).', [host, status])
 }
 
-export const siteStatus = async (url: string): Promise<number | null> => {
+async function probe(url: string, method: string) {
   const { CapacitorHttp } = await import('@capacitor/core')
+  return CapacitorHttp.get({
+    disableRedirects: true,
+    url: `${requireSite(url)}/api/method/${method}`,
+    connectTimeout: 8000,
+    readTimeout: 8000,
+  })
+}
+
+export const siteStatus = async (url: string): Promise<number | null> => {
   try {
-    const res = await CapacitorHttp.get({
-      url: `${url}/api/method/ping`,
-      connectTimeout: 8000,
-      readTimeout: 8000,
-    })
+    const res = await probe(url, 'ping')
     return res.status >= 400 ? res.status : null
   } catch {
     return null
@@ -59,14 +61,9 @@ export const siteStatus = async (url: string): Promise<number | null> => {
 }
 
 export const probeSite = async (url: string): Promise<ProbeResult> => {
-  const { CapacitorHttp } = await import('@capacitor/core')
   let res
   try {
-    res = await CapacitorHttp.get({
-      url: `${url}/api/method/photos.api.native.get_client_id`,
-      connectTimeout: 8000,
-      readTimeout: 8000,
-    })
+    res = await probe(url, 'photos.api.native.get_client_id')
   } catch {
     return { error: 'unreachable' }
   }
@@ -74,10 +71,10 @@ export const probeSite = async (url: string): Promise<ProbeResult> => {
   const message = (res.data as { message?: ClientInfo } | null)?.message
   if (res.status !== 200 || !message?.sitename || !message.photos_version) return { error: 'not-photos' }
   if (!message.client_id) return { error: 'no-client' }
-  const origin = res.url ? new URL(res.url).origin : url
+  if (res.url && new URL(res.url).origin !== url) return { error: 'unreachable' }
   return {
     site: {
-      url: origin,
+      url,
       name: message.app_name || 'Photos',
       sitename: message.sitename,
       clientId: message.client_id,
@@ -90,7 +87,8 @@ export const savedSite = (): Promise<Site | null> =>
   withPrefs(async (p) => {
     const { value } = await p.get({ key: SITE_KEY })
     try {
-      return value ? (JSON.parse(value) as Site) : null
+      const site = value ? (JSON.parse(value) as Site) : null
+      return site && secureSite(site.url) ? site : null
     } catch {
       return null
     }
@@ -100,7 +98,7 @@ export const rememberSiteAddress = (url: string) =>
   withPrefs((p) => p.set({ key: LAST_ADDRESS_KEY, value: url.replace(/^https:\/\//, '') }))
 
 export const saveSite = async (site: Site | null) => {
-  if (site) await rememberSiteAddress(site.url)
+  if (site) await rememberSiteAddress(requireSite(site.url))
   return withPrefs((p) =>
     site ? p.set({ key: SITE_KEY, value: JSON.stringify(site) }) : p.remove({ key: SITE_KEY }),
   )
@@ -147,13 +145,16 @@ export const reloadApp = () => {
 }
 
 export const switchAccount = async (account: Site) => {
+  requireSite(account.url)
+  await stopSession()
   await saveSite(account)
   reloadApp()
 }
 
 export const isAddingSite = () => sessionStorage.getItem(ADDING_KEY) === '1'
 
-export const startAddingSite = () => {
+export const startAddingSite = async () => {
+  await stopSession()
   sessionStorage.setItem(ADDING_KEY, '1')
   reloadApp()
 }

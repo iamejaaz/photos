@@ -9,7 +9,8 @@ import {
   startImport,
 } from '../resources/takeout'
 import { getUploadFolder } from '../resources/photos'
-import { uploadFile, errorText } from '../resources/drive'
+import { checkEnrollment, enrolled } from '../vault/session'
+import { uploadLegacyFile, errorText } from '../resources/drive'
 import { cancelExport } from '../resources/export'
 import { notifyUploaded } from './uploads'
 import { loadAlbums } from './albums'
@@ -126,6 +127,7 @@ export async function startTakeout(files: File[]) {
     toast.warning(__('Pick the .zip files from Google Takeout'))
     return
   }
+  if (enrolled.value !== false || !window.confirm(__('Takeout archives will be readable on the server. Continue?'))) return
   Object.assign(takeout, {
     uploading: true,
     parts: zips.length,
@@ -139,7 +141,8 @@ export async function startTakeout(files: File[]) {
     const names: string[] = []
     for (const file of zips) {
       const before = takeout.bytes
-      const name = await uploadFile(file, folder, (loaded) => (takeout.bytes = before + loaded))
+      if ((await checkEnrollment()) !== false) throw new Error(__('Could not confirm an unencrypted library.'))
+      const name = await uploadLegacyFile(file, folder, (loaded) => (takeout.bytes = before + loaded))
       if (name) names.push(name)
       takeout.uploaded++
     }

@@ -5,6 +5,14 @@ import Security
 final class BackupStore {
     static let shared = BackupStore()
 
+    let accountLock = NSRecursiveLock()
+    private var epoch = UUID()
+    var generation: UUID {
+        accountLock.lock()
+        defer { accountLock.unlock() }
+        return epoch
+    }
+
     private let defaults = UserDefaults.standard
     private let lock = NSLock()
     private var doneHashes: [String: String]?
@@ -35,7 +43,13 @@ final class BackupStore {
     var lastError: String { defaults.string(forKey: "photos.backup.lastError") ?? "" }
 
     func signIn(site: String, user: String, clientId: String, accessToken: String, refreshToken: String, expiresIn: Double) {
-        if site != self.site || user != self.user { resetDoneCache() }
+        accountLock.lock()
+        defer { accountLock.unlock() }
+        epoch = UUID()
+        if site != self.site || user != self.user {
+            if signedIn { signOut() }
+            resetDoneCache()
+        }
         defaults.set(site, forKey: "photos.backup.site")
         defaults.set(user, forKey: "photos.backup.user")
         defaults.set(clientId, forKey: "photos.backup.clientId")
@@ -52,7 +66,29 @@ final class BackupStore {
         defaults.set(Date().timeIntervalSince1970 + expiresIn, forKey: "photos.backup.expiresAt")
     }
 
+    private var vaultAccount: String { "vault:\(site.utf8.count):\(site)\(user)" }
+
+    var vaultKey: SymmetricKey? {
+        guard let value = keychain(vaultAccount), let bytes = Data(base64Encoded: value), bytes.count == 32 else { return nil }
+        return SymmetricKey(data: bytes)
+    }
+
+    func setVaultKey(_ value: String, site: String?, user: String?) -> Bool {
+        accountLock.lock()
+        defer { accountLock.unlock() }
+        guard site == self.site, user == self.user, !self.user.isEmpty, PhotosTransport.validSite(self.site) else { return false }
+        guard signedIn, Data(base64Encoded: value)?.count == 32 else { return false }
+        let account = vaultAccount
+        if let existing = keychain(account) { return existing == value }
+        setKeychain(account, value)
+        return keychain(account) == value
+    }
+
     func signOut() {
+        accountLock.lock()
+        defer { accountLock.unlock() }
+        epoch = UUID()
+        setKeychain(vaultAccount, nil)
         if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }
         for key in ["site", "user", "clientId", "expiresAt", "total", "done"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
         enabled = false

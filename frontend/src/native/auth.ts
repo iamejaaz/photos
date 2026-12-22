@@ -1,4 +1,5 @@
 import { codeChallengeS256, randomString } from './pkce'
+import { requireSite, bearer } from './site'
 import { photosShell } from './shell'
 
 export const REDIRECT_SCHEME = 'io.frappe.photos'
@@ -16,6 +17,7 @@ export const buildAuthorizeUrl = (
   challenge: string,
   chooseAccount = false,
 ): string => {
+  requireSite(site)
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: 'code',
@@ -54,6 +56,7 @@ export const tokenStore = {
       const { value } = await withSecure((p) => p.get({ key: key(site) }))
       const parsed = JSON.parse(value) as StoredTokens
       if (typeof parsed?.accessToken !== 'string' || typeof parsed.expiresAt !== 'number') return null
+      bearer(parsed.accessToken)
       return parsed
     } catch {
       return null
@@ -86,6 +89,7 @@ export const defaultDeps: AuthDeps = {
   post: async (url, form) => {
     const { CapacitorHttp } = await import('@capacitor/core')
     const res = await CapacitorHttp.post({
+      disableRedirects: true,
       url,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       data: form,
@@ -110,11 +114,12 @@ const exchange = async (
   prev: StoredTokens | null,
   deps: AuthDeps,
 ): Promise<StoredTokens> => {
-  const res = await deps.post(`${site}${TOKEN_ENDPOINT}`, form)
+  const res = await deps.post(`${requireSite(site)}${TOKEN_ENDPOINT}`, form)
   const data = res.data as TokenResponse | null
   if (res.status >= 500) throw new Error(`Token endpoint answered ${res.status}`)
   if (res.status < 200 || res.status >= 300 || !data?.access_token)
-    throw rejectedExchange(data?.error || 'Token exchange failed')
+    throw rejectedExchange('Token exchange failed')
+  bearer(data.access_token)
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? prev?.refreshToken,
@@ -188,6 +193,7 @@ export const revokeTokens = async (
   tokens: StoredTokens,
   deps: AuthDeps = defaultDeps,
 ) => {
+  requireSite(site)
   const revoke = (token: string, hint: string) =>
     deps
       .post(`${site}/api/method/frappe.integrations.oauth2.revoke_token`, {

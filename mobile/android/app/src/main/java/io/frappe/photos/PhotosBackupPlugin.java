@@ -14,15 +14,11 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.webkit.URLUtil;
-import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.IntentSenderRequest;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
@@ -41,15 +37,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -63,12 +53,9 @@ import org.json.JSONObject;
     }
 )
 public class PhotosBackupPlugin extends Plugin {
+    private boolean scheduled;
     private static WeakReference<PhotosBackupPlugin> instance = new WeakReference<>(null);
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final List<Uri> freeable = new ArrayList<>();
-    private long freeableBytes;
-    private ActivityResultLauncher<IntentSenderRequest> deleteLauncher;
-    private PluginCall deleteCall;
 
     @Override
     public void load() {
@@ -81,41 +68,45 @@ public class PhotosBackupPlugin extends Plugin {
             @Override
             public void onLost(Network network) { emit(getContext()); }
         });
-        deleteLauncher = getActivity().registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
-            PluginCall call = deleteCall;
-            deleteCall = null;
-            if (call == null) return;
-            JSObject freed = new JSObject();
-            boolean ok = result.getResultCode() == Activity.RESULT_OK;
-            freed.put("count", ok ? freeable.size() : 0);
-            freed.put("bytes", ok ? freeableBytes : 0);
-            if (ok) {
-                freeable.clear();
-                freeableBytes = 0;
-            }
-            call.resolve(freed);
-        });
     }
 
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
-        emit(getContext());
+        io.execute(() -> {
+            BackupStore store = BackupStore.get(getContext());
+            if (store != null && !scheduled) {
+                BackupScheduler.schedule(getContext(), store);
+                scheduled = true;
+            }
+            notifyListeners("status", current(store));
+        });
     }
 
     static void emit(Context context) {
         PhotosBackupPlugin plugin = instance.get();
-        if (plugin != null) plugin.notifyListeners("status", plugin.current());
+        if (plugin != null) plugin.notifyListeners("status", plugin.current(BackupStore.get(context)));
     }
 
-    static JSObject status(Context context) {
-        BackupStore store = new BackupStore(context);
+    private BackupStore requireStore(PluginCall call) {
+        BackupStore store = BackupStore.get(getContext());
+        if (store == null) call.reject(getContext().getString(R.string.backup_storage_unavailable));
+        return store;
+    }
+
+    private JSObject current(BackupStore store) {
+        Context context = getContext();
         JSObject status = new JSObject();
+        if (store == null) {
+            status.put("storageUnavailable", true);
+            status.put("lastError", context.getString(R.string.backup_storage_unavailable));
+            return status;
+        }
         status.put("enabled", store.enabled());
         status.put("wifiOnly", store.wifiOnly());
         status.put("network", network(context));
         status.put("includeVideos", store.includeVideos());
-        status.put("permission", permission(context));
+        status.put("permission", permission(context, store));
         status.put("running", BackupWorker.running);
         status.put("total", store.total());
         status.put("done", store.done());
@@ -125,11 +116,6 @@ public class PhotosBackupPlugin extends Plugin {
         status.put("signedIn", store.signedIn());
         status.put("site", store.site());
         status.put("user", store.user());
-        return status;
-    }
-
-    private JSObject current() {
-        JSObject status = status(getContext());
         String alias = Build.VERSION.SDK_INT >= 33 ? "media" : "mediaLegacy";
         if ("prompt".equals(status.getString("permission")) && getPermissionState(alias) == PermissionState.DENIED) {
             status.put("permission", "denied");
@@ -145,9 +131,12 @@ public class PhotosBackupPlugin extends Plugin {
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ? "wifi" : "mobile";
     }
 
-    private static String permission(Context context) {
+    private static String permission(Context context, BackupStore store) {
         if (Build.VERSION.SDK_INT >= 33) {
-            if (granted(context, Manifest.permission.READ_MEDIA_IMAGES)) return "granted";
+            boolean images = granted(context, Manifest.permission.READ_MEDIA_IMAGES);
+            boolean videos = granted(context, Manifest.permission.READ_MEDIA_VIDEO);
+            if (images && (videos || !store.includeVideos())) return "granted";
+            if (images || videos) return "partial";
             if (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) return "partial";
             return "prompt";
         }
@@ -160,28 +149,34 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PluginMethod
     public void configure(PluginCall call) {
+        BackupStore store = requireStore(call);
+        if (store == null) return;
         String site = call.getString("site", "");
         String clientId = call.getString("clientId", "");
         String accessToken = call.getString("accessToken", "");
         String refreshToken = call.getString("refreshToken", "");
-        if (site.isEmpty() || clientId.isEmpty() || refreshToken.isEmpty()) {
-            call.reject("site, clientId and refreshToken are required");
+        if (!SecureTransport.isOrigin(site) || call.getString("user", "").isEmpty() || accessToken.isEmpty() || clientId.isEmpty() || refreshToken.isEmpty()) {
+            call.reject("A secure site and authenticated account are required");
             return;
         }
-        new BackupStore(getContext()).signIn(site, call.getString("user", ""), clientId, accessToken, refreshToken, call.getInt("expiresIn", 3600));
-        BackupScheduler.schedule(getContext());
-        call.resolve(current());
+        synchronized (BackupStore.class) {
+            store.signIn(site, call.getString("user", ""), clientId, accessToken, refreshToken, call.getInt("expiresIn", 3600));
+        }
+        BackupScheduler.schedule(getContext(), store);
+        call.resolve(current(store));
     }
 
     @PluginMethod
-    public void getStatus(PluginCall call) { call.resolve(current()); }
+    public void getStatus(PluginCall call) { call.resolve(current(BackupStore.get(getContext()))); }
 
     @PluginMethod
     public void setOptions(PluginCall call) {
-        new BackupStore(getContext()).setOptions(call.getBoolean("enabled"), call.getBoolean("wifiOnly"), call.getBoolean("includeVideos"));
-        BackupScheduler.schedule(getContext());
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        store.setOptions(call.getBoolean("enabled"), call.getBoolean("wifiOnly"), call.getBoolean("includeVideos"));
+        BackupScheduler.schedule(getContext(), store);
         emit(getContext());
-        call.resolve(current());
+        call.resolve(current(store));
     }
 
     @PluginMethod
@@ -195,7 +190,9 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PermissionCallback
     private void permissionResult(PluginCall call) {
-        String access = permission(getContext());
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        String access = permission(getContext(), store);
         boolean allowed = "granted".equals(access) || "partial".equals(access);
         if (allowed && Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") == PermissionState.PROMPT) {
             requestPermissionForAlias("notifications", call, "notificationResult");
@@ -206,8 +203,10 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PermissionCallback
     private void notificationResult(PluginCall call) {
-        BackupScheduler.schedule(getContext());
-        call.resolve(current());
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        BackupScheduler.schedule(getContext(), store);
+        call.resolve(current(store));
     }
 
     @PluginMethod
@@ -220,88 +219,112 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PluginMethod
     public void runNow(PluginCall call) {
-        BackupScheduler.runNow(getContext(), true);
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        BackupScheduler.runNow(getContext(), store, true);
         call.resolve();
     }
 
     @PluginMethod
     public void signOut(PluginCall call) {
-        BackupStore store = new BackupStore(getContext());
-        String site = store.site();
-        String token = store.refreshToken();
-        String clientId = store.clientId();
-        store.signOut();
-        BackupScheduler.schedule(getContext());
+        String requested = call.getString("site", "");
+        if (!requested.isEmpty() && BackupStore.deferSignOut(getContext(), requested)) {
+            call.resolve();
+            return;
+        }
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        String site, token, clientId;
+        synchronized (BackupStore.class) {
+            site = store.site();
+            if (!requested.isEmpty() && !requested.equals(site)) {
+                call.resolve();
+                return;
+            }
+            token = store.refreshToken();
+            clientId = store.clientId();
+            if (!store.signOut()) {
+                call.reject(getContext().getString(R.string.backup_storage_unavailable));
+                return;
+            }
+        }
+        BackupScheduler.schedule(getContext(), store);
         if (!site.isEmpty() && !token.isEmpty()) new Thread(() -> BackupClient.revoke(site, clientId, token)).start();
         call.resolve();
     }
 
     @PluginMethod
-    public void findFreeable(PluginCall call) {
-        BackupStore store = new BackupStore(getContext());
-        if (!store.signedIn() || !BackupWorker.hasPermission(getContext())) {
-            call.reject("Backup is not set up on this phone");
+    public void setVaultKey(PluginCall call) {
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        String key = call.getString("key", "");
+        if (!key.matches("[A-Za-z0-9+/]{43}=") ||
+            !store.setVaultKey(call.getString("site", ""), call.getString("user", ""), key)) {
+            call.reject("Cannot enable encrypted backup for this account");
             return;
         }
-        io.execute(() -> {
-            try {
-                List<BackupWorker.Item> items = new ArrayList<>(BackupWorker.query(getContext(), MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
-                items.addAll(BackupWorker.query(getContext(), MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
-                List<BackupWorker.Item> backedUp = new ArrayList<>();
-                List<String> hashes = new ArrayList<>();
-                for (BackupWorker.Item item : items) {
-                    if (!store.isDone(item.key)) continue;
-                    String hash = store.hashOf(item.key);
-                    if (hash == null) {
-                        hash = BackupWorker.hashOf(getContext(), item);
-                        if (hash == null) continue;
-                        store.markDone(item.key, hash);
+        BackupScheduler.schedule(getContext(), store);
+        offerRecovery(store, call.getString("site", ""), call.getString("user", ""));
+        call.resolve();
+    }
+
+    private void offerRecovery(BackupStore store, String site, String user) {
+        File root = new File(getContext().getFilesDir(), "shared");
+        java.util.List<File> files = SharedItems.queued(root);
+        if (files.isEmpty()) return;
+        String approved = site + " " + user;
+        android.app.Activity activity = getActivity();
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            new android.app.AlertDialog.Builder(activity)
+                .setTitle(R.string.recover_shares)
+                .setMessage(activity.getString(R.string.recover_shares_message, files.size(), user, site))
+                .setNegativeButton(R.string.recover_later, null)
+                .setPositiveButton(R.string.recover_upload, (dialog, which) -> io.execute(() -> {
+                    int moved;
+                    synchronized (BackupStore.class) {
+                        if (!store.signedIn() || store.vaultKey().isEmpty()) return;
+                        moved = SharedItems.claim(root, files, approved, store.account());
                     }
-                    backedUp.add(item);
-                    hashes.add(hash);
-                }
-                BackupClient client = new BackupClient(store);
-                Set<String> missing = new HashSet<>();
-                for (int start = 0; start < hashes.size(); start += 500) {
-                    JSONArray batch = new JSONArray(hashes.subList(start, Math.min(hashes.size(), start + 500)));
-                    JSONArray answer = client.missing(batch);
-                    for (int i = 0; answer != null && i < answer.length(); i++) missing.add(answer.optString(i));
-                }
-                synchronized (freeable) {
-                    freeable.clear();
-                    freeableBytes = 0;
-                    for (int i = 0; i < backedUp.size(); i++) {
-                        if (missing.contains(hashes.get(i))) continue;
-                        freeable.add(backedUp.get(i).uri);
-                        freeableBytes += backedUp.get(i).size;
-                    }
-                }
-                JSObject result = new JSObject();
-                result.put("count", freeable.size());
-                result.put("bytes", freeableBytes);
-                call.resolve(result);
-            } catch (IOException | RuntimeException e) {
-                call.reject(e.getMessage() == null ? "Could not check the backup" : e.getMessage());
-            }
+                    if (moved > 0) BackupScheduler.schedule(activity, store);
+                    if (moved < files.size()) activity.runOnUiThread(() ->
+                        android.widget.Toast.makeText(activity, R.string.recover_failed, android.widget.Toast.LENGTH_LONG).show());
+                })).show();
         });
     }
 
     @PluginMethod
-    public void freeUpSpace(PluginCall call) {
-        if (Build.VERSION.SDK_INT < 30) {
-            call.reject("Freeing up space needs Android 11 or later");
+    public void saveVaultPhoto(PluginCall call) {
+        String name = new File(call.getString("name", "photo.jpg")).getName();
+        String mime = call.getString("mime", "image/jpeg");
+        if (Build.VERSION.SDK_INT < 29 || !(mime.startsWith("image/") || mime.startsWith("video/"))) {
+            call.reject("Saving photos and videos needs Android 10 or later");
             return;
         }
-        if (freeable.isEmpty()) {
-            JSObject none = new JSObject();
-            none.put("count", 0);
-            none.put("bytes", 0);
-            call.resolve(none);
-            return;
-        }
-        PendingIntent request = MediaStore.createDeleteRequest(getContext().getContentResolver(), new ArrayList<>(freeable));
-        deleteCall = call;
-        deleteLauncher.launch(new IntentSenderRequest.Builder(request.getIntentSender()).build());
+        io.execute(() -> {
+            try {
+                String data = call.getString("data", "");
+                if (data.isEmpty() || data.length() % 4 != 0) throw new IOException("Invalid media");
+                long bytes = data.length() / 4L * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+                InputStream encoded = new InputStream() {
+                    int position;
+                    public int read() { return position == data.length() ? -1 : data.charAt(position++); }
+                    public int read(byte[] buffer, int start, int length) {
+                        int count = Math.min(length, data.length() - position);
+                        if (count == 0) return -1;
+                        for (int i = 0; i < count; i++) buffer[start + i] = (byte) data.charAt(position++);
+                        return count;
+                    }
+                };
+                try (InputStream decoded = new android.util.Base64InputStream(encoded, android.util.Base64.DEFAULT)) {
+                    saveStream(decoded, name, mime, bytes, 1, 1);
+                }
+                call.resolve();
+            } catch (IOException | RuntimeException e) {
+                call.reject("Could not save media");
+            }
+        });
     }
 
     @PluginMethod
@@ -428,13 +451,7 @@ public class PhotosBackupPlugin extends Plugin {
     }
 
     private String download(String url, JSONObject headers, File target, int index, int total) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
-        for (Iterator<String> keys = headers.keys(); keys.hasNext(); ) {
-            String key = keys.next();
-            connection.setRequestProperty(key, headers.optString(key));
-        }
+        HttpURLConnection connection = SecureTransport.download(url, headers, null);
         try {
             int status = connection.getResponseCode();
             if (status >= 400) throw new IOException("The site answered " + status);
@@ -479,19 +496,21 @@ public class PhotosBackupPlugin extends Plugin {
     }
 
     private Saved save(String url, String name, JSONObject headers, int index, int total) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
-        for (Iterator<String> keys = headers.keys(); keys.hasNext(); ) {
-            String key = keys.next();
-            connection.setRequestProperty(key, headers.optString(key));
-        }
+        HttpURLConnection connection = SecureTransport.download(url, headers, null);
         int status = connection.getResponseCode();
         if (status >= 400) throw new IOException("The site answered " + status);
         String type = connection.getContentType();
         String mime = type == null ? "application/octet-stream" : type.split(";")[0].trim();
         if (name == null || name.isEmpty())
             name = URLUtil.guessFileName(url, connection.getHeaderField("Content-Disposition"), mime);
+        try (InputStream in = connection.getInputStream()) {
+            return saveStream(in, name, mime, connection.getContentLengthLong(), index, total);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private Saved saveStream(InputStream in, String name, String mime, long size, int index, int total) throws IOException {
         Uri collection;
         String folder;
         if (mime.startsWith("image/")) {
@@ -512,9 +531,8 @@ public class PhotosBackupPlugin extends Plugin {
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri item = resolver.insert(collection, values);
         if (item == null) throw new IOException("Could not create the file");
-        long size = connection.getContentLengthLong();
         saveProgress(name, index, total, 0, size);
-        try (InputStream in = connection.getInputStream(); OutputStream out = resolver.openOutputStream(item)) {
+        try (OutputStream out = resolver.openOutputStream(item)) {
             if (out == null) throw new IOException("Could not write the file");
             byte[] buffer = new byte[64 * 1024];
             int read;
@@ -529,11 +547,10 @@ public class PhotosBackupPlugin extends Plugin {
                     saveProgress(name, index, total, done, size);
                 }
             }
-        } catch (IOException e) {
+            if (size > 0 && done != size) throw new IOException("Incomplete media");
+        } catch (IOException | RuntimeException e) {
             resolver.delete(item, null, null);
             throw e;
-        } finally {
-            connection.disconnect();
         }
         values.clear();
         values.put(MediaStore.MediaColumns.IS_PENDING, 0);

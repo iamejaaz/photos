@@ -168,15 +168,13 @@ import LucideFlipHorizontal2 from '~icons/lucide/flip-horizontal-2'
 import LucideRotateCw from '~icons/lucide/rotate-cw'
 import LucideX from '~icons/lucide/x'
 
-import { type Photo, getUploadFolder } from '../resources/photos'
+import type { Photo } from '../resources/photos'
 import { originalUrl, thumbnailUrl } from '../resources/media'
-import { markEdited } from '../resources/edit'
-import { addToAlbum } from '../resources/albums'
-import { uploadFile } from '../resources/drive'
+import { savePersonalCopy } from '../data/uploads'
 import { useBackClose } from '../composables/useBackClose'
 import { applyFilter } from '../data/canvasFilter'
 
-const props = defineProps<{ photo: Photo | null; folder?: string | null; album?: string | null }>()
+const props = defineProps<{ photo: Photo | null }>()
 const emit = defineEmits<{ close: []; saved: [name: string] }>()
 const root = ref<HTMLElement>()
 providePortalTarget(root)
@@ -449,14 +447,11 @@ async function save() {
       type: 'image/jpeg',
       lastModified: new Date(props.photo.taken).getTime(),
     })
-    const saved = await uploadFile(file, props.folder || (await getUploadFolder()), () => {})
-    if (saved) await markEdited(saved, props.photo.name).catch(() => {})
-    let added = true
-    if (saved && props.album) await addToAlbum(props.album, [saved]).catch(() => (added = false))
-    if (added) toast.success(__('Saved a copy next to the original'))
-    else toast.error(__("Saved the copy, but couldn't add it to the album"))
+    const name = await savePersonalCopy(file)
+    if (!name) return
+    toast.success(__('Saved to Photos'))
     emit('close')
-    if (saved) emit('saved', saved)
+    emit('saved', name)
   } catch {
     toast.error(__("Couldn't save the copy. Try again."))
   } finally {

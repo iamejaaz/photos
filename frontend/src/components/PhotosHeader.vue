@@ -56,7 +56,7 @@
           ref="searchForm"
           class="hidden sm:block"
           data-photos-search
-          @submit.prevent="search"
+          @submit.prevent="openSearch"
         >
           <TextInput
             v-model="query"
@@ -64,7 +64,7 @@
             class="w-72"
             autocapitalize="off"
             autocorrect="off"
-            :placeholder="__('Search people, places, things, dates')"
+            :placeholder="enrolled === false ? __('Search people, places, things, dates') : __('Search file names, dates and types on this device')"
             @keydown.esc="query = ''"
             @click="openSearch"
           >
@@ -210,7 +210,7 @@ import {
   trash,
 } from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
-import { rememberSearch } from '../data/search'
+import { enrolled } from '../vault/session'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
 import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
@@ -224,6 +224,7 @@ interface Action {
   icon: Component
   keepSelection?: boolean
   more?: boolean
+  requiresPlaintext?: boolean
   run: (names: string[]) => unknown
 }
 
@@ -297,7 +298,7 @@ const writable = () =>
     .filter((row) => row.write)
     .map((row) => row.name)
 
-const actions = computed<Action[]>(() => {
+const selectionActions = computed<Action[]>(() => {
   const addToAlbum: Action = {
     label: __('Add to album'),
     icon: LucideImagePlus,
@@ -321,6 +322,7 @@ const actions = computed<Action[]>(() => {
   const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
   const movie: Action = {
     label: __('Create movie'),
+    requiresPlaintext: true,
     icon: LucideClapperboard,
     keepSelection: true,
     more: true,
@@ -341,6 +343,8 @@ const actions = computed<Action[]>(() => {
         run: () => (confirmDelete.value = true),
       },
     ]
+  if (selected().some((row) => row.encrypted) && props.mode !== 'hidden' && props.mode !== 'archive')
+    return [save, favourite, toTrash]
   if (props.mode === 'person')
     return [
       share,
@@ -373,6 +377,7 @@ const actions = computed<Action[]>(() => {
     if (loggedIn.value && canDownload && !props.album?.access?.owner)
       list.push({
         label: __('Save to your photos'),
+        requiresPlaintext: true,
         icon: LucideImageDown,
         run: once('save-to-library', async (names) => {
           const saved = await saveToLibrary(names, props.album?.name)
@@ -406,6 +411,7 @@ const actions = computed<Action[]>(() => {
     movie,
     {
       label: __('Create animation'),
+      requiresPlaintext: true,
       icon: LucideImagePlay,
       more: true,
       run: once('animation', async (names) => {
@@ -461,6 +467,9 @@ const actions = computed<Action[]>(() => {
   ]
 })
 
+const actions = computed(() =>
+  selectionActions.value.filter((action) => !action.requiresPlaintext || enrolled.value === false),
+)
 const inlineActions = computed(() => actions.value.filter((action) => !action.more))
 const moreActions = computed(() =>
   actions.value
@@ -508,13 +517,6 @@ async function deleteSelected() {
   confirmDelete.value = false
   if ((await removeForever([...selection])) === false) return
   clearSelection()
-}
-
-function search() {
-  const term = query.value.trim()
-  if (!term) return
-  rememberSearch(term)
-  router.push({ name: 'photos-search', query: { q: term } })
 }
 
 const pickFiles = () => pickAndUpload(props.album?.name)

@@ -7,7 +7,7 @@ import requests
 from frappe.utils import get_url
 from frappe.utils.password import get_decrypted_password, remove_encrypted_password, set_encrypted_password
 
-from photos.api import google_relay
+from photos.api import google_relay, vault
 from photos.utils.managers import is_manager, only_managers
 
 PICKER = "https://photospicker.googleapis.com/v1"
@@ -198,6 +198,9 @@ def run_import(session_id, user):
     from photos.utils.library import add_file
 
     frappe.set_user(user)
+    if vault.enrolled(user):
+        frappe.publish_realtime("photos-google-import", {"finished": True}, user=user)
+        return
     token = _access_token(user)
     headers = {"Authorization": f"Bearer {token}"}
     items = _picked_items(session_id, headers)
@@ -208,6 +211,7 @@ def run_import(session_id, user):
             skipped += 1
         else:
             try:
+                vault.check_plaintext(user)
                 media = item["mediaFile"]
                 suffix = "=dv" if item.get("type") == "VIDEO" else "=d"
                 with requests.get(
@@ -223,6 +227,10 @@ def run_import(session_id, user):
                 frappe.db.set_value("Photo Metadata", name, "source", source, update_modified=False)
                 frappe.db.commit()
                 imported += 1
+            except vault.PlaintextBlocked:
+                frappe.db.rollback()
+                failed += len(items) - index + 1
+                break
             except Exception:
                 frappe.db.rollback()
                 frappe.log_error("Photos Google import item failed")

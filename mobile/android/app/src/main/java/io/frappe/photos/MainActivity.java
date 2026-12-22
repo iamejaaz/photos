@@ -44,7 +44,6 @@ public class MainActivity extends BridgeActivity {
         PhotosShellPlugin.paintWindow(this);
         serveMediaProxy();
         publishSystemBarInsets();
-        BackupScheduler.schedule(this);
     }
 
     @Override
@@ -71,15 +70,18 @@ public class MainActivity extends BridgeActivity {
             if (list != null) uris.addAll(list);
         }
         if (uris.isEmpty()) return;
-        if (!new BackupStore(this).signedIn()) {
-            Toast.makeText(this, R.string.share_sign_in_first, Toast.LENGTH_LONG).show();
-            return;
-        }
         setIntent(new Intent());
         SHARES.execute(() -> {
-            int queued = SharedItems.copy(this, uris);
+            BackupStore store = BackupStore.get(this);
+            if (store == null || !store.signedIn()) {
+                int message = store == null ? R.string.backup_storage_unavailable : R.string.share_sign_in_first;
+                runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+                return;
+            }
+            String account = store.account();
+            int queued = SharedItems.copy(this, account, uris);
             if (queued == 0) return;
-            BackupScheduler.runNow(this);
+            BackupScheduler.runNow(this, store, false);
             PhotosShellPlugin.announceShared(queued);
         });
     }

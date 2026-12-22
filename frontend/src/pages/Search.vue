@@ -10,7 +10,7 @@
       v-model="query"
       autocapitalize="off"
       autocorrect="off"
-      :placeholder="__('Search people, places, things, dates')"
+      :placeholder="enrolled === false ? __('Search people, places, things, dates') : __('Search file names, dates and types on this device')"
       enterkeyhint="search"
       @keydown.esc="query = ''"
     >
@@ -21,7 +21,7 @@
   <p v-if="query.trim().length === 1" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{ __('Type one more letter to search.') }}
   </p>
-  <SearchSuggestions v-if="!filtered" :filter="query.trim()" :compact="hasQuery" />
+  <SearchSuggestions v-if="!filtered && (!query || enrolled === false)" :filter="query.trim()" :compact="hasQuery" />
   <p v-if="hasQuery && pending" class="px-3 pt-4 text-base text-ink-gray-5 sm:px-5">
     {{
       pending === 1
@@ -29,19 +29,24 @@
         : __('Still looking at {0} photos, more results may show up.', [pending])
     }}
   </p>
+  <div v-if="hasQuery && handle.feed.searchPaused" class="flex justify-center p-4">
+    <Button :loading="handle.feed.loading" @click="handle.retryMore()">{{ __('Search older photos') }}</Button>
+  </div>
   <PhotoGrid
     v-if="hasQuery"
     :handle="handle"
     dense
     :empty-icon="LucideSearchX"
-    :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
+    :empty-title="handle.feed.searchPaused ? __('No matches yet') : libraryEmpty ? __('Nothing to search yet') : __('No results')"
     :empty-text="
-      libraryEmpty
+      handle.feed.searchPaused
+        ? __('Continue searching to check older items on this device.')
+        : libraryEmpty
         ? __('Photos and videos you add can be searched here.')
-        : __('Try other words, a person, a place, a month like October or a year like 2025.')
+        : __('Try a file name, a year or a file type.')
     "
   >
-    <template v-if="libraryEmpty" #empty-action>
+    <template v-if="libraryEmpty && !handle.feed.searchPaused" #empty-action>
       <Button variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
         <template #prefix><LucideUpload class="size-4" /></template>
         {{ __('Upload photos') }}
@@ -51,8 +56,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { refDebounced, useIntervalFn, useMediaQuery } from '@vueuse/core'
 import { Button, TextInput, usePageMeta } from 'frappe-ui'
 import LucideSearch from '~icons/lucide/search'
@@ -64,28 +69,27 @@ import ClearSearch from '../components/ClearSearch.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import SearchSuggestions from '../components/SearchSuggestions.vue'
+import { enrolled } from '../vault/session'
 import { createFeed } from '../data/feed'
-import { rememberSearch } from '../data/search'
+
 import { pickAndUpload } from '../data/uploads'
-import { lightbox } from '../data/viewer'
 import { getMonths, getScanPending } from '../resources/photos'
 import { itemCount } from '../utils'
 
 const route = useRoute()
-const router = useRouter()
+
 const MIN_LETTERS = 2
 const phone = useMediaQuery('(max-width: 639px)')
+const query = ref(String(route.query.q || history.state?.typed || ''))
+const typed = refDebounced(query, 350)
 const params = computed(() => ({
   thing: route.query.thing || undefined,
-  search: route.query.q || undefined,
+  search: typed.value.trim().length >= MIN_LETTERS ? typed.value.trim() : undefined,
   camera: route.query.camera || undefined,
   place: route.query.place || undefined,
 }))
 const hasQuery = computed(() => Object.values(params.value).some(Boolean))
 const filtered = computed(() => Boolean(params.value.thing || params.value.camera || params.value.place))
-const routeText = computed(() => String(route.query.q || ''))
-const query = ref(String(route.query.q || history.state?.typed || ''))
-const typed = refDebounced(query, 300)
 const handle = createFeed('timeline', params.value)
 const libraryEmpty = ref(false)
 getMonths()
@@ -94,44 +98,40 @@ getMonths()
 const count = computed(() => {
   const { rows, hasNext, total } = handle.feed
   if (!hasQuery.value || !rows.length) return ''
-  if (!hasNext) return itemCount(rows.length)
+  if (!hasNext && !handle.feed.searchPaused) return itemCount(rows.length)
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
 const pending = ref(0)
+let scanRequest = 0
 async function checkPending() {
+  const request = ++scanRequest
   const before = pending.value
-  pending.value = await getScanPending().catch(() => 0)
+  const count = await getScanPending().catch(() => 0)
+  if (request !== scanRequest) return
+  pending.value = count
   if (pending.value < before && hasQuery.value) handle.refresh()
 }
 const poll = useIntervalFn(checkPending, 10000, { immediate: false })
 watch(pending, (value) => (value ? poll.resume() : poll.pause()))
 checkPending()
+onBeforeUnmount(() => {
+  scanRequest++
+  handle.cancel()
+})
 watch(params, (value) => {
   handle.feed.params = value
   if (hasQuery.value) handle.reload()
+  else handle.cancel()
   checkPending()
 })
-watch(typed, (value) => {
-  const term = value.trim().length < MIN_LETTERS ? '' : value.trim()
-  if (term !== routeText.value) router.replace({ name: 'photos-search', query: term ? { q: term } : {} })
-})
-watch(
-  () => route.query,
-  (current) => {
-    if (current.q || Object.keys(current).length) query.value = String(current.q || '')
-  },
-)
-watch(
-  () => lightbox.open,
-  (open) => open && rememberSearch(routeText.value),
-)
+watch(() => route.query.q, q => { query.value = String(q || '') })
 
 const title = computed(() => {
   const { camera, place, thing, search } = params.value
   if (camera) return __('Taken with {0}', [String(camera)])
   if (place) return String(place)
   if (thing) return String(thing)
-  if (search) return __('Results for “{0}”', [String(search)])
+  if (search) return __('Search results')
   return __('Search')
 })
 const headerTitle = computed(() => (phone.value && params.value.search ? __('Search') : title.value))
@@ -141,10 +141,6 @@ onMounted(() => !query.value && form.value?.querySelector('input')?.focus())
 
 function search() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-  const term = query.value.trim()
-  if (!term) return
-  rememberSearch(term)
-  router.replace({ name: 'photos-search', query: { q: term } })
 }
 
 usePageMeta(() => appPageMeta(title.value, 'Photos'))

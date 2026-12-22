@@ -1,8 +1,10 @@
 import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
-import { addToAlbum } from '../resources/albums'
-import { existingUploads, getUploadFolder, missingHashes } from '../resources/photos'
-import { uploadFile } from '../resources/drive'
+import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../resources/albums'
+import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
+import { encryptedName, supportedMime } from '../vault/crypto'
+import { getUploadFolder } from '../resources/photos'
+import { uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
@@ -37,9 +39,12 @@ export const onUploaded = (fn: UploadListener) => {
 }
 const REFRESH_MS = 2000
 interface Task {
+  album?: string
+  account?: string
+  uploadedNode?: string
+  candidate?: string
   file: File
   item: UploadItem
-  album?: string
   batch: Batch
 }
 interface Batch {
@@ -51,24 +56,25 @@ const queue: Task[] = []
 const failedTasks: Task[] = []
 const cancelledTasks: Task[] = []
 const uploadedNames: string[] = []
-const HASH_LIMIT = 200 * 1024 * 1024
-
 async function knownUploads(files: File[]) {
-  const known = new Set(await existingUploads(files))
-  if (!globalThis.crypto?.subtle) return known
-  const pending = files
-    .map((file, index) => ({ file, key: String(index) }))
-    .filter(({ file, key }) => !known.has(key) && file.size <= HASH_LIMIT)
-  const hashes: string[] = []
-  for (const { file } of pending) {
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', await file.arrayBuffer()))
-    hashes.push([...digest].map((byte) => byte.toString(16).padStart(2, '0')).join(''))
+  const key = currentKey()
+  const known = new Map<number, string>()
+  const seen = new Set<string>()
+  for (let start = 0; start < files.length; start += 500) {
+    const names: string[] = []
+    for (const file of files.slice(start, start + 500)) names.push(await encryptedName(key, file))
+    if (key !== currentKey()) throw new Error(__('Account changed'))
+    const result = await vaultCall<string[]>('missing', { names })
+    if (!Array.isArray(result) || result.some((name) => !names.includes(name))) throw new Error(__('Invalid backup response'))
+    const missing = new Set(result)
+    names.forEach((name, index) => {
+      if (seen.has(name) || !missing.has(name)) known.set(start + index, name)
+      seen.add(name)
+    })
   }
-  if (!hashes.length) return known
-  const missing = new Set(await missingHashes(hashes))
-  pending.forEach(({ key }, index) => missing.has(hashes[index]) || known.add(key))
   return known
 }
+
 let refreshed = 0
 let running = false
 let preparing = 0
@@ -88,12 +94,21 @@ const online = () =>
     window.addEventListener('online', wake)
   })
 
+export async function savePersonalCopy(file: File) {
+  if (await requestUnlock()) return uploadFile(file, await getUploadFolder(), () => {})
+}
+
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
-  const media = files.filter((file) => /^(image|video)\//.test(file.type))
-  if (!media.length) {
-    toast.warning(__('Only photos and videos can be added here'))
-    return []
+  if (album) {
+    if (enrolled.value !== false) {
+      toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
+      return []
+    }
+    if (!window.confirm(__('Album uploads are unencrypted and readable on the server. Continue?'))) return []
   }
+  const media = files.filter((file) => supportedMime(file.type))
+  if (media.length !== files.length) toast.warning(__('Unsupported files were not uploaded.'))
+  if (!media.length || (!album && !(await requestUnlock()))) return []
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
     failedTasks.length = 0
@@ -112,15 +127,10 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   )
   upload.total += media.length
   const started = cancels
-  const existing = await knownUploads(media).catch(() => new Set<string>())
+  const existing = album ? undefined : await knownUploads(media).catch(() => new Map<number, string>())
   const stopped = started !== cancels
-  const fresh = media
-    .map((file, index) => ({ file, item: items[index], album }))
-    .filter(({ item }, index) => {
-      if (!existing.has(String(index))) return true
-      item.status = 'skipped'
-      return false
-    })
+  const account = album ? albumAccount() : undefined
+  const fresh = media.map((file, index) => ({ file, item: items[index], album, account, candidate: existing?.get(index) }))
   const tasks = stopped ? [] : fresh
   if (stopped)
     for (const task of fresh) {
@@ -147,20 +157,37 @@ async function run() {
     let folder: string | undefined
     let task: Task | undefined
     while ((task = queue.shift())) {
-      const { file, item, album, batch } = task
+      const { file, item, batch } = task
       const before = upload.bytes
       const { signal } = (controller = new AbortController())
       item.status = 'uploading'
       try {
-        folder ??= await getUploadFolder()
-        const name = await uploadFile(file, folder, (loaded) => (upload.bytes = before + loaded), signal)
-        if (name) {
+        if (task.candidate && (await verifyUpload(file, task.candidate, signal))) {
+          item.status = 'skipped'
+          upload.totalBytes -= file.size
+        } else {
+          folder ??= await getUploadFolder()
+          const progress = (loaded: number) => (upload.bytes = before + loaded)
+          let name: string
+          if (task.album) {
+            if (task.account !== albumAccount()) throw new Error(__('Account changed'))
+            await requireAlbumUpload(task.album, 'write')
+            // A failed album insert must not resend an already stored original on retry.
+            task.uploadedNode ??= await uploadLegacyFile(file, folder, progress, signal)
+            name = task.uploadedNode
+            if (task.account !== albumAccount()) throw new Error(__('Account changed'))
+            const added = await addToAlbum(task.album, [name])
+            if (!added && !(await getAlbumFiles(task.album)).includes(name))
+              throw new Error(__('Could not add photo to album.'))
+            if (task.account !== albumAccount()) throw new Error(__('Account changed'))
+          } else {
+            name = await uploadFile(file, folder, progress, signal)
+          }
           batch.names.push(name)
           uploadedNames.push(name)
-          if (album) await addToAlbum(album, [name])
+          item.status = 'done'
+          upload.bytes = before + file.size
         }
-        item.status = 'done'
-        upload.bytes = before + file.size
       } catch (error) {
         upload.bytes = before
         if (!signal.aborted && !navigator.onLine) {
@@ -172,7 +199,7 @@ async function run() {
         if (signal.aborted) cancel(task)
         else fail(task, (error as Error).message)
       }
-      if (item.status !== 'cancelled') upload.done++
+      if (item.status === 'done' || (!signal.aborted && item.status !== 'skipped')) upload.done++
       if (!--batch.left) batch.finish(batch.names)
       if (Date.now() - refreshed > REFRESH_MS) {
         refreshed = Date.now()

@@ -126,7 +126,9 @@ def _fingerprint_recent_uploads(user):
 @frappe.whitelist(methods=["POST"])
 def mark(file: str, sha1: str):
     root = frappe.db.get_value(drive.NODE, file, "root")
-    if not root or root != _root() or not can_access(file, "write"):
+    if not root or root != _root() or not can_access(file, "write") or not drive.is_media(
+        frappe.db.get_value(drive.NODE, file, "mime")
+    ):
         frappe.throw("You can only mark your own uploads.", frappe.PermissionError)
     with _saving():
         _mark(file, sha1)

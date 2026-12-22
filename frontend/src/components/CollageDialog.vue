@@ -76,11 +76,10 @@ import { computed, ref, watch } from 'vue'
 import { Button, Dialog, LoadingIndicator, toast } from 'frappe-ui'
 
 import { contentUrl } from '../resources/media'
-import { getUploadFolder } from '../resources/photos'
-import { uploadFile, errorText } from '../resources/drive'
+import { errorText } from '../resources/drive'
 import { clearSelection } from '../data/selection'
 import { collage } from '../data/dialogs'
-import { notifyUploaded } from '../data/uploads'
+import { notifyUploaded, savePersonalCopy } from '../data/uploads'
 
 type Cell = [number, number, number, number]
 interface Layout {
@@ -231,7 +230,7 @@ async function save() {
     const file = new File([blob], `Collage ${new Date().toISOString().slice(0, 10)}.jpg`, {
       type: 'image/jpeg',
     })
-    await uploadFile(file, await getUploadFolder(), () => {})
+    if (!(await savePersonalCopy(file))) return
     toast.success(__('Collage saved to your Photos folder'))
     collage.open = false
     clearSelection()

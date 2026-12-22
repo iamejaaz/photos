@@ -20,28 +20,24 @@ final class BackupScheduler {
     static final String SOON = "photos-backup-soon";
     private static final long RETRY_SECONDS = 30;
 
-    static void schedule(Context context) {
-        BackupStore store = new BackupStore(context);
+    static void schedule(Context context, BackupStore store) {
         WorkManager work = WorkManager.getInstance(context);
         if (!store.signedIn() || !store.enabled()) {
             work.cancelUniqueWork(PERIODIC);
             work.cancelUniqueWork(WATCH);
             work.cancelUniqueWork(SOON);
-            if (SharedItems.pending(context)) runNow(context);
+            if (store.signedIn() && !SharedItems.list(context, store.account()).isEmpty()) runNow(context, store, false);
             return;
         }
         PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(BackupWorker.class, 15, TimeUnit.MINUTES)
             .setConstraints(network(store))
             .build();
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic);
-        watch(context);
-        runNow(context);
+        watch(context, store, ExistingWorkPolicy.REPLACE);
+        runNow(context, store, false);
     }
 
-    static void runNow(Context context) { runNow(context, false); }
-
-    static void runNow(Context context, boolean anyNetwork) {
-        BackupStore store = new BackupStore(context);
+    static void runNow(Context context, BackupStore store, boolean anyNetwork) {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
             .setConstraints(anyNetwork ? new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build() : network(store))
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -49,8 +45,7 @@ final class BackupScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
     }
 
-    static void runSoon(Context context) {
-        BackupStore store = new BackupStore(context);
+    static void runSoon(Context context, BackupStore store) {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
             .setConstraints(network(store))
             .setInitialDelay(RETRY_SECONDS, TimeUnit.SECONDS)
@@ -58,8 +53,15 @@ final class BackupScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(SOON, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
     }
 
-    static void watch(Context context) {
-        BackupStore store = new BackupStore(context);
+    // A content trigger is one-shot. Queue its successor before handing the
+    // scan to NOW so changes during upload can trigger another scan.
+    static void mediaChanged(Context context, BackupStore store) {
+        if (!store.signedIn() || !store.enabled()) return;
+        watch(context, store, ExistingWorkPolicy.APPEND_OR_REPLACE);
+        runNow(context, store, false);
+    }
+
+    private static void watch(Context context, BackupStore store, ExistingWorkPolicy policy) {
         if (!store.signedIn() || !store.enabled()) return;
         Constraints.Builder constraints = new Constraints.Builder()
             .setRequiredNetworkType(store.wifiOnly() ? NetworkType.UNMETERED : NetworkType.CONNECTED)
@@ -67,8 +69,9 @@ final class BackupScheduler {
             .setTriggerContentUpdateDelay(10, TimeUnit.SECONDS)
             .setTriggerContentMaxDelay(2, TimeUnit.MINUTES);
         if (store.includeVideos()) constraints.addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true);
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class).setConstraints(constraints.build()).build();
-        WorkManager.getInstance(context).enqueueUniqueWork(WATCH, ExistingWorkPolicy.REPLACE, request);
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
+            .addTag(WATCH).setConstraints(constraints.build()).build();
+        WorkManager.getInstance(context).enqueueUniqueWork(WATCH, policy, request);
     }
 
     private static Constraints network(BackupStore store) {

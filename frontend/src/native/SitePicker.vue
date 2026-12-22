@@ -79,6 +79,8 @@ import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
 import { isCancelledSignIn, signIn } from './auth'
 import { nativePlatform } from './platform'
+import { secureSite } from './site'
+import { clearOfflineData } from './offline'
 import { tokenStore } from './auth'
 import {
   type Account,
@@ -118,7 +120,7 @@ if (!address.value && !props.cancellable) {
 savedAccounts().then(async (accounts) => {
   const usable = await Promise.all(
     accounts.map(async (account) =>
-      account.url !== props.site?.url && !props.cancellable && (await tokenStore.get(account.url))
+      secureSite(account.url) && account.url !== props.site?.url && !props.cancellable && (await tokenStore.get(account.url))
         ? account
         : null,
     ),
@@ -141,7 +143,7 @@ async function connect() {
   error.value = ''
   const url = normalizeSiteUrl(address.value)
   if (!url) {
-    error.value = __('That does not look like a site address.')
+    error.value = __('Enter a valid HTTPS site address.')
     return
   }
   busy.value = true
@@ -158,6 +160,7 @@ async function connect() {
     const chooseAccount =
       probe.chooseAccount && (props.cancellable || (await signedOutOf()) === probe.site.url)
     await signIn(probe.site.url, probe.site.clientId, undefined, chooseAccount)
+    await clearOfflineData()
     await markSignedOut(null)
     stopAddingSite()
     await saveSite(probe.site)

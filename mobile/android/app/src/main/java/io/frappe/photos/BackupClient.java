@@ -8,10 +8,10 @@ import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.util.HashSet;
 import java.net.UnknownHostException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -31,8 +31,7 @@ final class BackupClient {
     }
 
     static final class Conflict extends Refused {
-        final String freeTitle;
-        Conflict(String message, String freeTitle) { super(message); this.freeTitle = freeTitle; }
+        Conflict(String message) { super(message); }
     }
 
     static final class Dropped extends IOException {
@@ -72,11 +71,11 @@ final class BackupClient {
             } catch (ServerError e) {
                 if (e.status == 503) throw new Dropped(e, host());
                 last = e;
-                pause(tried);
+                if (tried + 1 < ATTEMPTS) pause(tried);
             } catch (IOException e) {
                 if (siteDown(e)) throw e;
                 last = e;
-                pause(tried);
+                if (tried + 1 < ATTEMPTS) pause(tried);
             }
             if (Thread.currentThread().isInterrupted()) break;
         }
@@ -98,91 +97,124 @@ final class BackupClient {
     private static final String TOKEN = "/api/method/frappe.integrations.oauth2.get_token";
     private final BackupStore store;
 
-    BackupClient(BackupStore store) { this.store = store; }
+    final String account;
+    final String site;
+    final String vaultKey;
+
+    BackupClient(BackupStore store) {
+        this.store = store;
+        synchronized (BackupStore.class) {
+            account = store.account();
+            site = store.site();
+            vaultKey = store.vaultKey();
+        }
+    }
+
+    void checkAccount() throws SignedOut {
+        synchronized (BackupStore.class) {
+            if (vaultKey.isEmpty() || !store.signedIn() || !SecureTransport.isOrigin(site) || !account.equals(store.account())
+                    || !vaultKey.equals(store.vaultKey()) || Thread.currentThread().isInterrupted()) throw new SignedOut();
+        }
+    }
 
     private String host() {
         try { return new URL(store.site()).getHost(); } catch (IOException e) { return "The site"; }
     }
 
     String uploadFolder() throws IOException {
+        JSONObject status = retrying(tried -> call("POST", "/api/method/photos.api.vault.status", "{}", JSON)).optJSONObject("message");
+        checkAccount();
+        if (status == null || !store.user().equals(status.optString("user")) || status.isNull("envelope"))
+            throw new Refused("Unlock encrypted backup for this account");
         String folder = retrying(tried -> call("POST", "/api/method/photos.api.backup.upload_folder", "{}", "application/json")).optString("message", "");
         if (folder.isEmpty()) throw new IOException("The site has no Photos folder for this account");
         return folder;
     }
 
-    JSONArray missing(JSONArray hashes) throws IOException {
+    JSONArray missing(JSONArray names) throws IOException {
         JSONObject body = new JSONObject();
-        try { body.put("hashes", hashes); } catch (JSONException e) { throw new IOException(e); }
-        return retrying(tried -> call("POST", "/api/method/photos.api.backup.missing", body.toString(), "application/json")).optJSONArray("message");
+        put(body, "names", names);
+        JSONArray answer = retrying(tried -> call("POST", "/api/method/photos.api.vault.missing", body.toString(), JSON)).optJSONArray("message");
+        if (answer == null) throw new IOException("Invalid encrypted backup response");
+        HashSet<String> requested = new HashSet<>();
+        for (int i = 0; i < names.length(); i++) requested.add(names.optString(i));
+        for (int i = 0; i < answer.length(); i++) {
+            if (!requested.remove(answer.optString(i))) throw new IOException("Invalid encrypted backup response");
+        }
+        return answer;
     }
 
-    JSONArray backedUp(JSONArray files) throws IOException {
-        JSONObject body = new JSONObject();
-        try { body.put("files", files); } catch (JSONException e) { throw new IOException(e); }
-        return retrying(tried -> call("POST", "/api/method/photos.api.backup.backed_up", body.toString(), "application/json")).optJSONArray("message");
+    boolean verified(String title, long originalSize) throws IOException {
+        JSONObject query = new JSONObject();
+        put(query, "title", title);
+        JSONArray files = call("POST", "/api/method/photos.api.vault.library", query.toString(), JSON).optJSONArray("message");
+        if (files == null) throw new IOException("Invalid backup lookup");
+        if (files.length() == 0) return false;
+        JSONObject file = files.optJSONObject(0);
+        if (files.length() != 1 || file == null || !title.equals(file.optString("title")) || file.optString("name").isEmpty())
+            throw new Rejected("Ambiguous encrypted backup");
+        ensureFresh();
+        String path = "/api/method/photos.api.vault.original?node=" + encode(file.optString("name"));
+        HttpURLConnection connection = authenticated("GET", path);
+        try {
+            if (connection.getResponseCode() == 403) throw new Rejected("Unlock hidden photos to verify this backup");
+            if (connection.getResponseCode() != 200) throw new IOException("Cannot read existing backup");
+            try (InputStream stream = connection.getInputStream()) {
+                VaultPhoto.verify(stream, android.util.Base64.decode(vaultKey, android.util.Base64.NO_WRAP), title, originalSize);
+            } catch (VaultPhoto.InvalidBackup | java.io.EOFException e) {
+                throw new Rejected("Cannot verify existing backup. Local file retained.");
+            }
+            checkAccount();
+            return true;
+        } finally {
+            connection.disconnect();
+        }
     }
 
-    void mark(String file, String sha1) throws IOException {
-        JSONObject body = new JSONObject();
-        try { body.put("file", file); body.put("sha1", sha1); } catch (JSONException e) { throw new IOException(e); }
-        retrying(tried -> call("POST", "/api/method/photos.api.backup.mark", body.toString(), "application/json"));
-    }
-
-    String upload(String parent, String name, String mime, long size, long modified, String sha1, ChunkSource source) throws IOException {
-        return retrying(tried -> {
-            if (tried > 0 && !isMissing(sha1)) return null;
-            return uploadOnce(parent, name, mime, size, modified, sha1, source);
+    void upload(String parent, String name, long size, long originalSize, ChunkSource source) throws IOException {
+        if (!name.matches("[a-f0-9]{64}\\.penc") || size <= 0) throw new Rejected("Invalid encrypted file");
+        retrying(tried -> {
+            if (tried > 0 && verified(name, originalSize)) return null;
+            try {
+                return uploadOnce(parent, name, size, source);
+            } catch (Conflict e) {
+                if (verified(name, originalSize)) return null;
+                throw e;
+            }
         });
-    }
-
-    private boolean isMissing(String sha1) throws IOException {
-        JSONArray missing = missing(new JSONArray().put(sha1));
-        return missing == null || missing.length() > 0;
     }
 
     private static final String DRIVE = "/api/suite/drive/";
     private static final String JSON = "application/json";
-    private static final long CHUNK_BYTES = 16L * 1024 * 1024;
+    private static final long CHUNK_BYTES = 4L * 1024 * 1024;
 
-    private String uploadOnce(String parent, String name, String mime, long size, long modified, String sha1, ChunkSource source) throws IOException {
+    private String uploadOnce(String parent, String title, long size, ChunkSource source) throws IOException {
+        String mime = "application/octet-stream";
         JSONObject open = new JSONObject();
         put(open, "parent_node", parent);
         put(open, "size", size);
-        if (mime != null && !mime.isEmpty()) put(open, "mime", mime);
-        String title = name;
-        JSONObject session;
-        try {
-            session = openUpload(open, title);
-        } catch (Conflict e) {
-            if (e.freeTitle == null) throw e;
-            title = e.freeTitle;
-            session = openUpload(open, title);
-        }
+        put(open, "mime", mime);
+        JSONObject session = openUpload(open, title);
         String id = session.optString("upload_id", "");
-        if (id.isEmpty()) throw new IOException("The site did not start the upload");
+        if (!id.matches("[a-zA-Z0-9_-]+")) throw new IOException("The site did not start the upload");
         String path = DRIVE + "uploads/" + encode(id);
         if ("direct".equals(session.optString("mode"))) sendDirect(session, title, mime, size, source);
         else {
+            if (!"chunked".equals(session.optString("mode"))) throw new Refused("Unknown storage mode");
             long offset = 0;
             while (offset < size) {
                 byte[] chunk = source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset));
                 long received = data(call("PUT", path + "/chunk?offset=" + offset, chunk, "application/octet-stream")).optLong("received", -1);
-                if (received <= offset || received > size) throw new IOException("The site lost part of the upload");
+                if (received != offset + chunk.length || received > size) throw new IOException("The site lost part of the upload");
                 offset = received;
             }
         }
         JSONObject finish = new JSONObject();
         put(finish, "parent_node", parent);
-        if (modified > 0) put(finish, "content_modified", isoTime(modified));
-        JSONObject node;
-        try {
-            node = finishUpload(path, finish, title);
-        } catch (Conflict e) {
-            if (e.freeTitle == null) throw e;
-            node = finishUpload(path, finish, e.freeTitle);
-        }
+        JSONObject node = finishUpload(path, finish, title);
         String result = node.optString("name", "");
-        if (result.isEmpty()) throw new IOException("Upload did not return a file");
+        if (result.isEmpty() || !parent.equals(node.optString("parent_node")) || !title.equals(node.optString("title"))
+                || size != node.optLong("size", -1)) throw new Rejected("Unexpected encrypted file response");
         return result;
     }
 
@@ -204,25 +236,29 @@ final class BackupClient {
             java.util.Iterator<String> keys = fields.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
+                if (!key.matches("[a-zA-Z0-9_.-]+") || key.equalsIgnoreCase("file")) throw new Refused("Invalid storage fields");
                 writeText(head, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + key + "\"\r\n\r\n" + fields.optString(key) + "\r\n");
             }
         }
         String type = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
         writeText(head, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name.replace("\"", "") + "\"\r\nContent-Type: " + type + "\r\n\r\n");
         byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection connection = (HttpURLConnection) new URL(session.optString("url")).openConnection();
+        HttpURLConnection connection = SecureTransport.open(session.optString("url"));
         connection.setRequestMethod("POST");
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+        checkAccount();
         connection.setFixedLengthStreamingMode(head.size() + size + tail.length);
         try (OutputStream out = connection.getOutputStream()) {
             head.writeTo(out);
-            for (long offset = 0; offset < size; offset += CHUNK_BYTES) out.write(source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset)));
+            for (long offset = 0; offset < size; offset += CHUNK_BYTES) {
+                checkAccount();
+                out.write(source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset)));
+            }
             out.write(tail);
         }
         Response response = Response.read(connection);
+        checkAccount();
         if (response.status >= 500) throw new ServerError(response.status);
         if (response.status >= 300) throw new Refused("Storage refused the file");
     }
@@ -242,12 +278,6 @@ final class BackupClient {
         return data;
     }
 
-    private static String isoTime(long millis) {
-        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
-        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-        return format.format(new java.util.Date(millis));
-    }
-
     interface ChunkSource { byte[] read(long offset, int length) throws IOException; }
 
     private JSONObject call(String method, String path, Object body, String contentType) throws IOException {
@@ -257,19 +287,26 @@ final class BackupClient {
             refresh();
             response = send(method, path, body, contentType);
         }
+        if (response.status == 429) throw new ServerError(429);
         if (response.status == 400 || response.status == 413 || response.status == 415 || response.status == 417) throw new Rejected(serverMessage(response));
         if (response.status >= 500) throw new ServerError(response.status);
-        if (response.status == 409) throw new Conflict(serverMessage(response), freeTitle(response));
+        if (response.status == 409) throw new Conflict(serverMessage(response));
         if (response.status >= 400) throw new Refused(serverMessage(response));
         try { return new JSONObject(response.body.isEmpty() ? "{}" : response.body); } catch (JSONException e) { throw new IOException(e); }
     }
 
-    private Response send(String method, String path, Object body, String contentType) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(store.site() + path).openConnection();
+    private HttpURLConnection authenticated(String method, String path) throws IOException {
+        HttpURLConnection connection = SecureTransport.open(site + path);
         connection.setRequestMethod(method);
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(120_000);
-        connection.setRequestProperty("Authorization", "Bearer " + store.accessToken());
+        synchronized (BackupStore.class) {
+            checkAccount();
+            connection.setRequestProperty("Authorization", "Bearer " + store.accessToken());
+        }
+        return connection;
+    }
+
+    private Response send(String method, String path, Object body, String contentType) throws IOException {
+        HttpURLConnection connection = authenticated(method, path);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Connection", "close");
         if (body != null) {
@@ -279,7 +316,9 @@ final class BackupClient {
             connection.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
         }
-        return Response.read(connection);
+        Response response = Response.read(connection);
+        checkAccount();
+        return response;
     }
 
     private void ensureFresh() throws IOException {
@@ -292,24 +331,25 @@ final class BackupClient {
     }
 
     private synchronized void refresh() throws IOException {
-        String form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
-        HttpURLConnection connection = (HttpURLConnection) new URL(store.site() + TOKEN).openConnection();
-        connection.setRequestMethod("POST");
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(30_000);
-        connection.setDoOutput(true);
-        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        try (OutputStream out = connection.getOutputStream()) { out.write(form.getBytes(StandardCharsets.UTF_8)); }
-        Response response = Response.read(connection);
+        String form;
+        synchronized (BackupStore.class) {
+            checkAccount();
+            form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
+        }
+        Response response = postForm(site + TOKEN, form);
+        checkAccount();
         if (response.status >= 500) throw new ServerError(response.status);
         try {
             JSONObject data = new JSONObject(response.body);
             if (response.status == 429) throw new IOException("The site is busy");
-            if (response.status >= 400 || !data.has("access_token")) {
-                store.signOut();
-                throw new SignedOut();
+            synchronized (BackupStore.class) {
+                checkAccount();
+                if (response.status >= 400 || !data.has("access_token")) {
+                    store.signOut();
+                    throw new SignedOut();
+                }
+                store.saveTokens(data.getString("access_token"), data.optString("refresh_token", store.refreshToken()), data.optLong("expires_in", 3600));
             }
-            store.saveTokens(data.getString("access_token"), data.optString("refresh_token", store.refreshToken()), data.optLong("expires_in", 3600));
         } catch (JSONException e) {
             throw new IOException("The site sent an unexpected answer");
         }
@@ -317,16 +357,20 @@ final class BackupClient {
 
     static void revoke(String site, String clientId, String refreshToken) {
         try {
-            HttpURLConnection connection = (HttpURLConnection) new URL(site + "/api/method/frappe.integrations.oauth2.revoke_token").openConnection();
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(20_000);
-            connection.setReadTimeout(30_000);
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            try (OutputStream out = connection.getOutputStream()) { out.write(("token=" + encode(refreshToken) + "&token_type_hint=refresh_token&client_id=" + encode(clientId)).getBytes(StandardCharsets.UTF_8)); }
-            Response.read(connection);
+            postForm(site + "/api/method/frappe.integrations.oauth2.revoke_token",
+                "token=" + encode(refreshToken) + "&token_type_hint=refresh_token&client_id=" + encode(clientId));
         } catch (IOException ignored) {
         }
+    }
+
+    private static Response postForm(String url, String form) throws IOException {
+        HttpURLConnection connection = SecureTransport.open(url);
+        connection.setRequestMethod("POST");
+        connection.setReadTimeout(30_000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        try (OutputStream out = connection.getOutputStream()) { out.write(form.getBytes(StandardCharsets.UTF_8)); }
+        return Response.read(connection);
     }
 
     private static String encode(String value) {
@@ -344,12 +388,6 @@ final class BackupClient {
         } catch (JSONException e) {
             return null;
         }
-    }
-
-    private static String freeTitle(Response response) {
-        JSONObject error = firstError(response);
-        String title = error == null ? "" : error.optString("free_title", "");
-        return title.isEmpty() ? null : title;
     }
 
     private static String serverMessage(Response response) {
@@ -371,12 +409,23 @@ final class BackupClient {
         Response(int status, String body) { this.status = status; this.body = body; }
         static Response read(HttpURLConnection connection) throws IOException {
             int status = connection.getResponseCode();
+            if (status >= 300 && status < 400) {
+                connection.disconnect();
+                throw new Refused("Unexpected redirect");
+            }
             InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             if (stream != null) {
                 byte[] buffer = new byte[8192];
                 int read;
-                while ((read = stream.read(buffer)) > 0) out.write(buffer, 0, read);
+                while ((read = stream.read(buffer)) > 0) {
+                    if (out.size() + read > 1024 * 1024) {
+                        stream.close();
+                        connection.disconnect();
+                        throw new IOException("Response too large");
+                    }
+                    out.write(buffer, 0, read);
+                }
                 stream.close();
             }
             connection.disconnect();

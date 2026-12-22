@@ -20,6 +20,7 @@
     "frappe-ui": "1.0.0",
     "html-to-image": "1.11.13",
     "leaflet": "1.9.4",
+    "libsodium-wrappers-sumo": "0.8.4",
     "pinia": "^3.0.4",
     "vue": "^3.5.38",
     "vue-router": "^4.6.3"

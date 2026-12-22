@@ -1,5 +1,6 @@
 import { reactive, shallowRef } from "vue";
 import { type Photo, fetchPage } from "../resources/photos";
+import { captureOrder } from "../utils";
 import { errorText } from "../resources/drive";
 
 const PAGE_SIZE = 120;
@@ -10,6 +11,7 @@ export interface Feed {
   rows: Photo[];
   nextStart: number;
   hasNext: boolean;
+  searchPaused?: boolean;
   total?: number;
   loading: boolean;
   loaded: boolean;
@@ -17,7 +19,7 @@ export interface Feed {
 }
 export function createFeed(
   method: string,
-  params: Record<string, unknown> = {},
+  params: Record<string, unknown> = {}
 ) {
   const feed = reactive<Feed>({
     method,
@@ -32,31 +34,56 @@ export function createFeed(
 
   let pending: Promise<void> | null = null;
   let generation = 0;
+  let controller = new AbortController();
+
+  function cancel() {
+    generation++;
+    controller.abort();
+    controller = new AbortController();
+    pending = null;
+    feed.loading = false;
+  }
 
   function loadMore(limit?: number) {
     if (pending) return pending;
     if (!feed.hasNext) return Promise.resolve();
     const request = fetchMore(limit, generation).finally(
-      () => pending === request && (pending = null),
+      () => pending === request && (pending = null)
     );
     pending = request;
     return request;
   }
 
+  function setRows(rows: Photo[], append = false) {
+    if (
+      method === "timeline" &&
+      (rows.some((row) => row.encrypted) ||
+        (append && feed.rows.some((row) => row.encrypted)))
+    ) {
+      feed.rows = captureOrder(append ? feed.rows.concat(rows) : rows);
+    } else if (append) feed.rows.push(...rows);
+    else feed.rows = rows;
+  }
+
   async function fetchMore(limit: number | undefined, started: number) {
     feed.loading = true;
     try {
-      const page = await fetchPage(feed.method, {
-        ...feed.params,
-        start: feed.nextStart,
-        ...(limit ? { limit } : {}),
-      });
+      const page = await fetchPage(
+        feed.method,
+        {
+          ...feed.params,
+          start: feed.nextStart,
+          ...(limit ? { limit } : {}),
+        },
+        controller.signal
+      );
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
       if (!feed.nextStart) feed.total = page.total;
-      feed.rows.push(...page.rows.filter((row) => !known.has(row.name)));
+      setRows(page.rows.filter((row) => !known.has(row.name)), true);
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
+      feed.searchPaused = page.search_paused;
       feed.error = null;
     } catch (error) {
       if (started !== generation) return;
@@ -71,29 +98,34 @@ export function createFeed(
   }
 
   async function reload() {
-    generation++;
-    pending = null;
+    cancel();
     feed.rows = [];
     feed.nextStart = 0;
     feed.hasNext = true;
+    feed.searchPaused = false;
     await loadMore();
   }
 
   async function refresh() {
-    if (!feed.loaded) return reload();
-    const started = ++generation;
-    pending = null;
+    if (!feed.loaded || feed.params.search) return reload();
+    cancel();
+    const started = generation;
     try {
-      const page = await fetchPage(feed.method, {
-        ...feed.params,
-        start: 0,
-        limit: Math.max(feed.rows.length, PAGE_SIZE),
-      });
+      const page = await fetchPage(
+        feed.method,
+        {
+          ...feed.params,
+          start: 0,
+          limit: Math.max(feed.rows.length, PAGE_SIZE),
+        },
+        controller.signal
+      );
       if (started !== generation) return;
-      feed.rows = page.rows;
+      setRows(page.rows);
       feed.total = page.total;
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
+      feed.searchPaused = page.search_paused;
       feed.error = null;
     } catch {
       return;
@@ -112,7 +144,7 @@ export function createFeed(
     feed.rows = feed.rows.filter((row) => !gone.has(row.name));
   }
 
-  return { feed, loadMore, retryMore, reload, refresh, remove };
+  return { feed, loadMore, retryMore, reload, refresh, remove, cancel };
 }
 export function createStaticFeed(rows: Photo[]) {
   const handle = createFeed("static");

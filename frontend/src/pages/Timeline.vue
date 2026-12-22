@@ -1,10 +1,21 @@
 <template>
   <PhotosHeader account :title="__('Photos')" searchable :hide-upload="handle.feed.loaded && !handle.feed.rows.length">
     <template v-if="native" #title>
-      <BackupChip class="sm:hidden" />
+      <BackupChip v-if="backup" :status="backup" class="sm:hidden" />
       <h1 class="truncate text-lg font-semibold text-ink-gray-9 max-sm:hidden">{{ __('Photos') }}</h1>
     </template>
+    <template #actions>
+      <Button v-if="unlocked" variant="ghost" :disabled="upload.active" :aria-label="__('Lock photos')" @click="lockPhotos">
+        <template #icon><LucideLock class="size-4" /></template>
+      </Button>
+    </template>
   </PhotosHeader>
+  <button v-if="!unlocked || backupFailed" class="m-3 rounded-8 bg-surface-gray-2 p-3 text-base" @click="unlockBackup()">
+    {{ backupFailed ? __('Reconnect encrypted backup') : __('Unlock photos') }}
+  </button>
+  <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
+    {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
+  </p>
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
@@ -19,7 +30,7 @@
           adding
             ? __('They show up here as each one finishes.')
             : __(
-                'Bring your photos and videos here. They stay private to you until you share them, and people, places and things are found for you.',
+                'Your device encrypts photos and videos before uploading them.',
               )
         "
       >
@@ -53,7 +64,7 @@
                 <template #prefix><LucideUpload class="size-4" /></template>
                 {{ __('Upload photos') }}
               </Button>
-              <Button variant="subtle" size="md" @click="openSettings('import')">
+              <Button v-if="enrolled === false" variant="subtle" size="md" @click="openSettings('import')">
                 <template #prefix><LucideHardDriveDownload class="size-4" /></template>
                 {{ __('Import from Google Photos') }}
               </Button>
@@ -64,8 +75,11 @@
           </div>
         </template>
       </PhotoGrid>
+      <div v-if="unlocked && handle.feed.loaded && handle.feed.hasNext" class="flex justify-center py-4">
+        <Button :loading="handle.feed.loading" @click="handle.loadMore()">{{ __('Load more photos') }}</Button>
+      </div>
     </div>
-    <DateScrubber />
+    <DateScrubber :key="Number(unlocked)" :local-rows="unlocked ? handle.feed.rows : undefined" />
   </div>
 </template>
 
@@ -75,6 +89,8 @@ import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
+import LucideLock from '~icons/lucide/lock'
+import { enrolled, unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
@@ -91,10 +107,14 @@ import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
 import { isUnread } from '../utils'
-import { type BackupStatus, startBackup, useBackupStatus, waitingFor } from '../native/backup'
+import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '../native/backup'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
+function lockPhotos() {
+  lock()
+  window.location.reload()
+}
 const handle = createFeed('timeline')
 const nextSteps = useTemplateRef('nextSteps')
 const hinted = ref(false)
@@ -137,20 +157,11 @@ const backup = native ? useBackupStatus() : ref<BackupStatus | null>(null)
 const backupPercent = computed(() =>
   backup.value?.total ? Math.round((backup.value.done / backup.value.total) * 100) : 0,
 )
-const backupLine = computed(() => {
-  const value = backup.value!
-  if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])
-  if (value.running) return __('Backing up')
-  if (waitingFor(value) === 'wifi') return __('Backup is waiting for Wi-Fi.')
-  if (waitingFor(value) === 'internet') return __('Backup is waiting for an internet connection.')
-  if (value.permission === 'prompt' || value.permission === 'denied')
-    return __('Backup is waiting for photo access.')
-  if (value.lastError) return __('Backup is paused.')
-  return __('Backup is on. Photos on this phone show up here once they are backed up.')
-})
+const backupLine = computed(() => backup.value && (backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
 watch(() => backup.value?.done, refreshSoon)
 
 async function backUpPhone() {
+  if (!(await unlockBackup())) return
   await startBackup()
   openSettings('backup')
 }

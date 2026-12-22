@@ -8,26 +8,67 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKeys;
+import java.util.concurrent.Callable;
 
 final class BackupStore {
     private static final String PREFS = "photos_backup";
+    private static final Provider provider = new Provider();
     private static Database database;
     private final SharedPreferences prefs;
     private final Context context;
 
-    BackupStore(Context context) {
-        this.context = context.getApplicationContext();
-        this.prefs = open(this.context);
+    private BackupStore(Context context, SharedPreferences prefs) {
+        this.context = context;
+        this.prefs = prefs;
     }
 
-    private static SharedPreferences open(Context context) {
-        try {
+    static BackupStore get(Context context) {
+        Context app = context.getApplicationContext();
+        return provider.get(app, () -> {
             String key = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC);
-            return EncryptedSharedPreferences.create(PREFS, key, context,
+            return EncryptedSharedPreferences.create(PREFS, key, app,
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
-        } catch (Exception e) {
-            throw new IllegalStateException("Secure storage is not available", e);
+        });
+    }
+
+    static boolean deferSignOut(Context context, String site) {
+        return provider.deferSignOut(context.getApplicationContext(), site);
+    }
+
+    // Startup, network callbacks and WorkManager can race to create the same keysets.
+    static final class Provider {
+        private BackupStore store;
+
+        // Only a site-specific stop flag is stored outside the Keystore. A pending
+        // logout must take effect before any worker can use recovered credentials.
+        private SharedPreferences stops(Context app) {
+            return app.getSharedPreferences("photos_backup_stops", Context.MODE_PRIVATE);
+        }
+
+        private String siteId(String site) {
+            return java.util.UUID.nameUUIDFromBytes(site.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        }
+
+        synchronized boolean deferSignOut(Context app, String site) {
+            return store == null && stops(app).edit().putBoolean(siteId(site), true).commit();
+        }
+
+        synchronized BackupStore get(Context app, Callable<SharedPreferences> open) {
+            if (store != null) return store;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    BackupStore ready = new BackupStore(app, open.call());
+                    SharedPreferences pending = stops(app);
+                    if (pending.getBoolean(siteId(ready.site()), false) && !ready.signOut()) return null;
+                    if (!pending.getAll().isEmpty()) pending.edit().clear().apply();
+                    store = ready;
+                    return ready;
+                } catch (Exception unavailable) {
+                    // Retry a transient Keystore failure once. Never reset keys or preferences.
+                }
+            }
+            return null;
         }
     }
 
@@ -46,8 +87,19 @@ final class BackupStore {
     int total() { return prefs.getInt("total", 0); }
     int done() { return prefs.getInt("done", 0); }
 
+    String vaultKey() { return prefs.getString("vault_key", ""); }
+
+    boolean setVaultKey(String site, String user, String key) {
+        synchronized (BackupStore.class) {
+            if (!signedIn() || !site.equals(site()) || !user.equals(user()) || user.isEmpty()) return false;
+            if (!vaultKey().isEmpty()) return vaultKey().equals(key);
+            return prefs.edit().putString("vault_key", key).commit();
+        }
+    }
+
     void signIn(String site, String user, String clientId, String accessToken, String refreshToken, long expiresIn) {
         SharedPreferences.Editor editor = prefs.edit().putString("site", site).putString("user", user).putString("client_id", clientId);
+        if (!site.equals(site()) || !user.equals(user())) editor.remove("vault_key");
         if ((site + " " + user).equals(prefs.getString("paused_for", ""))) editor.putBoolean("enabled", true).remove("paused_for");
         editor.apply();
         saveTokens(accessToken, refreshToken, expiresIn);
@@ -61,11 +113,11 @@ final class BackupStore {
             .apply();
     }
 
-    void signOut() {
+    boolean signOut() {
         SharedPreferences.Editor editor = prefs.edit();
         if (enabled()) editor.putString("paused_for", account());
-        editor.remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
-            .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).apply();
+        return editor.remove("vault_key").remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
+            .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).commit();
     }
 
     void setOptions(Boolean enabled, Boolean wifiOnly, Boolean includeVideos) {
@@ -89,7 +141,7 @@ final class BackupStore {
         }
     }
 
-    private String account() { return site() + " " + user(); }
+    String account() { return site() + " " + user(); }
 
     boolean isDone(String key) {
         try (Cursor cursor = db().getReadableDatabase().rawQuery("select 1 from done where account = ? and key = ?", new String[]{account(), key})) {

@@ -26,12 +26,14 @@ update_website_context = "photos.utils.branding.brand_login_page"
 
 doc_events = {
     "Drive Node": {
-        "after_insert": "photos.utils.metadata.enqueue_extract",
+        "after_insert": ["photos.api.vault.register_upload", "photos.utils.metadata.enqueue_extract"],
     },
     "Personal Data Deletion Request": {
         "on_change": "photos.api.account.after_account_deletion",
     },
 }
+
+auth_hooks = ["photos.api.vault.guard_upload"]
 
 before_request = [
     "photos.api.native.set_cors",

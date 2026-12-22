@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import frappe
 
 from photos import drive
+from photos.api import vault
 
 VIDEO = {".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".webm"}
 MEDIA = VIDEO | {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
@@ -90,6 +91,7 @@ def read_export(name):
         return
     frappe.set_user(doc.owner)
     try:
+        vault.check_plaintext(doc.owner)
         with _opened(json.loads(doc.files)) as export:
             existing = set(_existing([item["source"] for item in export.items], doc.owner))
     except Exception as error:
@@ -123,6 +125,7 @@ def run_import(name):
     frappe.set_user(user)
     options = json.loads(doc.options or "{}")
     try:
+        vault.check_plaintext(doc.owner)
         with _opened(json.loads(doc.files)) as export:
             result = _import(doc, export, options, user)
     except Exception as error:

@@ -5,14 +5,14 @@
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
-        :description="__('Get a zip of everything first if you want to keep a copy.')"
+        :description="__('Exports exclude encrypted photos. Download those individually from Photos.')"
       >
         <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
       </SettingsRow>
       <SettingsRow
-        :title="__('Delete all your photos')"
+        :title="__('Delete unencrypted photos')"
         :description="
-          __('Removes every photo and video you uploaded, with your albums and people. Your account stays.')
+          __('Deletes your unencrypted library, albums and people. Encrypted files stay in Drive.')
         "
       >
         <Button theme="red" :loading="deletingLibrary" @click="confirm = 'library'">
@@ -24,9 +24,9 @@
         :description="
           pending
             ? __(
-                'We sent you an email. Open the link in it to confirm, and your account and photos are deleted.',
+                'Check your email to confirm the account deletion request.',
               )
-            : __('Removes your account and everything in Photos. We email you a link to confirm first.')
+            : __('Request account deletion, including encrypted and unencrypted photos. Check your email to confirm.')
         "
       >
         <Button theme="red" :disabled="Boolean(pending)" @click="confirm = 'account'">
@@ -36,7 +36,7 @@
     </div>
     <Dialog
       :open="Boolean(confirm)"
-      :title="confirm === 'account' ? __('Delete your account?') : __('Delete all your photos?')"
+      :title="confirm === 'account' ? __('Delete your account?') : __('Delete unencrypted photos?')"
       size="md"
       @update:open="(open) => !open && (confirm = null)"
     >
@@ -45,10 +45,10 @@
           {{
             confirm === 'account'
               ? __(
-                  'Your account, every photo and video you uploaded, your albums, people and memories are deleted for good. Albums others shared with you stay with them.',
+                  'After approval, deletion includes your personal library and its recovery keys. Shared copies and server backups may remain.',
                 )
               : __(
-                  'Every photo and video you uploaded, your albums, people and memories are deleted for good. Albums others shared with you stay with them.',
+                  'Your unencrypted photos, videos, albums, people and memories are deleted for good. Encrypted files stay in Drive.',
                 )
           }}
         </p>
@@ -110,7 +110,7 @@ watch(confirm, () => (typed.value = ''))
 const onDeleted = ({ failed = 0 }: { failed?: number } = {}) => {
   deletingLibrary.value = false
   if (failed) return toast.warning(__('{0} items could not be deleted. Try again.', [failed]))
-  toast.success(__('All your photos are deleted'))
+  toast.success(__('Your unencrypted photos were deleted. Encrypted photos were kept.'))
   window.location.reload()
 }
 onBeforeUnmount(subscribe('photos_library_deleted', onDeleted))
@@ -122,7 +122,7 @@ async function run() {
     if (kind === 'library') {
       deletingLibrary.value = true
       await deleteLibrary()
-      toast.success(__('Deleting your photos. This can take a few minutes.'))
+      toast.success(__('Deleting your unencrypted photos. This can take a few minutes.'))
     } else {
       await deleteAccount()
       pending.value = 'Pending Verification'

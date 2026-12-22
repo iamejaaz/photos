@@ -89,7 +89,8 @@ import { useDebounceFn } from '@vueuse/core'
 import dayjs from 'dayjs'
 import LucideChevronsUpDown from '~icons/lucide/chevrons-up-down'
 
-import { type MonthCount, getMonths } from '../resources/photos'
+import { type MonthCount, type Photo, getMonths } from '../resources/photos'
+import { timelineMonths } from '../utils'
 import { gridNav } from '../data/feed'
 import { onUploaded } from '../data/uploads'
 import { subscribe } from '../realtime'
@@ -101,15 +102,20 @@ interface Mark extends MonthCount {
 
 const MIN_LABEL_GAP = 0.06
 
-const months = ref<MonthCount[]>([])
+// Private dates are available only for previews already decrypted on this device.
+const props = defineProps<{ localRows?: Photo[] }>()
+const serverMonths = ref<MonthCount[]>([])
+const months = computed(() => props.localRows ? timelineMonths(props.localRows) : serverMonths.value)
 const track = ref<HTMLElement>()
 const hover = ref<Mark | null>(null)
 const current = computed(() => gridNav.month)
-const loadMonths = () => getMonths().then((data) => (months.value = data))
-loadMonths()
-const loadSoon = useDebounceFn(loadMonths, 1000, { maxWait: 5000 })
-onBeforeUnmount(onUploaded(loadSoon))
-onBeforeUnmount(subscribe('photos-metadata-ready', loadSoon))
+if (!props.localRows) {
+  const loadMonths = () => getMonths().then((data) => (serverMonths.value = data))
+  loadMonths()
+  const loadSoon = useDebounceFn(loadMonths, 1000, { maxWait: 5000 })
+  onBeforeUnmount(onUploaded(loadSoon))
+  onBeforeUnmount(subscribe('photos-metadata-ready', loadSoon))
+}
 
 const marks = computed<Mark[]>(() => {
   const weights = months.value.map((row) => Math.sqrt(row.count))

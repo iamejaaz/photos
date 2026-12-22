@@ -36,7 +36,7 @@
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
-        v-if="album?.access?.upload && !album.access.write"
+        v-if="album?.access?.upload && !album.access.write && canUpload"
         :variant="phone ? 'ghost' : found ? 'subtle' : 'solid'"
         :loading="contributing"
         :aria-label="__('Add photos')"
@@ -46,7 +46,7 @@
         <template v-if="!phone">{{ __('Add photos') }}</template>
       </Button>
       <Button
-        v-if="album?.find_me && !album.access?.owner && handle.feed.rows.length && !found && !single"
+        v-if="album?.find_me && (album.me || canUpload) && !album.access?.owner && handle.feed.rows.length && !found && !single"
         variant="subtle"
         :loading="finding"
         @click="startFindMe"
@@ -151,7 +151,7 @@
         <span class="flex-1 text-base font-medium text-ink-gray-8">
           {{ foundLabel }}
         </span>
-        <Button v-if="foundByFace" variant="ghost" @click="takeSelfie">{{ __('Not you? Take a selfie') }}</Button>
+        <Button v-if="foundByFace && canUpload" variant="ghost" @click="takeSelfie">{{ __('Not you? Take a selfie') }}</Button>
         <Button v-if="album?.access?.download" variant="solid" @click="downloadFound">
           {{ native ? __('Save these to phone') : __('Download these') }}
         </Button>
@@ -318,6 +318,7 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
+import { enrolled } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -381,6 +382,7 @@ const stopSingle = watch(
   },
 )
 
+const canUpload = computed(() => album.value?.allow_plaintext_upload && (!loggedIn.value || enrolled.value === false))
 const camera = ref(false)
 const touchScreen = useMediaQuery('(pointer: coarse)')
 
@@ -408,7 +410,7 @@ async function search(selfie?: File) {
     const files = await findMe(props.album, selfie)
     if (!files.length)
       return toast.info(__("We couldn't find you in this album"), {
-        action: selfie ? undefined : { label: __('Take a selfie'), onClick: takeSelfie },
+        action: selfie || !canUpload.value ? undefined : { label: __('Take a selfie'), onClick: takeSelfie },
       })
     found.value = files
     foundByFace.value = !selfie

@@ -14,7 +14,6 @@ import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -31,9 +30,7 @@ import java.nio.channels.FileChannel;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -42,6 +39,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 import org.json.JSONArray;
 
 public class BackupWorker extends Worker {
@@ -50,7 +48,7 @@ public class BackupWorker extends Worker {
     private static final int BATCH = 25;
     private static final int MAX_DROPS_IN_ROW = 3;
     private static final int PARALLEL = 3;
-    private static final int LOOKUP_BATCH = 1000;
+    private byte[] key;
     static volatile boolean running;
     private static final ReentrantLock LOCK = new ReentrantLock();
     private volatile String skipped;
@@ -60,8 +58,8 @@ public class BackupWorker extends Worker {
 
     public BackupWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
-        store = new BackupStore(context);
-        client = new BackupClient(store);
+        store = BackupStore.get(context);
+        client = store == null ? null : new BackupClient(store);
     }
 
     static final class Item {
@@ -76,60 +74,135 @@ public class BackupWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
-        if (!store.signedIn()) return Result.success();
-        if (!LOCK.tryLock()) return Result.success();
+        if (store == null) return Result.retry();
+        if (!store.signedIn() || !client.account.equals(store.account())) return Result.success();
+        if (getTags().contains(BackupScheduler.WATCH)) {
+            BackupScheduler.mediaChanged(getApplicationContext(), store);
+            return Result.success();
+        }
+        if (!LOCK.tryLock()) return Result.retry();
         skipped = null;
         running = true;
-        PhotosBackupPlugin.emit(getApplicationContext());
         try {
+            PhotosBackupPlugin.emit(getApplicationContext());
+            if (client.vaultKey.isEmpty()) {
+                store.finished("Unlock encrypted photos to start backup");
+                return Result.success();
+            }
+            key = android.util.Base64.decode(client.vaultKey, android.util.Base64.NO_WRAP);
             String folder = client.uploadFolder();
             uploadShared(folder);
-            if (store.enabled() && hasPermission(getApplicationContext())) backupGallery(folder);
-            store.finished(skipped);
+            if (store.enabled() && hasPermission(getApplicationContext())) {
+                scanGallery(store, this::generation, () -> {
+                    client.checkAccount();
+                    if (!isStopped() && store.enabled()) backupGallery(folder);
+                });
+            }
+            synchronized (BackupStore.class) {
+                client.checkAccount();
+                if (isStopped()) return Result.retry();
+                store.finished(skipped);
+            }
             return Result.success();
         } catch (BackupClient.SignedOut e) {
-            store.finished(e.getMessage());
             return Result.success();
         } catch (IOException | RuntimeException e) {
-            store.finished(e.getMessage());
-            if (!isStopped()) BackupScheduler.runSoon(getApplicationContext());
+            if (!client.account.equals(store.account())) return Result.success();
+            store.finished("Encrypted backup interrupted. Will retry.");
+            if (!isStopped()) BackupScheduler.runSoon(getApplicationContext(), store);
             return Result.success();
         } finally {
-            running = false;
-            LOCK.unlock();
-            PhotosBackupPlugin.emit(getApplicationContext());
-            BackupScheduler.watch(getApplicationContext());
+            try {
+                if (isStopped() || Thread.currentThread().isInterrupted()) retryIncomplete();
+            } finally {
+                running = false;
+                LOCK.unlock();
+                PhotosBackupPlugin.emit(getApplicationContext());
+            }
         }
     }
 
+    private void retryIncomplete() {
+        synchronized (BackupStore.class) {
+            if (!store.signedIn() || !store.enabled() || !client.account.equals(store.account())
+                    || store.done() >= store.total()) return;
+            store.finished("Encrypted backup interrupted. Will retry.");
+        }
+        BackupScheduler.runSoon(getApplicationContext(), store);
+    }
+
     private void uploadShared(String folder) throws IOException {
-        for (File file : SharedItems.list(getApplicationContext())) {
+        for (File file : SharedItems.list(getApplicationContext(), client.account)) {
             if (isStopped()) return;
             String name = SharedItems.originalName(file);
             String mime = mimeOf(name);
-            String sha1 = sha1(new FileInputStream(file));
-            JSONArray missing = client.missing(new JSONArray().put(sha1));
-            if (missing != null && missing.length() > 0) {
-                try {
-                    String uploaded = client.upload(folder, name, mime, file.length(), file.lastModified(), sha1, (offset, length) -> readFile(file, offset, length));
-                    if (uploaded != null) client.mark(uploaded, sha1);
-                } catch (BackupClient.Rejected e) {
-                    skipped = name + ": " + e.getMessage();
-                }
+            if (!(mime.startsWith("image/") || mime.startsWith("video/"))) {
+                skipped = "Unsupported media format";
+                continue;
             }
+            String filename = VaultPhoto.filename(key, sha256(new FileInputStream(file)));
+            try {
+                if (!client.verified(filename, file.length())) {
+                    uploadPhoto(folder, filename, () -> new FileInputStream(file), name, mime, file.length(), file.lastModified());
+                }
+            } catch (BackupClient.Rejected e) {
+                skipped = name + ": " + e.getMessage();
+                continue;
+            }
+            client.checkAccount();
             file.delete();
         }
     }
 
+    private void uploadPhoto(String folder, String filename, VaultPhoto.Source source, String name, String mime,
+                             long size, long modified) throws IOException {
+        client.checkAccount();
+        if (!VaultPhoto.supported(mime))
+            throw new BackupClient.Rejected("Unsupported media format");
+        File file = File.createTempFile("vault", ".penc", getApplicationContext().getCacheDir());
+        try {
+            try {
+                VaultPhoto.encrypt(file, key, filename, source, name, mime, size, modified);
+            } catch (IOException | RuntimeException e) {
+                throw new BackupClient.Rejected("Could not encrypt this media file");
+            }
+            client.upload(folder, filename, file.length(), size, (offset, length) -> readFile(file, offset, length));
+        } finally {
+            file.delete();
+        }
+    }
+
+    private long generation() {
+        if (Build.VERSION.SDK_INT < 30) return 0;
+        return MediaStore.getGeneration(getApplicationContext(), MediaStore.VOLUME_EXTERNAL_PRIMARY);
+    }
+
+    interface Scan { void run() throws IOException; }
+
+    // MediaStore can temporarily omit a file while it is being indexed.
+    // Reconcile once, even if the first snapshot looked complete. Further
+    // changes are handled by the independent media watcher.
+    static void scanGallery(BackupStore store, LongSupplier generation, Scan scan) throws IOException {
+        int previous = store.total();
+        long before = generation.getAsLong();
+        scan.run();
+        if (store.total() < previous || generation.getAsLong() != before) scan.run();
+    }
+
     private void backupGallery(String folder) throws IOException {
-        List<Item> items = new ArrayList<>(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
-        if (store.includeVideos()) items.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
+        List<Item> items = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_IMAGES)
+                || (Build.VERSION.SDK_INT >= 34 && granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)))
+            items.addAll(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
+        if (store.includeVideos() && (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VIDEO)
+                || (Build.VERSION.SDK_INT >= 34 && granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))))
+            items.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
         items.sort((a, b) -> Long.compare(b.modified, a.modified));
-        List<Item> unchecked = new ArrayList<>();
-        for (Item item : items) if (!store.isDone(item.key)) unchecked.add(item);
-        List<Item> pending = skipBackedUp(unchecked);
+        List<Item> pending = new ArrayList<>();
+        for (Item item : items) if (!store.isDone(item.key)) pending.add(item);
         AtomicInteger done = new AtomicInteger(items.size() - pending.size());
         AtomicInteger dropsInRow = new AtomicInteger();
+        AtomicReference<BackupClient.Dropped> dropped = new AtomicReference<>();
         AtomicReference<IOException> fatal = new AtomicReference<>();
         store.progress(items.size(), done.get());
         PhotosBackupPlugin.emit(getApplicationContext());
@@ -138,10 +211,18 @@ public class BackupWorker extends Worker {
         ExecutorService pool = Executors.newFixedThreadPool(PARALLEL);
         try {
             for (int start = 0; start < pending.size(); start += BATCH) {
-                if (isStopped()) return;
+                if (isStopped() || !store.enabled()) return;
+                client.checkAccount();
                 List<Item> batch = pending.subList(start, Math.min(pending.size(), start + BATCH));
                 List<Callable<String>> hashing = new ArrayList<>();
-                for (Item item : batch) hashing.add(() -> hashOf(item));
+                for (Item item : batch) hashing.add(() -> {
+                    String hash = hashOf(item);
+                    if (hash == null) {
+                        skipped = "Could not read a photo";
+                        return null;
+                    }
+                    return VaultPhoto.filename(key, hash);
+                });
                 List<String> hashes = results(pool.invokeAll(hashing));
                 JSONArray request = new JSONArray();
                 for (String hash : hashes) if (hash != null) request.put(hash);
@@ -155,26 +236,32 @@ public class BackupWorker extends Worker {
                     if (hash == null) continue;
                     uploads.add(() -> {
                         if (isStopped() || fatal.get() != null) return null;
-                        if (wanted.contains(hash)) {
-                            try {
-                                String uploaded = client.upload(folder, item.name, item.mime, item.size, item.modified, hash, (offset, length) -> readUri(item.uri, offset, length));
-                                if (uploaded != null) client.mark(uploaded, hash);
+                        try {
+                            if (wanted.contains(hash) || !client.verified(hash, item.size)) {
+                                uploadPhoto(folder, hash, () -> {
+                                    InputStream stream = getApplicationContext().getContentResolver().openInputStream(item.uri);
+                                    if (stream == null) throw new IOException("Could not read photo");
+                                    return stream;
+                                }, item.name, item.mime, item.size, item.modified);
                                 dropsInRow.set(0);
-                            } catch (BackupClient.Rejected e) {
-                                skipped = item.name + ": " + e.getMessage();
-                                return null;
-                            } catch (BackupClient.Dropped e) {
-                                if (BackupClient.siteDown(e) || dropsInRow.incrementAndGet() >= MAX_DROPS_IN_ROW) fatal.compareAndSet(null, e);
-                                else skipped = e.getMessage();
-                                return null;
-                            } catch (IOException e) {
-                                fatal.compareAndSet(null, e);
-                                return null;
                             }
+                        } catch (BackupClient.Rejected e) {
+                            skipped = item.name + ": " + e.getMessage();
+                            return null;
+                        } catch (BackupClient.Dropped e) {
+                            if (BackupClient.siteDown(e) || dropsInRow.incrementAndGet() >= MAX_DROPS_IN_ROW) fatal.compareAndSet(null, e);
+                            else dropped.compareAndSet(null, e);
+                            return null;
+                        } catch (IOException e) {
+                            fatal.compareAndSet(null, e);
+                            return null;
                         }
-                        store.markDone(item.key, hash);
-                        int now = done.incrementAndGet();
-                        store.progress(items.size(), now);
+                        synchronized (BackupStore.class) {
+                            client.checkAccount();
+                            store.markDone(item.key, hash);
+                            store.progress(items.size(), done.incrementAndGet());
+                        }
+                        int now = done.get();
                         PhotosBackupPlugin.emit(getApplicationContext());
                         if (pending.size() > 50) setForegroundAsync(foregroundInfo(now, items.size()));
                         return null;
@@ -183,33 +270,13 @@ public class BackupWorker extends Worker {
                 results(pool.invokeAll(uploads));
                 if (fatal.get() != null) throw fatal.get();
             }
+            // Finish unrelated items first, then schedule a retry even for a single drop.
+            if (dropped.get() != null) throw dropped.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
             pool.shutdownNow();
         }
-    }
-
-    private List<Item> skipBackedUp(List<Item> items) throws IOException {
-        List<Item> unknown = new ArrayList<>();
-        for (int start = 0; start < items.size(); start += LOOKUP_BATCH) {
-            List<Item> batch = items.subList(start, Math.min(items.size(), start + LOOKUP_BATCH));
-            JSONArray request = new JSONArray();
-            for (Item item : batch) request.put(new JSONArray().put(item.name).put(item.size));
-            Set<Integer> found = new HashSet<>();
-            try {
-                JSONArray answer = client.backedUp(request);
-                for (int i = 0; answer != null && i < answer.length(); i++) found.add(answer.optInt(i));
-            } catch (BackupClient.Refused e) {
-                unknown.addAll(items.subList(start, items.size()));
-                return unknown;
-            }
-            for (int i = 0; i < batch.size(); i++) {
-                if (found.contains(i)) store.markDone(batch.get(i).key, null);
-                else unknown.add(batch.get(i));
-            }
-        }
-        return unknown;
     }
 
     private static <T> List<T> results(List<Future<T>> futures) throws IOException, InterruptedException {
@@ -246,8 +313,10 @@ public class BackupWorker extends Worker {
                 long taken = cursor.getLong(5);
                 String name = cursor.getString(1);
                 String mime = cursor.getString(2);
+                if (mime == null || !mime.startsWith(kind + "/")) mime = name == null ? "" : mimeOf(name);
+                if (!mime.startsWith(kind + "/")) mime = "application/octet-stream";
                 items.add(new Item(ContentUris.withAppendedId(collection, id), kind + ":" + id + ":" + size + ":" + modified,
-                    name == null ? kind + "-" + id : name, mime == null ? "application/octet-stream" : mime, size,
+                    name == null ? kind + "-" + id : name, mime, size,
                     taken > 0 ? taken : modified * 1000));
             }
         }
@@ -259,30 +328,21 @@ public class BackupWorker extends Worker {
     static String hashOf(Context context, Item item) {
         try {
             InputStream in = context.getContentResolver().openInputStream(item.uri);
-            return in == null ? null : sha1(in);
+            return in == null ? null : sha256(in);
         } catch (IOException | SecurityException e) {
             return null;
         }
     }
 
-    static String sha1(InputStream in) throws IOException {
+    static String sha256(InputStream in) throws IOException {
         try (InputStream stream = in) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-1");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[256 * 1024];
             int read;
             while ((read = stream.read(buffer)) > 0) digest.update(buffer, 0, read);
-            StringBuilder hex = new StringBuilder();
-            for (byte b : digest.digest()) hex.append(String.format("%02x", b));
-            return hex.toString();
+            return VaultPhoto.hex(digest.digest());
         } catch (NoSuchAlgorithmException e) {
             throw new IOException(e);
-        }
-    }
-
-    private byte[] readUri(Uri uri, long offset, int length) throws IOException {
-        try (ParcelFileDescriptor descriptor = getApplicationContext().getContentResolver().openFileDescriptor(uri, "r")) {
-            if (descriptor == null) throw new IOException("The photo could not be read");
-            return readChannel(new FileInputStream(descriptor.getFileDescriptor()).getChannel(), offset, length);
         }
     }
 
@@ -295,13 +355,13 @@ public class BackupWorker extends Worker {
     private static byte[] readChannel(FileChannel channel, long offset, int length) throws IOException {
         ByteBuffer buffer = ByteBuffer.allocate(length);
         channel.position(offset);
-        while (buffer.hasRemaining()) if (channel.read(buffer) < 0) break;
+        while (buffer.hasRemaining()) if (channel.read(buffer) < 0) throw new IOException("Truncated encrypted photo");
         return buffer.array();
     }
 
     static boolean hasPermission(Context context) {
         if (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) return true;
-        if (Build.VERSION.SDK_INT >= 33) return granted(context, Manifest.permission.READ_MEDIA_IMAGES);
+        if (Build.VERSION.SDK_INT >= 33) return granted(context, Manifest.permission.READ_MEDIA_IMAGES) || granted(context, Manifest.permission.READ_MEDIA_VIDEO);
         return granted(context, Manifest.permission.READ_EXTERNAL_STORAGE);
     }
 
@@ -323,7 +383,7 @@ public class BackupWorker extends Worker {
 
     @NonNull
     @Override
-    public ForegroundInfo getForegroundInfo() { return foregroundInfo(store.done(), store.total()); }
+    public ForegroundInfo getForegroundInfo() { return store == null ? foregroundInfo(0, 0) : foregroundInfo(store.done(), store.total()); }
 
     private ForegroundInfo foregroundInfo(int done, int total) {
         Context context = getApplicationContext();

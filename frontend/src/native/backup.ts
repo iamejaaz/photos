@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref } from 'vue'
 import { listenNative, nativePlugin } from './platform'
 
 export type BackupStatus = {
+  storageUnavailable?: boolean
   enabled: boolean
   wifiOnly: boolean
   network: 'wifi' | 'mobile' | 'none'
@@ -21,6 +22,8 @@ export type BackupStatus = {
 }
 
 export type PhotosBackupPlugin = {
+  setVaultKey(options: { key: string; site: string; user: string }): Promise<void>
+  saveVaultPhoto(options: { data: string; name: string; mime: string }): Promise<void>
   configure(options: {
     site: string
     user: string
@@ -38,9 +41,7 @@ export type PhotosBackupPlugin = {
   requestPermission(): Promise<BackupStatus>
   openSettings(): Promise<void>
   runNow(): Promise<void>
-  signOut(): Promise<void>
-  findFreeable(): Promise<{ count: number; bytes: number }>
-  freeUpSpace(): Promise<{ count: number; bytes: number }>
+  signOut(options?: { site: string }): Promise<void>
   saveToDevice(options: {
     url: string
     name?: string
@@ -61,6 +62,13 @@ export type PhotosBackupPlugin = {
 
 export const photosBackup = nativePlugin<PhotosBackupPlugin>('PhotosBackup')
 
+export async function stopSiteBackup(site: string) {
+  const { plugin } = await photosBackup()
+  const status = await plugin.getStatus().catch(() => null)
+  if (status?.storageUnavailable || (status?.signedIn && status.site === site))
+    await plugin.signOut({ site })
+}
+
 export const canBackUp = (status: BackupStatus) =>
   status.permission === 'granted' || status.permission === 'partial'
 
@@ -78,12 +86,26 @@ export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
   return null
 }
 
+export function backupLabel(value: BackupStatus) {
+  if (value.storageUnavailable) return __('Backup paused')
+  if (!value.enabled) return __('Backup is off')
+  if (!canBackUp(value)) return __('Allow photo access')
+  if (value.running && value.total) return __('Backing up {0} of {1}', [value.done, value.total])
+  if (value.running) return __('Backing up')
+  if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
+  if (waitingFor(value) === 'internet') return __('No internet')
+  if (value.lastError) return __('Backup paused')
+  if (value.done < value.total) return __('{0} items waiting', [value.total - value.done])
+  if (value.permission === 'partial') return __('Some photos backed up')
+  return ''
+}
+
 export function useBackupStatus() {
   const status = ref<BackupStatus | null>(null)
   onBeforeUnmount(
     listenNative(async () => {
       const { plugin } = await photosBackup()
-      status.value = await plugin.getStatus()
+      status.value = await plugin.getStatus().catch(() => null)
       return plugin.addListener('status', (next) => (status.value = next))
     }),
   )

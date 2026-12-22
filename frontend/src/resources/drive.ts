@@ -1,3 +1,8 @@
+import { readEncrypted } from '../vault/media'
+import { privateFetch, sendSigned } from '../vault/transport'
+import { enrolled, currentKey, vaultCall } from '../vault/session'
+import { decryptBlob, encryptedName, encryptMedia } from '../vault/crypto'
+
 const DRIVE = '/api/suite/drive'
 const CHUNK_SIZE = 16 * 1024 * 1024
 
@@ -9,20 +14,9 @@ interface BatchResult {
   failed: { node: string; type: string; message: string }[]
 }
 
-export class DriveRequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly type?: string,
-    readonly freeTitle?: string,
-  ) {
-    super(message)
-  }
-}
-
 async function drive<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const bytes = body instanceof Blob
-  const response = await fetch(`${DRIVE}/${path}`, {
+  const response = await privateFetch(`${DRIVE}/${path}`, {
     method,
     signal,
     body: body === undefined ? undefined : bytes ? body : JSON.stringify(body),
@@ -31,10 +25,7 @@ async function drive<T>(method: string, path: string, body?: unknown, signal?: A
       'X-Frappe-CSRF-Token': window.csrf_token ?? '',
     },
   })
-  if (!response.ok) {
-    const { message, first } = await readError(response)
-    throw new DriveRequestError(message, response.status, first?.type, first?.free_title)
-  }
+  if (!response.ok) throw new Error(await errorMessage(response))
   const text = await response.text()
   return (text ? JSON.parse(text).data : undefined) as T
 }
@@ -58,37 +49,26 @@ export async function deleteForever(names: string[]) {
   return batch('nodes/batch/purge', { nodes: names })
 }
 
-async function withFreeTitle<T>(title: string, send: (title: string) => Promise<T>) {
-  try {
-    return await send(title)
-  } catch (error) {
-    if (!(error instanceof DriveRequestError) || error.type !== 'DriveConflict' || !error.freeTitle) throw error
-    return send(error.freeTitle)
-  }
-}
-
-const MEDIA = /^(image|video)\//
-const RAW = /\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw)$/i
-
 async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, file: File, signal?: AbortSignal) {
   const form = new FormData()
-  for (const [key, value] of Object.entries(session.fields)) form.append(key, value)
+  for (const [key, value] of Object.entries(session.fields)) {
+    if (typeof value !== 'string' || key.toLowerCase() === 'file') throw new Error(__('Invalid storage form'))
+    form.append(key, value)
+  }
   form.append('file', file)
-  const response = await fetch(session.url, { method: 'POST', body: form, signal })
+  const response = await sendSigned(session.url, form, signal)
   if (!response.ok) throw new Error(__('Upload failed. Try again.'))
 }
 
 async function sendFile(file: File, parent: string, onProgress: (loaded: number) => void, signal?: AbortSignal) {
-  let title = file.name
-  const session = await withFreeTitle(title, (filename) => {
-    title = filename
-    return drive<UploadSession>(
-      'POST',
-      'uploads',
-      { parent_node: parent, filename, size: file.size, ...(file.type ? { mime: file.type } : {}) },
-      signal,
-    )
-  })
+  const session = await drive<UploadSession>(
+    'POST',
+    'uploads',
+    { parent_node: parent, filename: file.name, size: file.size, ...(file.type ? { mime: file.type } : {}) },
+    signal
+  )
+  if (!session?.upload_id || !['direct', 'chunked'].includes(session.mode))
+    throw new Error(__('Invalid upload session'))
   const id = encodeURIComponent(session.upload_id)
   if (session.mode === 'direct') await sendDirect(session, file, signal)
   else {
@@ -96,54 +76,97 @@ async function sendFile(file: File, parent: string, onProgress: (loaded: number)
     while (offset < file.size) {
       const chunk = file.slice(offset, offset + CHUNK_SIZE)
       const reply = await drive<{ received: number }>('PUT', `uploads/${id}/chunk?offset=${offset}`, chunk, signal)
-      if (reply.received <= offset) throw new Error(__('Upload failed. Try again.'))
+      if (reply.received !== offset + chunk.size) throw new Error(__('Upload failed. Try again.'))
       offset = reply.received
       onProgress(Math.min(file.size, offset))
     }
   }
-  const node = await withFreeTitle(title, (name) =>
-    drive<{ name: string; mime?: string | null }>('POST', `uploads/${id}/finish`, {
+  const node = await drive<{ name: string; title: string; parent_node: string; size: number }>(
+    'POST',
+    `uploads/${id}/finish`,
+    {
       parent_node: parent,
-      title: name,
-      ...(file.lastModified ? { content_modified: new Date(file.lastModified).toISOString() } : {}),
-    }),
+      title: file.name,
+    },
+    signal
   )
-  if (node?.mime && !MEDIA.test(node.mime) && !RAW.test(file.name)) {
-    await deleteForever([node.name]).catch(() => {})
-    throw new Error(__('This file is damaged and could not be read'))
-  }
+  if (!node?.name || node.title !== file.name || node.parent_node !== parent || node.size !== file.size)
+    throw new Error(__('Could not verify the upload.'))
   onProgress(file.size)
-  return node?.name ?? null
+  return node.name
+}
+
+export function uploadLegacyFile(
+  file: File,
+  parent: string,
+  onProgress: (loaded: number) => void,
+  signal?: AbortSignal
+) {
+  if (enrolled.value !== false) throw new Error(__('This upload requires an unencrypted library.'))
+  return sendFile(file, parent, onProgress, signal)
+}
+
+export async function verifyUpload(file: File, title: string, signal?: AbortSignal) {
+  const key = currentKey()
+  const invalid = new Error(__('Could not verify the stored copy. Keep your original and retry.'))
+  if (signal?.aborted || (await encryptedName(key, file)) !== title) throw invalid
+  const rows = await vaultCall<{ name: string; title: string }[]>('library', { title })
+  if (!Array.isArray(rows) || key !== currentKey() || signal?.aborted) throw invalid
+  if (!rows.length) return undefined
+  if (rows.length !== 1 || rows[0].title !== title) throw invalid
+  const response = await readEncrypted('original', rows[0].name, signal)
+  const plain = await decryptBlob(key, title, await response.blob()).catch(() => {
+    throw invalid
+  })
+  if (
+    plain.size !== file.size ||
+    (await encryptedName(key, new File([plain], 'check'))) !== title ||
+    key !== currentKey() ||
+    signal?.aborted
+  )
+    throw invalid
+  return rows[0].name
 }
 
 export async function uploadFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ) {
   try {
-    return await sendFile(file, parent, onProgress, signal)
+    const key = currentKey()
+    const encrypted = await encryptMedia(key, file)
+    if (key !== currentKey()) throw new Error(__('Account changed'))
+    const progress = (bytes: number) => onProgress(Math.min(bytes, file.size))
+    const name = await sendFile(encrypted, parent, progress, signal).catch(async (error) => {
+      if (signal?.aborted || key !== currentKey()) throw error
+      // A conflict or lost finish response counts only after a verified readback.
+      const verified = await verifyUpload(file, encrypted.name, signal).catch(() => undefined)
+      if (!verified) throw error
+      return verified
+    })
+    if (key !== currentKey()) throw new Error(__('Account changed'))
+    return name
   } catch (error) {
     if (error instanceof TypeError) throw new Error(__('Upload failed. Try again.'))
     throw error
   }
 }
 
-async function readError(response: Response) {
+export async function errorMessage(response: Response) {
   const fallback = response.status === 413 ? __('This file is too large') : __('Upload failed. Try again.')
   try {
     const body = await response.json()
-    const first = Array.isArray(body.errors) ? body.errors[0] : undefined
-    if (first?.message) return { message: first.message as string, first }
+    if (body.errors?.[0]?.message) return body.errors[0].message
     const messages = JSON.parse(body._server_messages || '[]')
-    if (messages.length) return { message: JSON.parse(messages[0]).message as string, first }
-    return { message: (response.status < 500 && body.exception) || fallback, first }
+    if (messages.length) return JSON.parse(messages[0]).message
+    return (response.status < 500 && body.exception) || fallback
   } catch {
-    return { message: fallback, first: undefined }
+    return fallback
   }
 }
-export const errorMessage = async (response: Response) => (await readError(response)).message
+
 const OLDER_SITE = /Failed to get method for command|has no attribute|Method not found/
 
 const NETWORK_FAILURE = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/

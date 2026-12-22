@@ -5,7 +5,7 @@ from pathlib import Path
 import frappe
 from frappe.rate_limiter import rate_limit
 from photos import drive
-from photos.api.albums import ALBUM, _broadcast, album_access
+from photos.api.albums import ALBUM, _broadcast, _require, _require_plaintext_upload
 
 MAX_SIZE = 100 * 1024 * 1024
 GUEST_DAILY_LIMIT = 500
@@ -17,8 +17,8 @@ VIDEO = {".mp4", ".mov", ".m4v"}
 @rate_limit(limit=60, seconds=60 * 60)
 @rate_limit(key="album", ip_based=False, limit=300, seconds=60 * 60)
 def upload(album: str, name: str | None = None):
-    if not album_access(album)["upload"]:
-        frappe.throw("You can't add photos to this album.", frappe.PermissionError)
+    _require(album, "upload")
+    owner = _require_plaintext_upload(album)
     upload = frappe.request.files.get("file")
     if not upload or not upload.filename:
         frappe.throw("Pick a photo or video.")
@@ -38,14 +38,13 @@ def upload(album: str, name: str | None = None):
         frappe.throw("Tell us your name first.")
     if guest and _guest_uploads_today(album) >= GUEST_DAILY_LIMIT:
         frappe.throw("This album has had too many uploads today. Try again tomorrow.")
-    owner = frappe.db.get_value(ALBUM, album, "owner")
     if guest:
         try:
             stored = _store(content, Path(upload.filename).name, album, owner)
         finally:
             frappe.set_user("Guest")
     else:
-        stored = _store(content, Path(upload.filename).name, album, frappe.session.user)
+        stored = _store(content, Path(upload.filename).name, album, frappe.session.user, owner)
     frappe.db.set_value("Photo Metadata", stored, "source", source, update_modified=False)
     frappe.get_doc(
         {"doctype": "Photo Album Item", "album": album, "file": stored, "added_by_name": added_by}
@@ -68,7 +67,7 @@ def _contributed(album, source):
     return found[0] if found else None
 
 
-def _store(content, file_name, album, owner):
+def _store(content, file_name, album, owner, album_owner=None):
     from photos.utils.library import store_file
     from photos.utils.metadata import extract
 
@@ -78,7 +77,7 @@ def _store(content, file_name, album, owner):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / file_name
         path.write_bytes(content)
-        name = store_file(path, owner, folder)
+        name = store_file(path, owner, folder, album_owner=album_owner)
     extract(name)
     return name
 

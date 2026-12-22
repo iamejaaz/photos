@@ -77,7 +77,9 @@
                   selection.has(tile.photo.name) ? { transform: `scale(${selectedScale(tile)})` } : undefined
                 "
               >
+                <span v-if="tile.photo.metadata === 'unavailable'" class="absolute inset-2 text-sm text-ink-gray-8">{{ tile.photo.file_name }}</span>
                 <img
+                  v-else
                   :src="
                     flinging && !loadedThumbs.has(tile.photo.name)
                       ? undefined
@@ -92,7 +94,7 @@
                   @load="onThumbLoad($event, tile.photo.name)"
                 />
                 <img
-                  v-if="sharpThumbs.has(tile.photo.name) || (needsLarge(tile) && !flinging)"
+                  v-if="!tile.photo.encrypted && (sharpThumbs.has(tile.photo.name) || (needsLarge(tile) && !flinging))"
                   :src="thumbnailUrl(tile.photo.name, tile.photo.album, true)"
                   alt=""
                   loading="lazy"

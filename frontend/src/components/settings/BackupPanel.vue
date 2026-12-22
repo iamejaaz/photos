@@ -2,7 +2,8 @@
   <SettingsHeader :title="__('Backup')" />
   <SettingsBody>
     <div v-if="status" class="flex flex-col gap-6 pt-2">
-      <div v-if="!status.signedIn" class="text-base text-ink-gray-6">
+      <ErrorMessage v-if="status.storageUnavailable" :message="status.lastError" />
+      <div v-else-if="!status.signedIn" class="text-base text-ink-gray-6">
         {{ __('Backup is connecting to your account. Open this again in a moment.') }}
       </div>
       <template v-else>
@@ -10,7 +11,7 @@
           <div class="text-p-base text-ink-gray-7">
             {{
               __(
-                'To back up this phone, Frappe Photos needs access to your photos and videos. Allow all photos when your phone asks, so every photo is backed up.',
+                'To back up this phone, Frappe Photos needs access to your photos. Allow all photos when your phone asks, so every photo is backed up.',
               )
             }}
           </div>
@@ -41,11 +42,8 @@
             <SettingsRow :title="__('Only on Wi-Fi')" :description="__('Saves mobile data.')">
               <Switch :model-value="status.wifiOnly" @update:model-value="set({ wifiOnly: !!$event })" />
             </SettingsRow>
-            <SettingsRow :title="__('Include videos')">
-              <Switch
-                :model-value="status.includeVideos"
-                @update:model-value="set({ includeVideos: !!$event })"
-              />
+            <SettingsRow :title="__('Include videos')" :description="__('This phone encrypts new backups. Counts can include older, unencrypted files.')">
+              <Switch :model-value="status.includeVideos" @update:model-value="set({ includeVideos: !!$event })" />
             </SettingsRow>
           </div>
           <Progress v-if="status.running && status.total" :value="percent" size="lg" hint />
@@ -66,7 +64,7 @@
             {{
               status.backedUp === 1
                 ? __('The 1 item on this phone is backed up.')
-                : __('All {0} items on this phone are backed up.', [status.backedUp])
+                : __('{0} photos backed up.', [status.backedUp])
             }}
           </div>
           <div class="flex flex-wrap gap-2">
@@ -80,35 +78,6 @@
             </Button>
           </div>
         </div>
-        <div
-          v-if="
-            status.backedUp &&
-            !status.running &&
-            status.done >= status.total &&
-            status.permission !== 'prompt' &&
-            status.permission !== 'denied'
-          "
-          class="flex flex-col gap-2"
-        >
-          <div class="text-base font-medium text-ink-gray-8">{{ __('Free up space') }}</div>
-          <div class="text-p-base text-ink-gray-6">
-            {{ __('Remove backed-up photos from this phone. They stay in your library.') }}
-          </div>
-          <div class="flex items-center gap-3">
-            <Button v-if="!freeable" :loading="checking" :disabled="status.network === 'none'" @click="check">
-              {{ __('Check this phone') }}
-            </Button>
-            <Button v-else-if="freeable.count" :loading="freeing" @click="freeUp">{{
-              __('Free up {0}', [formatBytes(freeable.bytes)])
-            }}</Button>
-            <span v-else class="text-base text-ink-gray-6">{{
-              __('Nothing to free up.')
-            }}</span>
-            <span v-if="freeable?.count" class="text-base text-ink-gray-6">{{
-              freeable.count === 1 ? __('1 item') : __('{0} items', [freeable.count])
-            }}</span>
-          </div>
-        </div>
         <div v-if="status.enabled" class="break-words text-sm text-ink-gray-5">
           {{ __('Backing up to {0} · {1}', [status.user, hostOf(status.site)]) }}
         </div>
@@ -118,12 +87,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import {
   Button,
   ErrorMessage,
-  toast,
   Progress,
   SettingsBody,
   SettingsHeader,
@@ -131,24 +99,14 @@ import {
   Switch,
 } from 'frappe-ui'
 import dayjs from 'dayjs'
-import { useRouter } from 'vue-router'
 
-import { type BackupStatus, canBackUp, photosBackup, startBackup, waitingFor } from '../../native/backup'
+import { type BackupStatus, canBackUp, photosBackup, startBackup, useBackupStatus, waitingFor } from '../../native/backup'
 import { nativePlatform } from '../../native/platform'
-import { formatBytes } from '../../format'
+import { useRouter } from 'vue-router'
+import { requestUnlock, unlockBackup } from '../../vault/session'
 import { settings } from '../../data/dialogs'
 
-const router = useRouter()
-
-const status = ref<BackupStatus | null>(null)
-let stop: (() => void) | undefined
-
-photosBackup().then(async ({ plugin }) => {
-  status.value = await plugin.getStatus()
-  const handle = await plugin.addListener('status', (next) => (status.value = next))
-  stop = () => handle.remove()
-})
-onBeforeUnmount(() => stop?.())
+const status = useBackupStatus()
 
 useEventListener(document, 'visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return
@@ -217,6 +175,7 @@ const summary = computed(() => {
 
 async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos'>>) {
   const { plugin } = await photosBackup()
+  if (options.enabled && !(await unlockBackup())) return
   if (options.enabled && status.value?.permission === 'prompt') {
     status.value = await plugin.requestPermission()
     if (!canBackUp(status.value)) return
@@ -225,7 +184,7 @@ async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 
 }
 
 async function allow() {
-  status.value = await startBackup()
+  if (await unlockBackup()) status.value = await startBackup()
 }
 
 async function openSettings() {
@@ -238,47 +197,15 @@ const errorText = (error: string) =>
   /failed to connect|unable to resolve|timeout|timed out|unreachable/i.test(error)
     ? __("Can't reach {0} right now. Backup tries again by itself.", [hostOf(status.value?.site ?? '')])
     : error
-const checking = ref(false)
-const freeing = ref(false)
-const freeable = ref<{ count: number; bytes: number } | null>(null)
-watch(
-  () => status.value?.backedUp,
-  () => (freeable.value = null),
-)
-
-async function check() {
-  checking.value = true
-  try {
-    const { plugin } = await photosBackup()
-    freeable.value = await plugin.findFreeable()
-  } catch (error) {
-    toast.error((error as Error).message)
-  } finally {
-    checking.value = false
-  }
-}
-
-async function freeUp() {
-  const { plugin } = await photosBackup()
-  freeing.value = true
-  try {
-    const freed = await plugin.freeUpSpace()
-    if (!freed.count) return
-    toast.success(__('Freed up {0} on this phone', [formatBytes(freed.bytes)]))
-    freeable.value = null
-  } catch (error) {
-    toast.error((error as Error).message)
-  } finally {
-    freeing.value = false
-  }
-}
-
+const router = useRouter()
 function seePhotos() {
   settings.open = false
-  router.replace({ name: 'photos-home' })
+  router.push({ name: 'photos-home' })
+  void requestUnlock()
 }
 
 async function runNow() {
+  if (!(await unlockBackup())) return
   const { plugin } = await photosBackup()
   await plugin.runNow()
 }

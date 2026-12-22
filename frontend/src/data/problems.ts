@@ -1,3 +1,4 @@
+import { unlocked, visible as vaultVisible } from '../vault/session'
 import { reactive } from 'vue'
 import { toast } from 'frappe-ui'
 
@@ -14,14 +15,19 @@ export const problemReport = reactive({
 })
 
 export function recordError(text: unknown) {
-  if (!text) return
+  if (!text || unlocked.value || vaultVisible.value) return
   recentErrors.push(`${new Date().toISOString()} ${window.location.pathname} ${String(text).slice(0, 500)}`)
   if (recentErrors.length > KEEP_ERRORS) recentErrors.shift()
 }
 
 export async function reportProblem() {
-  problemReport.page = window.location.pathname + window.location.search
+  if (vaultVisible.value) return
+  problemReport.page = window.location.pathname
   problemReport.screenshot = null
+  if (unlocked.value) {
+    problemReport.open = true
+    return
+  }
   if (import.meta.env.VITE_NATIVE) {
     problemReport.screenshot = await captureNative().catch(screenshotFailed)
     problemReport.open = true
