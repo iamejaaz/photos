@@ -39,6 +39,19 @@ public class VaultTrustTest {
         }
     }
 
+    @Test public void changingModeCannotDowngradeOrReinterpretARecord() throws Exception {
+        String automatic = VaultTrust.binding(SCOPE, false);
+        String biometric = VaultTrust.binding(SCOPE, true);
+        assertEquals(SCOPE, biometric);
+        byte[] key = new byte[32];
+        byte[] locked = VaultTrust.seal(cipher, biometric, key);
+        assertThrows(GeneralSecurityException.class, () -> unlock(automatic, locked));
+        cipher.init(Cipher.ENCRYPT_MODE, wrapping);
+        byte[] saved = VaultTrust.seal(cipher, automatic, key);
+        assertArrayEquals(key, unlock(automatic, saved));
+        assertThrows(GeneralSecurityException.class, () -> unlock(biometric, saved));
+    }
+
     @Test public void rejectsInvalidSizesAndScopes() {
         assertThrows(IllegalArgumentException.class, () -> VaultTrust.seal(cipher, SCOPE, new byte[31]));
         assertThrows(IllegalArgumentException.class, () -> VaultTrust.parameters(new byte[59]));

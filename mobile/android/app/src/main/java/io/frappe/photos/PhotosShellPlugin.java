@@ -85,10 +85,13 @@ public class PhotosShellPlugin extends Plugin {
         try {
             VaultTrust vault = new VaultTrust(getContext(), call.getString("scope"));
             result.put("available", VaultTrust.available(getContext()));
-            result.put("saved", vault.saved());
+            boolean saved = vault.saved();
+            result.put("saved", saved);
+            result.put("biometric", saved && vault.biometric());
         } catch (Exception e) {
             result.put("available", false);
             result.put("saved", false);
+            result.put("biometric", false);
         }
         call.resolve(result);
     }
@@ -128,12 +131,25 @@ public class PhotosShellPlugin extends Plugin {
 
     private void authenticateVault(PluginCall call, boolean saving) {
         try {
-            if (!VaultTrust.available(getContext())) throw new IllegalStateException();
-            VaultTrust vault = new VaultTrust(getContext(), call.getString("scope"));
-            prompt(call, vault, vault.prepare(saving), saving);
+            if (pendingPrompt != null) throw new IllegalStateException();
+            VaultTrust vault = new VaultTrust(getContext(), call.getString("scope"),
+                saving ? call.getBoolean("biometric", true) : null);
+            if (vault.biometric()) {
+                if (!VaultTrust.available(getContext())) throw new IllegalStateException();
+                prompt(call, vault, vault.prepare(saving), saving);
+            } else {
+                completeVault(call, vault, vault.prepare(saving), saving);
+            }
         } catch (Exception e) {
-            call.reject("Biometric unlock unavailable");
+            call.reject("Photos unlock unavailable");
         }
+    }
+
+    private void completeVault(PluginCall call, VaultTrust vault, Cipher cipher, boolean saving) throws Exception {
+        JSObject data = new JSObject();
+        if (saving) vault.save(cipher, call.getString("key"));
+        else data.put("key", vault.unlock(cipher));
+        call.resolve(data);
     }
 
     // AndroidX shares one prompt callback per activity. Serialize all prompts on the bridge thread.
@@ -160,17 +176,16 @@ public class PhotosShellPlugin extends Plugin {
                     return;
                 }
                 try {
-                    JSObject data = new JSObject();
                     if (vault == null) {
+                        JSObject data = new JSObject();
                         data.put("confirmed", true);
+                        call.resolve(data);
                     } else {
                         if (result.getCryptoObject() == null || result.getCryptoObject().getCipher() != cipher) {
                             throw new IllegalStateException();
                         }
-                        if (saving) vault.save(cipher, call.getString("key"));
-                        else data.put("key", vault.unlock(cipher));
+                        completeVault(call, vault, cipher, saving);
                     }
-                    call.resolve(data);
                 } catch (Exception e) {
                     call.reject("Could not access Photos key");
                 }

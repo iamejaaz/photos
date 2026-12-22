@@ -9,6 +9,7 @@ import LucideMailWarning from '~icons/lucide/mail-warning'
 import LucideKeyRound from '~icons/lucide/key-round'
 import LucideMessageSquareWarning from '~icons/lucide/message-square-warning'
 
+import { android } from '../../vault/trust'
 import { getSessionUser } from '@/boot/session'
 import { settings, useGoogleSetupNeeded } from '../../data/dialogs'
 
@@ -26,6 +27,7 @@ const panel = (load: () => Promise<{ default: Component }>) => defineAsyncCompon
 const native = Boolean(import.meta.env.VITE_NATIVE)
 
 const PANELS: Record<string, Component> = {
+  security: panel(() => import('./SecurityPanel.vue')),
   backup: panel(() => import('./BackupPanel.vue')),
   memories: panel(() => import('./MemoriesPanel.vue')),
   import: panel(() => import('./ImportPanel.vue')),
@@ -45,6 +47,14 @@ const allSections = (): SettingsSection[] => [
     description: __('Back up photos with encryption'),
     icon: LucideCloudUpload,
     panel: PANELS.backup,
+  },
+  {
+    key: 'security',
+    group: 'phone',
+    label: __('Security'),
+    description: __('Biometric unlock'),
+    icon: LucideShield,
+    panel: PANELS.security,
   },
   {
     key: 'memories',
@@ -117,6 +127,7 @@ export function useSettingsSections() {
   const ready = computed(() => Boolean(settings.data) && (!settings.data?.can_manage || google.checked.value))
   const sections = computed(() =>
     allSections().filter(({ key, group }) => {
+      if (key === 'security') return android
       if (key === 'backup') return native
       if (key === 'data') return (getSessionUser() ?? 'Administrator') !== 'Administrator'
       if (group === 'admin' && !settings.data?.can_manage) return false
