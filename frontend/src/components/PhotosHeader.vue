@@ -8,20 +8,8 @@
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
       </div>
       <div v-if="!phone" class="flex items-center gap-1">
-        <Tooltip v-for="action in inlineActions" :key="action.label" :text="action.label" :disabled="labelled">
+        <Tooltip v-for="action in inlineActions" :key="action.label" :text="action.label">
           <Button
-            v-if="labelled"
-            variant="ghost"
-            size="md"
-            :loading="busy === action.label"
-            :disabled="busy !== null"
-            @click="run(action)"
-          >
-            <template #prefix><component :is="action.icon" class="size-4" /></template>
-            {{ action.label }}
-          </Button>
-          <Button
-            v-else
             variant="ghost"
             size="md"
             :aria-label="action.label"
@@ -314,6 +302,7 @@ const selectionActions = computed<Action[]>(() => {
   const addToAlbum: Action = {
     label: __('Add to album'),
     icon: LucideImagePlus,
+    more: !phone.value,
     keepSelection: true,
     run: (names) => pickAlbumFor(names),
   }
@@ -327,6 +316,7 @@ const selectionActions = computed<Action[]>(() => {
   const favourite: Action = {
     label: __('Favourite'),
     icon: LucideStar,
+    more: !phone.value,
     run: () => toggleFavourite(selected(), undefined, true),
   }
   const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
@@ -480,17 +470,12 @@ const selectionActions = computed<Action[]>(() => {
 const actions = computed(() =>
   selectionActions.value.filter((action) => !action.requiresPlaintext || enrolled.value === false),
 )
-const overflow = computed(() => actions.value.filter((action) => action.more))
-const inlineActions = computed(() =>
-  overflow.value.length > 1 ? actions.value.filter((action) => !action.more) : actions.value,
-)
+const inlineActions = computed(() => actions.value.filter((action) => !action.more))
 const moreActions = computed(() =>
-  overflow.value.length > 1
-    ? overflow.value.map((action) => ({ label: action.label, icon: action.icon, onClick: () => run(action) }))
-    : [],
+  actions.value
+    .filter((action) => action.more)
+    .map((action) => ({ label: action.label, icon: action.icon, onClick: () => run(action) })),
 )
-const wide = useMediaQuery('(min-width: 1280px)')
-const labelled = computed(() => wide.value || inlineActions.value.length <= 3)
 
 const busy = ref<string | null>(null)
 const phone = useMediaQuery('(max-width: 639px)')

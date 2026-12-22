@@ -3,6 +3,7 @@ import { secureOrigin } from './vault/transport'
 
 async function start() {
   if (import.meta.env.VITE_NATIVE) {
+    void import('./native/splash').then(({ showSplash }) => showSplash())
     ;(await import('./native/http')).installFetch()
     window.__ = (await import('@/boot/translation')).translate
     const { startNative } = await import('./native/boot')
