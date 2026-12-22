@@ -97,6 +97,12 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
       return msg(packet ?? null)
     }
     if (p.endsWith('vault.status')) return msg({ user, envelope })
+    if (p.endsWith('album_keys.register')) return msg(req.postDataJSON())
+    if (p.endsWith('vault.rewrap')) {
+      assert.equal(req.postDataJSON().previous, envelope)
+      envelope = req.postDataJSON().envelope
+      return msg(true)
+    }
     if (p.endsWith('vault.create')) {
       envelope = req.postDataJSON().envelope
       return msg(user)
@@ -125,6 +131,9 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   }
   await page.goto(site + '/photos/')
   const dialog = page.locator('dialog[open]')
+  const password = crypto.randomUUID()
+  await dialog.locator('input[type=password]').fill(password)
+  await dialog.getByText('Save password', {exact:true}).click()
   await page.getByLabel('Lock photos', { exact: true }).waitFor()
   await page.getByText('Review security', { exact: true }).click()
   await page.getByText('Show recovery code', { exact: true }).click()
@@ -154,7 +163,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   await page.reload()
   page.once('dialog', (prompt) => prompt.accept())
   await lock.click()
-  await dialog.locator('input[type=password]').fill(code)
+  await dialog.locator('input[type=password]').fill(password)
   await dialog.getByText('Unlock', { exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
   await page.getByAltText('Legacy.jpg').first().click()
@@ -178,11 +187,14 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   const other = await device()
   await other.goto(site + '/photos/')
   const unlock = other.locator('dialog[open]')
+  await unlock.getByText('Use recovery key', {exact:true}).click()
   for (const attempt of [temporary, crypto.randomUUID().replaceAll('-', '') + 'abcdefghijk', code]) {
     await unlock.locator('input[type=password]').fill(attempt)
     await unlock.getByText('Unlock', { exact: true }).click()
     if (attempt !== code) await unlock.getByRole('alert').waitFor()
   }
+  await unlock.locator('input[type=password]').fill(crypto.randomUUID())
+  await unlock.getByText('Save password', {exact:true}).click()
   await other.getByAltText('Legacy-edited.jpg').first().click()
   assert.deepEqual(await original(other.locator('img[alt="Legacy-edited.jpg"][src^="blob:"]')), digest)
   await other.close()

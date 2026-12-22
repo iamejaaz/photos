@@ -10,20 +10,38 @@ const call = <T>(name: string, data: object) => privateCall<T>('photos.api.album
 const epochId = () => crypto.randomUUID().replaceAll('-', '')
 export const albumContext = (epoch: string, node: string) => 'album-file:' + epoch + ':' + node
 
-async function identity(master: VaultKey) {
+type Identity = { public_key: string; private_key: string }
+const identities = new WeakMap<VaultKey, Identity>()
+
+export async function registerSharing(master: VaultKey) {
   const s = await sodium()
-  const seed = s.crypto_auth_hmacsha256('PHS1:album-identity', requireKey(master))
+  const pair = s.crypto_box_keypair()
   try {
-    return s.crypto_box_seed_keypair(seed)
+    const public_key = base64(pair.publicKey)
+    const private_key = base64(seal(s, requireKey(master), pair.privateKey, 'identity:' + public_key))
+    if (currentKey() !== master) throw new Error()
+    const saved = await call<Identity>('register', { public_key, private_key })
+    if (currentKey() !== master) throw new Error()
+    const secret = open(s, requireKey(master), decode(saved.private_key, 72), 'identity:' + saved.public_key)
+    try {
+      if (!s.memcmp(s.crypto_scalarmult_base(secret), decode(saved.public_key, 32))) throw new Error()
+      identities.set(master, saved)
+    } finally {
+      secret.fill(0)
+    }
   } finally {
-    seed.fill(0)
+    pair.privateKey.fill(0)
   }
 }
 
-export async function registerSharing(master: VaultKey) {
-  const pair = await identity(master)
-  pair.privateKey.fill(0)
-  if (currentKey() === master) await call('register', { public_key: base64(pair.publicKey) })
+async function identity(master: VaultKey) {
+  if (!identities.has(master)) await registerSharing(master)
+  const saved = identities.get(master)!
+  const s = await sodium()
+  return {
+    publicKey: decode(saved.public_key, 32),
+    privateKey: open(s, requireKey(master), decode(saved.private_key, 72), 'identity:' + saved.public_key),
+  }
 }
 
 async function ownerKey(master: VaultKey, epoch: string) {

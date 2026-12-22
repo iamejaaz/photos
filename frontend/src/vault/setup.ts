@@ -4,7 +4,7 @@ import { vaultCall, vaultStatus } from './session'
 
 // Keep only the encrypted envelope in the checkpoint. If create commits but
 // its reply is lost, the next status request finds the matching device key.
-export async function enroll(site: string, user: string, current: () => boolean) {
+export async function enroll(site: string, user: string, current: () => boolean, password: string) {
   const checkpoint = 'photos.pending:' + JSON.stringify([site, user])
   const run = async () => {
     const account = await vaultStatus()
@@ -14,7 +14,7 @@ export async function enroll(site: string, user: string, current: () => boolean)
     if (!envelope) {
       // Never replace the last trusted key on a stale or missing server record.
       if (hasDeviceKey(site)) throw new Error()
-      const created = await createVault()
+      const created = await createVault(password)
       try {
         envelope = created.envelope
         const scope = await trustScope(site, user, envelope)

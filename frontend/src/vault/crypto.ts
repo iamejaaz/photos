@@ -146,6 +146,18 @@ export async function createVault(passphrase?: string) {
   }
 }
 
+export async function changePassword(master: VaultKey, previous: string, password: string) {
+  if (password.trim().length < 12) throw new Error('Use at least 12 characters')
+  const salt = random(16)
+  const s = await sodium()
+  const key = await passwordKey(password, salt)
+  try {
+    return JSON.stringify({ ...JSON.parse(previous), salt: base64(salt), pass: base64(seal(s, key, requireKey(master), 'pass')) })
+  } finally {
+    key.fill(0)
+  }
+}
+
 export async function unlockVault(envelope: string, secret: string, recovery = false) {
   const data = JSON.parse(envelope)
   if (data.v !== 3) throw new Error('Unsupported vault version')

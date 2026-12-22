@@ -19,7 +19,7 @@ test('only an invited device or complete public link can read an album, includin
     privateCall: async (method, data) => {
       for (const key of [owner, viewer, other]) assert.ok(!JSON.stringify(data).includes(api.base64(key)))
       switch (method.split('.').pop()) {
-        case 'register': recipient = data.public_key; return recipient
+        case 'register': if (master === viewer) recipient = data.public_key; return data
         case 'lookup': return recipient
         case 'create': assert.notEqual(data.title, 'album'); state = { ...data, public: false, recipients: {} }; return 'album-id'
         case 'owner_state': return structuredClone(state)

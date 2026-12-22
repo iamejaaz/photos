@@ -84,13 +84,17 @@ def restrict(album, doc, user, access):
 
 
 @frappe.whitelist(methods=["POST"])
-def register(public_key: str):
+def register(public_key: str, private_key: str):
     user = vault._user()
-    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "sharing_key"], as_dict=True, for_update=True)
-    _check(row and (not row.sharing_key or row.sharing_key == public_key))
+    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "sharing_key", "private_key"],
+                              as_dict=True, for_update=True)
+    _check(row)
     if not row.sharing_key:
-        frappe.db.set_value("Photo Vault", row.name, "sharing_key", _packet(public_key, 32))
-    return public_key
+        row.sharing_key = _packet(public_key, 32)
+        row.private_key = _packet(private_key, 72)
+        frappe.db.set_value("Photo Vault", row.name, {"sharing_key": row.sharing_key, "private_key": row.private_key})
+    _check(row.private_key)
+    return {"public_key": row.sharing_key, "private_key": row.private_key}
 
 
 @frappe.whitelist(methods=["POST"])

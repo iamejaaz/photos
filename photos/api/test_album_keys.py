@@ -25,7 +25,7 @@ class TestAlbumKeys(IntegrationTestCase):
         ensure_user(self.friend)
         frappe.set_user(self.friend)
         library.TestEncryptedLibrary.enroll(self)
-        keys.register(packet(32))
+        keys.register(packet(32), packet(72))
         self.owner = f"owner-{frappe.generate_hash(length=12).lower()}@example.com"
         ensure_user(self.owner)
         frappe.set_user(self.owner)

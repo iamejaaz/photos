@@ -148,6 +148,19 @@ def create(envelope: str, user: str):
 
 
 @frappe.whitelist(methods=["POST"])
+def rewrap(user: str, previous: str, envelope: str):
+    if user != _user() or len(envelope) > 512 or not _valid(envelope):
+        raise frappe.PermissionError
+    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "envelope"], as_dict=True, for_update=True)
+    if not row or row.envelope not in (previous, envelope):
+        raise frappe.PermissionError
+    if json.loads(row.envelope)["recovery"] != json.loads(envelope)["recovery"]:
+        raise frappe.PermissionError
+    frappe.db.set_value("Photo Vault", row.name, "envelope", envelope)
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
 def missing(names: list[str] | str):
     names = json.loads(names) if isinstance(names, str) else names
     if len(names) > 2000 or not all(isinstance(name, str) and TITLE.fullmatch(name) for name in names):
