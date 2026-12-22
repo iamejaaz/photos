@@ -9,7 +9,17 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   const engine = process.env.WEBKIT ? webkit : chromium
   const browser = await engine.launch({ executablePath: process.env.WEBKIT || process.env.CHROME })
   t.after(() => browser.close())
-  const site = 'https://example.com',
+  // WebKit can omit Blob bodies from intercepted requests. Read the actual upload.
+  const server = require('node:http').createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    packet = Buffer.concat(chunks)
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ data: { received: packet.length } }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const site = `http://127.0.0.1:${server.address().port}`,
     user = 'test@example.com'
   const source = {
     name: 'legacy',
@@ -80,10 +90,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
       copy.file_name = req.postDataJSON().filename
       return drive({ upload_id: 'abc', mode: 'chunked' })
     }
-    if (p.endsWith('/chunk')) {
-      packet = req.postDataBuffer()
-      return drive({ received: packet.length })
-    }
+    if (p.endsWith('/chunk')) return route.continue()
     if (p.endsWith('/finish')) {
       uploaded = true
       return drive({ name: copy.name, title: copy.file_name, parent_node: copy.folder, size: packet.length })

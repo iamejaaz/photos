@@ -75,8 +75,11 @@
           </div>
         </template>
       </PhotoGrid>
+      <div v-if="unlocked && handle.feed.loaded && handle.feed.hasNext" class="flex justify-center py-4">
+        <Button :loading="handle.feed.loading" @click="handle.loadMore()">{{ __('Load more photos') }}</Button>
+      </div>
     </div>
-    <DateScrubber />
+    <DateScrubber :key="Number(unlocked)" :local-rows="unlocked ? handle.feed.rows : undefined" />
   </div>
 </template>
 

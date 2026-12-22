@@ -1,5 +1,6 @@
 import { reactive, shallowRef } from "vue";
 import { type Photo, fetchPage } from "../resources/photos";
+import { captureOrder } from "../utils";
 import { errorText } from "../resources/drive";
 
 const PAGE_SIZE = 120;
@@ -53,6 +54,17 @@ export function createFeed(
     return request;
   }
 
+  function setRows(rows: Photo[], append = false) {
+    if (
+      method === "timeline" &&
+      (rows.some((row) => row.encrypted) ||
+        (append && feed.rows.some((row) => row.encrypted)))
+    ) {
+      feed.rows = captureOrder(append ? feed.rows.concat(rows) : rows);
+    } else if (append) feed.rows.push(...rows);
+    else feed.rows = rows;
+  }
+
   async function fetchMore(limit: number | undefined, started: number) {
     feed.loading = true;
     try {
@@ -68,7 +80,7 @@ export function createFeed(
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
       if (!feed.nextStart) feed.total = page.total;
-      feed.rows.push(...page.rows.filter((row) => !known.has(row.name)));
+      setRows(page.rows.filter((row) => !known.has(row.name)), true);
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
@@ -109,7 +121,7 @@ export function createFeed(
         controller.signal
       );
       if (started !== generation) return;
-      feed.rows = page.rows;
+      setRows(page.rows);
       feed.total = page.total;
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;

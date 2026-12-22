@@ -1144,13 +1144,16 @@ async function toggleArchive() {
 }
 
 async function go(step: number) {
-  const next = lightbox.index + step
-  if (next < 0) return
-  if (next >= rows.value.length) {
-    await feed.value?.loadMore()
-    if (next >= rows.value.length) return
+  if (lightbox.index + step >= rows.value.length) {
+    const current = photo.value?.name
+    const source = feed.value
+    await source?.loadMore()
+    // Capture-date sorting can move the current photo when a page arrives.
+    await nextTick()
+    if (!current || source !== feed.value || current !== photo.value?.name) return
   }
-  lightbox.index = next
+  const next = lightbox.index + step
+  if (next >= 0 && next < rows.value.length) lightbox.index = next
 }
 
 function openOriginal() {

@@ -35,6 +35,7 @@ function fixture(request, read, unlocked = true, enrolled = true) {
   const { createFeed } = load('data/feed', {
     vue,
     '../resources/photos': photos,
+    '../utils': load('utils', { dayjs: { default: require('dayjs') } }),
     '../resources/drive': { errorText: String },
   })
   return { ...media, handle: createFeed('timeline', { search: 'absent' }) }
@@ -137,8 +138,8 @@ test('private search combines media type, year, month and dates with local and l
     return result
   })
   for (const [search, expected] of [
-    ['videos 2025', ['video-sunset', 'legacy']],
-    ['sunset oct last year', ['video-sunset', 'photo-sunset', 'legacy']],
+    ['videos 2025', ['legacy', 'video-sunset']],
+    ['sunset oct last year', ['legacy', 'video-sunset', 'photo-sunset']],
     ['Ada Lovelace in Paris receipt', ['legacy']],
     ['videos 2024', []],
   ]) {
