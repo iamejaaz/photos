@@ -88,7 +88,13 @@ final class FixtureSession {
             precondition(VaultPhoto.validPreview(preview, size: 1) == (row["valid"] as! Bool), "Case \(index)")
         }
         let store = BackupStore()
-        let client = BackupClient(store: store)
+        for wifiOnly in [true, false] {
+            let session = PhotosTransport.makeSession(wifiOnly: wifiOnly)
+            precondition(session.configuration.allowsCellularAccess == !wifiOnly)
+            precondition(session.configuration.allowsExpensiveNetworkAccess == !wifiOnly)
+            session.invalidateAndCancel()
+        }
+        let client = BackupClient(store: store, wifiOnly: true)
         let fixture = store.fixture
         let source = URL(fileURLWithPath: "photo.png")
         let target = URL(fileURLWithPath: "backup.penc")

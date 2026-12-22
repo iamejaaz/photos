@@ -16,7 +16,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private let store = BackupStore.shared
     private let monitor = NWPathMonitor()
-    private var path: NWPath?
+    private var wifiAvailable: Bool?
+    private var runningWifiOnly = false
     private var task: Task<Void, Never>?
     private var watching = false
     private var changed: DispatchWorkItem?
@@ -30,8 +31,22 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     private override init() {
         super.init()
-        monitor.pathUpdateHandler = { [weak self] path in self?.path = path }
+        monitor.pathUpdateHandler = { [weak self] path in
+            self?.networkChanged(wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive)
+        }
         monitor.start(queue: .main)
+    }
+
+    private func networkChanged(wifiAvailable available: Bool) {
+        let previous = wifiAvailable
+        wifiAvailable = available
+        guard store.wifiOnly else { return }
+        if !available {
+            task?.cancel()
+        } else if previous == false && !backgrounded {
+            if task == nil { start() }
+            else if task?.isCancelled == true { changedWhileRunning = true }
+        }
     }
 
     func register() {
@@ -100,7 +115,15 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     @discardableResult
     func start(scheduled: Bool = false) -> Task<Void, Never>? {
         dispatchPrecondition(condition: .onQueue(.main))
-        if let task = task { return task }
+        let wifiOnly = store.wifiOnly
+        if let task = task {
+            // Recreate the session when the user changes its network policy.
+            if runningWifiOnly != wifiOnly {
+                changedWhileRunning = true
+                task.cancel()
+            }
+            return task
+        }
         guard scheduled || !backgrounded else { return nil }
         guard store.signedIn, store.enabled, permission == "granted" || permission == "partial" else { return nil }
         guard store.vaultKey != nil else {
@@ -111,18 +134,24 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             watching = true
             PHPhotoLibrary.shared().register(self)
         }
-        if store.wifiOnly, path?.isExpensive == true { return nil }
+
         if !scheduled { schedule() }
-        let run = Task {
-            await self.run()
-            await MainActor.run {
-                self.endExtension()
-                self.task = nil
-                self.onStatus?()
-                if self.changedWhileRunning {
-                    self.changedWhileRunning = false
-                    if !self.backgrounded { self.start() }
-                }
+        guard !wifiOnly || wifiAvailable != false else { return nil }
+        runningWifiOnly = wifiOnly
+        let run = Task { @MainActor in
+            // A cold scheduled launch can precede the monitor's first callback.
+            while wifiOnly && self.wifiAvailable == nil && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if !Task.isCancelled && (!wifiOnly || self.wifiAvailable == true) {
+                await self.run(wifiOnly: wifiOnly)
+            }
+            self.endExtension()
+            self.task = nil
+            self.onStatus?()
+            if self.changedWhileRunning {
+                self.changedWhileRunning = false
+                if !self.backgrounded { self.start() }
             }
         }
         task = run
@@ -151,8 +180,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
-    private func run() async {
-        let client = BackupClient(store: store)
+    private func run(wifiOnly: Bool) async {
+        let client = BackupClient(store: store, wifiOnly: wifiOnly)
         guard let vault = client.vault, client.active else { return }
         defer {
             if Task.isCancelled {

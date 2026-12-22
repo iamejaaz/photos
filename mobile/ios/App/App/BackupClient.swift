@@ -35,8 +35,10 @@ final class PhotosTransport: NSObject, URLSessionTaskDelegate {
         return base.host == url.host && base.port == url.port
     }
 
-    static func makeSession(queue: OperationQueue? = nil) -> URLSession {
+    static func makeSession(queue: OperationQueue? = nil, wifiOnly: Bool = false) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.allowsCellularAccess = !wifiOnly
+        configuration.allowsExpensiveNetworkAccess = !wifiOnly
         configuration.timeoutIntervalForRequest = 120
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -91,7 +93,7 @@ final class BackupClient {
         vault != nil && store.signedIn && store.enabled && store.site == site && store.user == user && store.generation == generation && PhotosTransport.validSite(site)
     }
 
-    init(store: BackupStore) {
+    init(store: BackupStore, wifiOnly: Bool) {
         store.accountLock.lock()
         defer { store.accountLock.unlock() }
         generation = store.generation
@@ -99,7 +101,7 @@ final class BackupClient {
         site = store.site
         user = store.user
         self.store = store
-        session = PhotosTransport.makeSession()
+        session = PhotosTransport.makeSession(wifiOnly: wifiOnly)
     }
 
     deinit { session.invalidateAndCancel() }
