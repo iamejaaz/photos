@@ -1,15 +1,34 @@
 import base64
 import io
 import json
+import secrets
 from unittest import TestCase
 from unittest.mock import patch
 
 import frappe
 
-from photos.api import vault
+from photos.api import device_link, vault
 
 
 class TestPhotoVault(TestCase):
+    def test_device_link_is_private_and_consumed_once(self):
+        link_id = secrets.token_hex(32)
+        packet = base64.b64encode(secrets.token_bytes(72)).decode()
+        with patch.object(device_link, "_user", return_value="owner"):
+            with self.assertRaises(frappe.PermissionError):
+                device_link.offer(link_id, "other", packet)
+            with self.assertRaises(frappe.ValidationError):
+                device_link.offer(link_id, "owner", "bad")
+            device_link.offer(link_id, "owner", packet)
+            self.assertTrue(0 < frappe.cache.ttl(device_link._slot(link_id, "owner")) <= 300)
+            with self.assertRaises(frappe.PermissionError):
+                device_link.claim(link_id, "other")
+            with patch.object(device_link, "_user", return_value="other"), self.assertRaises(frappe.ValidationError):
+                device_link.claim(link_id, "other")
+            self.assertEqual(device_link.claim(link_id, "owner"), packet)
+            with self.assertRaises(frappe.ValidationError):
+                device_link.claim(link_id, "owner")
+
     def test_wrapped_keys_only(self):
         envelope = {
             "v": 3,

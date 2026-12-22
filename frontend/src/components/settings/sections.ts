@@ -49,9 +49,9 @@ const allSections = (): SettingsSection[] => [
   },
   {
     key: 'security',
-    group: 'phone',
+    group: 'photos',
     label: __('Security'),
-    description: __('Biometric unlock'),
+    description: __('Linked devices and recovery'),
     icon: LucideShield,
     panel: PANELS.security,
   },
@@ -126,7 +126,7 @@ export function useSettingsSections() {
   const ready = computed(() => Boolean(settings.data) && (!settings.data?.can_manage || google.checked.value))
   const sections = computed(() =>
     allSections().filter(({ key, group }) => {
-      if (key === 'backup' || key === 'security') return native
+      if (key === 'backup') return native
       if (key === 'data') return (getSessionUser() ?? 'Administrator') !== 'Administrator'
       if (group === 'admin' && !settings.data?.can_manage) return false
       if (key === 'google') return google.needed.value

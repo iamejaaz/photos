@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { forgetDevice } from '../vault/trust'
+import { confirmForget, forgetDevice } from '../vault/trust'
 import { computed, ref, watch } from 'vue'
 import { Avatar, BottomSheet, Button, Dialog } from 'frappe-ui'
 import LucideLogOut from '~icons/lucide/log-out'
@@ -177,7 +177,7 @@ async function switchTo(account: Account) {
 async function remove() {
   const account = removing.value
   removing.value = null
-  if (!account) return
+  if (!account || !confirmForget(account.url)) return
   const [{ forgetAccount }, { signOut }] = await Promise.all([
     import('../native/sites'),
     import('../native/auth'),
@@ -203,6 +203,7 @@ function openPhotoSettings() {
 }
 
 async function signOut() {
+  if (!confirmForget()) return
   signingOut.value = true
   clearRecentSearches()
   if (native) {

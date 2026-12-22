@@ -70,12 +70,61 @@ function open(s: Sodium, key: VaultKey, packet: Uint8Array, context: string) {
   )
 }
 
+function recoveryBytes(s: Sodium, key: VaultKey) {
+  return s.crypto_auth_hmacsha256('PHS1:offline-recovery', requireKey(key))
+}
+
+// Earlier accounts used independent random codes. Never show a guessed replacement.
+export async function recoveryCode(key: VaultKey, envelope: string) {
+  const s = await sodium()
+  const code = recoveryBytes(s, key)
+  let check: VaultKey | undefined
+  try {
+    check = open(s, code, decode(JSON.parse(envelope).recovery, 72), 'recovery')
+    if (!s.memcmp(check, requireKey(key))) throw new Error()
+    return s.to_base64(code, s.base64_variants.URLSAFE_NO_PADDING)
+  } finally {
+    code.fill(0)
+    check?.fill(0)
+  }
+}
+
+// Only a lookup digest and an authenticated ciphertext ever reach the relay.
+// Bind both to the site, owner and exact envelope through the trust scope.
+async function linkSecret(scope: string, token?: string) {
+  const s = await sodium()
+  const secret = token === undefined ? random(16) : decode(token.replaceAll('-', '+').replaceAll('_', '/') + '==', 16)
+  const code = s.to_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)
+  const key = s.crypto_generichash(32, 'PHS1:link:' + scope, secret)
+  secret.fill(0)
+  return { s, code, key, id: s.crypto_generichash(32, 'PHS1:lookup', key, 'hex') }
+}
+
+export async function createLink(master: VaultKey, scope: string) {
+  const { s, key, id, code } = await linkSecret(scope)
+  try {
+    return { id, code, packet: base64(seal(s, key, requireKey(master), 'device:' + scope)) }
+  } finally {
+    key.fill(0)
+  }
+}
+
+export async function openLink(scope: string, code: string, claim: (id: string) => Promise<string>) {
+  const { s, key, id } = await linkSecret(scope, code)
+  try {
+    return open(s, key, decode(await claim(id), 72), 'device:' + scope)
+  } finally {
+    key.fill(0)
+  }
+}
+
 export async function createVault(passphrase?: string) {
   if (passphrase !== undefined && passphrase.trim().length < 12) throw new Error('Use at least 12 characters')
   const salt = random(16)
   const s = await sodium()
   const key = random(32)
-  const code = random(32)
+  // Domain-separated so an unlocked device can reproduce its optional offline code.
+  const code = recoveryBytes(s, key)
   const recovery = s.to_base64(code, s.base64_variants.URLSAFE_NO_PADDING)
   // Keep both v3 unlock paths usable in older clients without a second password.
   let pass: VaultKey | undefined
