@@ -47,7 +47,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Frappe Photos uses the camera to take a selfie and find the photos you are in.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Frappe Photos uses Face ID to unlock your hidden photos.</string>
+	<string>Frappe Photos uses Face ID to unlock your photo library and hidden photos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Frappe Photos saves the photos you download to this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

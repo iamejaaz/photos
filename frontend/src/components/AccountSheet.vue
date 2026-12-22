@@ -118,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import { forgetDevice } from '../vault/trust'
 import { computed, ref, watch } from 'vue'
 import { Avatar, BottomSheet, Button, Dialog } from 'frappe-ui'
 import LucideLogOut from '~icons/lucide/log-out'
@@ -208,6 +209,7 @@ async function signOut() {
     const { signOutOfThisSite } = await import('../native/account')
     return signOutOfThisSite()
   }
+  await forgetDevice()
   await useSessionStore().logout.submit()
   window.location.href = `/login?redirect-to=${encodeURIComponent('/photos')}`
 }

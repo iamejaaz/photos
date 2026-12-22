@@ -27,7 +27,7 @@ export function base64(data: ArrayBuffer | Uint8Array) {
   return result
 }
 
-function decode(value: string, length: number) {
+export function decode(value: string, length: number) {
   const bytes = Uint8Array.from(atob(value), (c) => c.charCodeAt(0))
   if (bytes.length !== length || base64(bytes.buffer) !== value) throw new Error('Invalid vault data')
   return bytes
@@ -70,22 +70,29 @@ function open(s: Sodium, key: VaultKey, packet: Uint8Array, context: string) {
   )
 }
 
-export async function createVault(passphrase: string) {
-  if (passphrase.trim().length < 12) throw new Error('Use at least 12 characters')
+export async function createVault(passphrase?: string) {
+  if (passphrase !== undefined && passphrase.trim().length < 12) throw new Error('Use at least 12 characters')
   const salt = random(16)
-  const [s, pass] = await Promise.all([sodium(), passwordKey(passphrase, salt)])
+  const s = await sodium()
   const key = random(32)
   const code = random(32)
+  const recovery = s.to_base64(code, s.base64_variants.URLSAFE_NO_PADDING)
+  // Keep both v3 unlock paths usable in older clients without a second password.
+  let pass: VaultKey | undefined
   try {
+    pass = await passwordKey(passphrase ?? recovery, salt)
     const envelope = JSON.stringify({
       v: 3,
       salt: base64(salt.buffer),
       pass: base64(seal(s, pass, key, 'pass').buffer),
       recovery: base64(seal(s, code, key, 'recovery').buffer),
     })
-    return { key, envelope, recovery: s.to_base64(code, s.base64_variants.URLSAFE_NO_PADDING) }
+    return { key, envelope, recovery }
+  } catch (error) {
+    key.fill(0)
+    throw error
   } finally {
-    pass.fill(0)
+    pass?.fill(0)
     code.fill(0)
   }
 }

@@ -49,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+import { forgetDevice } from '../vault/trust'
 import { type Component, computed, ref, watch } from 'vue'
 import { reportProblem } from '../data/problems'
 import { useRoute } from 'vue-router'
@@ -153,7 +154,8 @@ const menuItems = computed(() => [
       {
         label: __('Sign out'),
         icon: 'lucide-log-out',
-        onClick: () => {
+        onClick: async () => {
+          await forgetDevice()
           clearRecentSearches()
           useSessionStore().logout.submit()
         },
