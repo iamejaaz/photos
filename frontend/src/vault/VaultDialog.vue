@@ -43,12 +43,12 @@
             <input v-model="secret" type="password" autocomplete="off" required minlength="12" />
           </label>
         </template>
-        <label v-if="!android && available && (!saved || error)" class="flex items-start gap-2 text-base">
+        <label v-if="!native && available && (!saved || error)" class="flex items-start gap-2 text-base">
           <input v-model="trust" type="checkbox" :disabled="busy" />
-          {{ native ? __('Use biometrics to unlock Photos on this device') : __('Trust this browser. Anyone using this signed-in browser can open your photos.') }}
+          {{ __('Trust this browser. Anyone using this signed-in browser can open your photos.') }}
         </label>
-        <p v-if="android && !saved" class="text-p-base text-ink-gray-6">
-          {{ __('This phone will remember your key while signed in. You can require biometrics in Settings → Security.') }}
+        <p v-if="native && !saved" class="text-p-base text-ink-gray-6">
+          {{ __('This device will remember your key while signed in. You can require biometrics in Settings → Security.') }}
         </p>
         <Button type="submit" variant="solid" :disabled="!!pending && !confirmed" :loading="busy">
           {{ pending ? __('Continue') : __('Unlock') }}
@@ -67,7 +67,7 @@ import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
 import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked, vaultCall } from './session'
 import { createVault, unlockVault, type VaultKey } from './crypto'
-import { android, remember, restore, trustScope, trustStatus } from './trust'
+import { remember, restore, trustScope, trustStatus } from './trust'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
@@ -142,7 +142,7 @@ async function submit() {
       const stored = await vaultStatus()
       if (user !== status.user || user !== stored.user || stored.envelope !== envelope) throw new Error()
       pending.value = undefined
-      await ready(key, android ? !saved.value : trust.value)
+      await ready(key, native ? !saved.value : trust.value)
     } else if (status.envelope) {
       const input = secret.value
       const pass = () => unlockVault(status.envelope!, input)
@@ -150,7 +150,7 @@ async function submit() {
         ? await unlockVault(status.envelope, input, true).catch(pass)
         : await pass()
       secret.value = ''
-      await ready(key, android ? !saved.value : trust.value)
+      await ready(key, native ? !saved.value : trust.value)
     }
   } catch {
     error.value = pending.value

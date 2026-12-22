@@ -1,11 +1,9 @@
 import { createStore, del, get, set } from 'idb-keyval'
-import { nativePlatform } from '../native/platform'
 import { photosShell } from '../native/shell'
 import { siteOrigin } from '../native/site'
 import { base64, decode, type VaultKey } from './crypto'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
-export const android = native && nativePlatform() === 'android'
 const marker = (site: string) => 'photos.trust:' + site
 const store = createStore('photos-trust', 'keys')
 const utf8 = new TextEncoder()
@@ -23,7 +21,7 @@ export async function trustStatus(scope: string) {
     const status = await (await photosShell()).plugin.vaultTrustStatus({ scope })
     return {
       available: status.available,
-      saved: saved && status.saved && (android || status.available),
+      saved: saved && status.saved,
       biometric: status.biometric ?? true,
     }
   } catch {
@@ -39,7 +37,7 @@ async function remove(scope: string) {
 // Manual lock keeps an existing biometric gate. Logout always forgets the key.
 export async function lockDevice() {
   try {
-    const scope = android && localStorage.getItem(marker(siteOrigin()))
+    const scope = native && localStorage.getItem(marker(siteOrigin()))
     if (scope && (await trustStatus(scope)).biometric) return
   } catch {
     // Lock even if storage is unavailable.
@@ -58,14 +56,14 @@ export async function forgetDevice(site = siteOrigin()) {
 }
 
 export async function remember(site: string, scope: string, key: VaultKey, current: () => boolean) {
-  // A missing or invalidated Keystore key must not silently drop a biometric requirement.
-  if (android && localStorage.getItem(marker(site)) === scope) throw new Error()
+  // A missing or invalidated device key must not silently drop a biometric requirement.
+  if (native && localStorage.getItem(marker(site)) === scope) throw new Error()
   await forgetDevice(site)
   if (!current()) throw new Error()
   localStorage.setItem(marker(site), scope)
   try {
     if (native) {
-      await (await photosShell()).plugin.saveVaultKey({ scope, key: base64(key), biometric: !android })
+      await (await photosShell()).plugin.saveVaultKey({ scope, key: base64(key), biometric: false })
     } else {
       const wrap = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
       const iv = crypto.getRandomValues(new Uint8Array(12))
@@ -100,7 +98,7 @@ export async function restore(site: string, scope: string) {
 export async function changeBiometrics(scope: string, key: VaultKey, biometric: boolean) {
   const site = siteOrigin()
   const { plugin } = await photosShell()
-  if (!android || localStorage.getItem(marker(site)) !== scope) throw new Error()
+  if (!native || localStorage.getItem(marker(site)) !== scope) throw new Error()
   if (!biometric) {
     const verified = await restore(site, scope)
     try {

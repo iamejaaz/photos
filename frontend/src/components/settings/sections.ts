@@ -9,7 +9,6 @@ import LucideMailWarning from '~icons/lucide/mail-warning'
 import LucideKeyRound from '~icons/lucide/key-round'
 import LucideMessageSquareWarning from '~icons/lucide/message-square-warning'
 
-import { android } from '../../vault/trust'
 import { getSessionUser } from '@/boot/session'
 import { settings, useGoogleSetupNeeded } from '../../data/dialogs'
 
@@ -127,8 +126,7 @@ export function useSettingsSections() {
   const ready = computed(() => Boolean(settings.data) && (!settings.data?.can_manage || google.checked.value))
   const sections = computed(() =>
     allSections().filter(({ key, group }) => {
-      if (key === 'security') return android
-      if (key === 'backup') return native
+      if (key === 'backup' || key === 'security') return native
       if (key === 'data') return (getSessionUser() ?? 'Administrator') !== 'Administrator'
       if (group === 'admin' && !settings.data?.can_manage) return false
       if (key === 'google') return google.needed.value

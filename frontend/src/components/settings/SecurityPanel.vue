@@ -9,7 +9,7 @@
     </SettingsRow>
     <p v-if="!unlocked" class="text-p-base text-ink-gray-6">{{ __('Unlock Photos first.') }}</p>
     <p v-else-if="!busy && !available" class="text-p-base text-ink-gray-6">
-      {{ __('Set up strong biometrics in Android settings and unlock Photos on this phone first.') }}
+      {{ __('Set up biometrics in your device settings and unlock Photos on this device first.') }}
     </p>
   </SettingsBody>
 </template>
