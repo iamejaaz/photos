@@ -2,7 +2,7 @@ import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
 import { base64, decryptBlob, decryptPreview, type Preview } from './crypto'
-import { type OpenAlbum, albumContext } from './albums'
+import { type OpenAlbum, albumContext, libraryWrap } from './albums'
 import type { FileWrap } from './crypto'
 import { privateFetch } from './transport'
 
@@ -111,7 +111,10 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       }
       try {
         if (!entry.meta) {
-          const packet = await (await readEncrypted('preview', row.name, signal, album)).arrayBuffer()
+          const response = await readEncrypted('preview', row.name, signal, album)
+          const packet = await response.arrayBuffer()
+          if (!album && response.headers.get('X-Photos-Keys'))
+            entry.wrap = await libraryWrap(key, row.name, response.headers.get('X-Photos-Keys'))
           const meta = await decryptPreview(key, entry.title, packet, entry.wrap)
           if (key !== mediaKey(album)) throw new Error()
           entry.digest = await fingerprint(packet)

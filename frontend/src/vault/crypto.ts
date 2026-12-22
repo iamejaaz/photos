@@ -397,7 +397,7 @@ async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, orig
     throw new Error('Invalid preview')
   const bytes = new Uint8Array(packet)
   const id = strictText.decode(bytes.subarray(0, 64))
-  if (!/^[a-f0-9]{64}$/.test(id) || (/^[a-f0-9]{64}\.penc$/.test(filename) && id + '.penc' !== filename))
+  if (!/^[a-f0-9]{64}$/.test(id) || (!wrap && /^[a-f0-9]{64}\.penc$/.test(filename) && id + '.penc' !== filename))
     throw new Error('Unexpected media identity')
   const s = await sodium()
   const fileKey = wrap
@@ -429,7 +429,7 @@ export async function decryptPreview(key: VaultKey, filename: string, packet: Ar
 export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Blob, wrap?: FileWrap): Promise<Blob> {
   const header = new DataView(await wholeFile.slice(0, 8).arrayBuffer())
   const length = header.getUint32(4)
-  if (header.getUint32(0) !== 0x50485331 || length > maxPreview) throw new Error('Invalid media header')
+  if ((header.getUint32(0) !== 0x50485331 && !(wrap && header.getUint32(0) === 0x50485332)) || length > maxPreview) throw new Error('Invalid media header')
   const packet = await wholeFile.slice(8, 8 + length).arrayBuffer()
   return (await unpack(key, filename, packet, wholeFile, wrap)).blob!
 }

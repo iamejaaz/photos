@@ -10,7 +10,8 @@
   "user",
   "envelope",
   "sharing_key",
-  "private_key"
+  "private_key",
+  "confirmed_key"
  ],
  "fields": [
   {
@@ -40,6 +41,15 @@
    "fieldname": "private_key",
    "fieldtype": "Small Text",
    "label": "Private Key",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "confirmed_key",
+   "label": "Confirmed Key",
+   "fieldtype": "Data",
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1,

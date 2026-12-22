@@ -300,3 +300,41 @@ class TestEncryptedLibrary(IntegrationTestCase):
             self.assertEqual(albums.album_upload_access(album, op)["user"], self.owner)
         with self.assertRaises(frappe.PermissionError):
             albums.album_upload_access(album, "unknown")
+
+    def test_library_cutover_preserves_access_and_rejects_missing_keys(self):
+        import base64
+        import hashlib
+        from io import BytesIO
+
+        from nacl.public import PrivateKey, SealedBox
+        from PIL import Image
+
+        from photos.api import album_keys
+        from photos.patches import encrypt_library as migration
+
+        image = BytesIO()
+        Image.new("RGB", (32, 32), "orange").save(image, "JPEG")
+        source = drive.store(self.folder, "test.jpg", image.getvalue())
+        frappe.get_doc({"doctype": "Photo Metadata", "file": source}).insert(ignore_permissions=True)
+        drive.set_favourite(source, True)
+        album = albums.create_album("Fixture", [source])
+        self.assertIsNone(migration._recipient(self.owner))
+        secret = PrivateKey.generate()
+        registered = album_keys.register(base64.b64encode(bytes(secret.public_key)).decode(),
+                                         base64.b64encode(bytes(72)).decode())
+        self.assertIsNone(migration._recipient(self.owner))
+        challenge = SealedBox(secret).decrypt(base64.b64decode(registered["challenge"]))
+        album_keys.confirm(hashlib.sha256(b"photos-confirm:" + challenge).hexdigest())
+        owner = migration._recipient(self.owner)
+        files, group = next(migration._groups(migration._sources(self.owner)))
+        self.assertEqual(group, {album})
+        self.assertEqual(migration._migrate(self.owner, files, group, owner, False), "eligible")
+        with patch.object(migration, "_store", side_effect=OSError()):
+            self.assertRaises(OSError, migration._migrate, self.owner, files, group, owner, True)
+        self.assertEqual(frappe.db.get_value(drive.NODE, source, "blob"), files[0].blob)
+        self.assertEqual(migration._migrate(self.owner, files, group, owner, True), "verified")
+        self.assertFalse(migration._sources(self.owner))
+        self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
+        self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
+        self.assertIn("X-Photos-Keys", vault.preview(source).headers)
+        self.assertRaises(ValueError, migration._migrate, self.owner, files, set(), owner, True)

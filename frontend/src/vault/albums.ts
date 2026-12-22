@@ -10,7 +10,7 @@ const call = <T>(name: string, data: object) => privateCall<T>('photos.api.album
 const epochId = () => crypto.randomUUID().replaceAll('-', '')
 export const albumContext = (epoch: string, node: string) => 'album-file:' + epoch + ':' + node
 
-type Identity = { public_key: string; private_key: string }
+type Identity = { public_key: string; private_key: string; challenge?: string }
 const identities = new WeakMap<VaultKey, Identity>()
 
 export async function registerSharing(master: VaultKey) {
@@ -25,6 +25,16 @@ export async function registerSharing(master: VaultKey) {
     const secret = open(s, requireKey(master), decode(saved.private_key, 72), 'identity:' + saved.public_key)
     try {
       if (!s.memcmp(s.crypto_scalarmult_base(secret), decode(saved.public_key, 32))) throw new Error()
+      if (saved.challenge) {
+        const challenge = s.crypto_box_seal_open(decode(saved.challenge, 80), decode(saved.public_key, 32), secret)
+        try {
+          const input = new Uint8Array([...new TextEncoder().encode('photos-confirm:'), ...challenge])
+          if (currentKey() !== master) throw new Error()
+          await call('confirm', { proof: s.crypto_hash_sha256(input, 'hex') })
+        } finally {
+          challenge.fill(0)
+        }
+      }
       identities.set(master, saved)
     } finally {
       secret.fill(0)
@@ -44,7 +54,37 @@ async function identity(master: VaultKey) {
   }
 }
 
+async function unseal(master: VaultKey, packet: string) {
+  const s = await sodium()
+  const pair = await identity(master)
+  try {
+    return s.crypto_box_seal_open(decode(packet, 80), pair.publicKey, pair.privateKey)
+  } finally {
+    pair.privateKey.fill(0)
+  }
+}
+
+export async function libraryWrap(master: VaultKey, node: string, header: string | null) {
+  if (!header) return
+  const s = await sodium()
+  const [collection, packet] = header.split('.')
+  const key = await unseal(master, collection)
+  try {
+    const context = 'library:' + node
+    const file = open(s, key, decode(packet, 72), context)
+    try {
+      if (currentKey() !== master) throw new Error()
+      return { packet: base64(seal(s, master, file, context)), context }
+    } finally {
+      file.fill(0)
+    }
+  } finally {
+    key.fill(0)
+  }
+}
+
 async function ownerKey(master: VaultKey, epoch: string) {
+  if (epoch.startsWith('m:')) return unseal(master, epoch.slice(2))
   if (!/^[a-f0-9]{32}$/.test(epoch)) throw new Error('Invalid album version')
   const s = await sodium()
   return s.crypto_auth_hmacsha256('PHS1:album:' + epoch, requireKey(master))
@@ -64,12 +104,7 @@ async function resolveKey(album: string, hash: string, access: Access) {
     key = await ownerKey(currentKey(), access.epoch)
   } else {
     if (!access.packet) throw new Error(__('Open the complete link from the album owner.'))
-    const pair = await identity(currentKey())
-    try {
-      key = s.crypto_box_seal_open(decode(access.packet, 80), pair.publicKey, pair.privateKey)
-    } finally {
-      pair.privateKey.fill(0)
-    }
+    key = await unseal(currentKey(), access.packet)
   }
   return { album, key: requireKey(key), epoch: access.epoch }
 }
@@ -136,7 +171,10 @@ async function wrapFiles(master: VaultKey, epoch: string, files: string[]) {
       if (!response.ok || currentKey() !== master) throw new Error(__('Cannot share this photo.'))
       const bytes = new Uint8Array(await response.arrayBuffer())
       const id = new TextDecoder().decode(bytes.subarray(0, 64))
-      const fileKey = open(s, requireKey(master), bytes.subarray(64, 136), 'key:' + id)
+      const wrap = await libraryWrap(master, node, response.headers.get('X-Photos-Keys'))
+      const fileKey = wrap
+        ? open(s, requireKey(master), decode(wrap.packet, 72), wrap.context)
+        : open(s, requireKey(master), bytes.subarray(64, 136), 'key:' + id)
       try {
         items[node] = base64(seal(s, key, fileKey, albumContext(epoch, node)))
       } finally {

@@ -8,6 +8,7 @@ requires-python = ">=3.14"
 readme = "README.md"
 dynamic = ["version"]
 dependencies = [
+    "PyNaCl>=1.6.0",
     "certifi>=2026.10.18",
     "onnxruntime>=1.20",
     "opencv-python-headless>=4.10",

@@ -1,0 +1,300 @@
+"""Run with bench execute photos.patches.encrypt_library.execute. Dry run by default."""
+
+import base64
+import hashlib
+import json
+import os
+from collections import Counter
+from io import BytesIO
+from tempfile import TemporaryFile
+from zoneinfo import ZoneInfo
+
+import frappe
+from frappe.storage import gc, get_driver, put_blob
+from nacl import bindings as sodium
+from nacl.public import PublicKey, SealedBox
+from suite.drive._core.nodes import update
+from suite.drive.framework import principals_for
+
+from photos import drive
+from photos.api import album_keys, vault
+from photos.utils import formats
+from photos.utils.cleanup import forget_blobs
+
+CHUNK = 4194304
+SUPPORTED = {
+    "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif", "image/avif",
+    "image/tiff", "image/bmp", "video/mp4", "video/quicktime", "video/webm", "video/x-matroska",
+}
+FINAL = sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL
+ALBUM = "Photo Album"
+ITEM = "Photo Album Item"
+
+
+def _b64(data):
+    return base64.b64encode(data).decode()
+
+
+def _seal(key, data, context):
+    nonce = os.urandom(24)
+    return nonce + sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(data, ("PHS1:" + context).encode(), nonce, key)
+
+
+def _recipient(user):
+    record = frappe.db.get_value("Photo Vault", {"user": user}, ["sharing_key", "private_key", "confirmed_key"], as_dict=True)
+    if not record or not record.sharing_key or not record.private_key:
+        return None
+    if record.confirmed_key != album_keys.fingerprint(record):
+        return None
+    return SealedBox(PublicKey(base64.b64decode(record.sharing_key, validate=True)))
+
+
+def _preview(row, path):
+    duration = 0
+    if row.mime.startswith("video/"):
+        import av
+
+        with av.open(str(path)) as media:
+            track = media.streams.video[0]
+            duration = float(track.duration * track.time_base) if track.duration else media.duration / av.time_base
+        image = formats.video_frame(path, 0)
+        if not image or duration <= 0:
+            raise ValueError("Missing video preview")
+    else:
+        image = formats.open_image(path, row.title)
+    with image:
+        width, height = image.size
+        image.thumbnail((512, 512))
+        thumb = BytesIO()
+        image.convert("RGB").save(thumb, "JPEG", quality=80)
+    taken = frappe.utils.get_datetime(row.taken).replace(tzinfo=ZoneInfo(frappe.utils.get_system_timezone()))
+    data = dict(name=row.title, size=row.size, mime=row.mime, width=width, height=height, duration=duration,
+                date=int(taken.timestamp() * 1000), thumb=_b64(thumb.getvalue()))
+    return json.dumps(data, separators=(",", ":")).encode()
+
+
+def _store(row, file_key):
+    identity = os.urandom(32).hex()
+    title = identity + ".penc"
+    with formats.source(row) as path, TemporaryFile() as out:
+        info = _preview(row, path)
+        preview = _seal(file_key, info, "preview:" + identity)
+        header = identity.encode() + bytes(72) + preview
+        if len(header) > vault.MAX_PREVIEW:
+            raise ValueError("Preview too large")
+        out.write(b"PHS2" + len(header).to_bytes(4, "big") + header)
+        state = sodium.crypto_secretstream_xchacha20poly1305_state()
+        out.write(sodium.crypto_secretstream_xchacha20poly1305_init_push(state, file_key))
+        with path.open("rb") as src:
+            while chunk := src.read(CHUNK):
+                tag = FINAL if src.tell() == row.size else 0
+                out.write(sodium.crypto_secretstream_xchacha20poly1305_push(state, chunk, tag=tag))
+        out.seek(0)
+        blob = put_blob(out, is_private=True, filename=title)
+    with get_driver(blob.driver).read(blob.key, is_private=True) as stream:
+        packet = vault._packet(stream, title, migrated=True)
+        decoded = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+            packet[160:], ("PHS1:preview:" + identity).encode(), packet[136:160], file_key
+        )
+        if decoded != info or packet != header:
+            raise ValueError("Preview verification failed")
+        pull = sodium.crypto_secretstream_xchacha20poly1305_state()
+        sodium.crypto_secretstream_xchacha20poly1305_init_pull(pull, stream.read(24), file_key)
+        digest = hashlib.sha256()
+        remaining = row.size
+        while remaining:
+            count = min(CHUNK, remaining)
+            clear, tag = sodium.crypto_secretstream_xchacha20poly1305_pull(pull, stream.read(count + 17))
+            remaining -= count
+            if len(clear) != count or tag != (0 if remaining else FINAL):
+                raise ValueError("Incomplete media")
+            digest.update(clear)
+        if stream.read(1) or digest.hexdigest() != frappe.db.get_value("File Blob", row.blob, "checksum"):
+            raise ValueError("Original verification failed")
+    return title, blob
+
+
+def _sources(user):
+    from photos.api.photos import Container, Metadata, Node, media_base, taken
+
+    return (media_base(shared=False, hidden=None, archived=None)
+            .where(Node.owner == user).where(Container.parent_node == Node.root)
+            .where(Container.title == drive.LIBRARY_FOLDER).where(Container.state == "Active")
+            .select(Node.name, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
+                    Metadata.live_video, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, taken.as_("taken"))
+            .run(as_dict=True))
+
+
+def _groups(rows):
+    by_file = {r.name: r for r in rows}
+    albums = {}
+    for item in frappe.get_all(ITEM, filters={"file": ["in", list(by_file)]}, fields=["file", "album"]):
+        albums.setdefault(item.file, set()).add(item.album)
+    members = {}
+    for file, names in albums.items():
+        for name in names:
+            members.setdefault(name, set()).add(file)
+    while by_file:
+        first, row = by_file.popitem()
+        files, group, todo = [row], set(), [first]
+        while todo:
+            for name in albums.get(todo.pop(), set()) - group:
+                group.add(name)
+                for file in members[name]:
+                    if file in by_file:
+                        files.append(by_file.pop(file))
+                        todo.append(file)
+        yield files, group
+
+
+def _albums(user, group, names):
+    plans = []
+    for name in sorted(group):
+        album = frappe.db.get_value(ALBUM, name, ["name", "node", "owner", "title", "encrypted", "auto_people",
+                                                  "is_link", "description"], as_dict=True, for_update=True)
+        if not album or album.owner != user or album.encrypted or album.auto_people not in ("", None, "[]") or album.description:
+            return None
+        items = frappe.db.get_values(ITEM, {"album": name}, ["name", "file"], as_dict=True, for_update=True)
+        if not items or any(item.file not in names for item in items):
+            return None
+        recipients = {}
+        for grant in frappe.db.get_values(drive.GRANT, {"node": album.node}, ["principal", "role"], as_dict=True, for_update=True):
+            if grant.principal.startswith("$") or grant.role != drive.READ:
+                return None
+            recipient = _recipient(grant.principal)
+            if not recipient:
+                return None
+            recipients[grant.principal] = recipient
+        plans.append((album, items, recipients))
+    return plans
+
+
+def _convert_album(plan, keys, owner):
+    album, items, recipients = plan
+    key = os.urandom(32)
+    epoch = "m:" + _b64(owner.encrypt(key))
+    for item in items:
+        blob, secret = keys[item.file]
+        wrapped = _seal(key, secret, "album-file:" + epoch + ":" + item.file)
+        frappe.db.set_value(ITEM, item.name, {"wrapped_blob": blob, "wrapped_key": _b64(wrapped)})
+    frappe.db.set_value(ALBUM, album.name, {
+        "encrypted": 1, "title": "Encrypted album", "key_epoch": epoch,
+        "key_title": _b64(_seal(key, album.title.encode(), "album-title:" + epoch)),
+        "key_grants": json.dumps({user: _b64(box.encrypt(key)) for user, box in recipients.items()}),
+    })
+    frappe.db.set_value(drive.NODE, album.node, "title", "Album " + album.name)
+
+
+def _replace(user, row, keys, collection, sealed):
+    from photos.smart.faces import recompute
+
+    secret = os.urandom(32)
+    title, blob = _store(row, secret)
+    wrapped = _seal(collection, secret, "library:" + row.name)
+    old = [row.blob] + frappe.db.get_values("Drive Node Preview", {"node": row.name}, "blob", pluck=True, for_update=True)
+    update(principals_for(user), row.name, blob=blob.name, size=blob.file_size, mime=blob.mime_type,
+           _bound_parent=row.parent_node, _keep_old_head=False)
+    frappe.db.set_value(drive.NODE, row.name, "title", title)
+    people = frappe.get_all("Photo Face", filters={"file": row.name}, pluck="person", distinct=True)
+    frappe.db.delete("Photo Face", {"file": row.name})
+    for person in filter(None, people):
+        recompute(person)
+    frappe.db.delete("Photo Metadata", {"file": row.name})
+    frappe.db.sql("""insert into `tabPhoto Metadata`
+        (name, file, owner, creation, modified, modified_by, source, library_keys, retired_blobs)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (row.name, row.name, user, frappe.utils.now(), frappe.utils.now(), user, "vault:" + blob.name,
+         sealed + "." + _b64(wrapped), json.dumps(old)))
+    keys[row.name] = (blob.name, secret)
+
+
+def _migrate(user, files, group, owner, apply):
+    names = sorted(r.name for r in files)
+    if any(not r.blob or not r.size or r.live_video or r.motion_photo or r.description
+           or r.mime not in SUPPORTED for r in files):
+        return "deferred"
+    if frappe.db.exists("Drive Node Version", {"node": ["in", names]}) or frappe.db.exists(
+        drive.GRANT, {"node": ["in", names]}
+    ):
+        return "deferred"
+    plans = _albums(user, group, set(names))
+    if plans is None:
+        return "deferred"
+    if not apply:
+        return "eligible"
+    current = frappe.db.get_values(drive.NODE, {"name": ["in", names]}, ["name", "blob", "owner", "state", "title"],
+                                   as_dict=True, for_update=True)
+    if {(r.name, r.blob, r.owner, r.state, r.title) for r in current} != {
+        (r.name, r.blob, user, "Active", r.title) for r in files
+    }:
+        raise ValueError("Source changed")
+    revisions = dict(frappe.db.get_values("Photo Metadata", {"file": ["in", names]}, ["file", "modified"], for_update=True))
+    if any(revisions.get(row.name) != row.revision for row in files):
+        raise ValueError("Metadata changed")
+    memberships = frappe.db.get_values(ITEM, {"file": ["in", names]}, "album", pluck=True, for_update=True)
+    if set(memberships) != group:
+        raise ValueError("Album membership changed")
+    keys = {}
+    library = os.urandom(32)
+    sealed = _b64(owner.encrypt(library))
+    for row in files:
+        _replace(user, row, keys, library, sealed)
+    for plan in plans:
+        _convert_album(plan, keys, owner)
+    return "verified"
+
+
+def _cleanup(apply, totals):
+    from photos.api.photos import Metadata, Node
+
+    rows = (vault._files(("Active", "Trashed")).join(Metadata).on(Metadata.file == Node.name)
+            .where(Metadata.retired_blobs.notnull()).select(Node.name, Metadata.retired_blobs).run(as_dict=True))
+    if not apply:
+        totals["cleanup_pending"] += len(rows)
+        return
+    columns = gc.blob_reference_columns() if rows else []
+    cutoff = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-gc.MIN_AGE_HOURS)
+    for row in rows:
+        try:
+            forget_blobs([row.name])
+            remaining = []
+            for name in set(filter(None, json.loads(row.retired_blobs))):
+                blob = frappe.db.get_value("File Blob", name, ["name", "key", "driver", "is_private"], as_dict=True)
+                if blob and not gc.delete_blob(blob, cutoff, frappe.logger("storage"), totals, columns=columns):
+                    remaining.append(name)
+            frappe.db.set_value("Photo Metadata", {"file": row.name}, "retired_blobs",
+                                json.dumps(remaining) if remaining else None, update_modified=False)
+            frappe.db.commit()
+            totals["cleanup_pending" if remaining else "cleaned"] += 1
+        except Exception:
+            frappe.db.rollback()
+            totals["cleanup_pending"] += 1
+            frappe.logger("photos").exception("Could not complete media cleanup")
+
+
+def execute(user=None, apply=False):
+    if not isinstance(apply, bool) or frappe.session.user != "Administrator":
+        raise frappe.PermissionError
+    owners = [user] if user else frappe.get_all("Drive Root", filters={"kind": "Personal", "state": "Active"}, pluck="user")
+    totals = Counter(verified=0, eligible=0, missing_key=0, deferred=0, failed=0, cleaned=0, cleanup_pending=0)
+    for account in set(filter(None, owners)):
+        with drive.as_user(account):
+            rows = _sources(account)
+            owner = _recipient(account)
+            if not owner:
+                totals["missing_key"] += len(rows)
+                continue
+            for files, group in _groups(rows):
+                try:
+                    result = _migrate(account, files, group, owner, apply)
+                    if apply:
+                        frappe.db.commit()
+                    else:
+                        frappe.db.rollback()
+                    totals[result] += len(files)
+                except Exception:
+                    frappe.db.rollback()
+                    totals["failed"] += len(files)
+                    frappe.logger("photos").exception("Could not convert library files")
+            _cleanup(apply, totals)
+    return dict(totals)

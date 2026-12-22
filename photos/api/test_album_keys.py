@@ -44,7 +44,8 @@ class TestAlbumKeys(IntegrationTestCase):
         keys.share(self.album, self.epoch, self.friend, packet(80))
         self.assertEqual(keys.owner_state(self.album)["recipients"], {self.friend: packet(80)})
         frappe.set_user(self.friend)
-        self.assertRaises(frappe.PermissionError, keys.register, packet(32, 2))
+        self.assertEqual(keys.register(packet(32, 2), packet(72, 2))["public_key"], packet(32))
+        self.assertRaises(frappe.PermissionError, keys.confirm, "0" * 64)
         self.assertEqual(keys.open_album(self.album)["packet"], packet(80))
         self.assertEqual(albums.shared_albums()[0].count, 1)
         row = albums.album_photos(self.album)["rows"][0]

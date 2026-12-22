@@ -189,11 +189,11 @@ def library(start: int = 0, title: str | None = None):
     )
 
 
-def _packet(stream, title=None):
+def _packet(stream, title=None, *, migrated=False):
     header = stream.read(8)
     length = int.from_bytes(header[4:], "big")
     # Hex ID, wrapped file key and encrypted preview (nonce + MAC).
-    if len(header) != 8 or header[:4] != b"PHS1" or not 176 <= length <= MAX_PREVIEW:
+    if len(header) != 8 or header[:4] != (b"PHS2" if migrated else b"PHS1") or not 176 <= length <= MAX_PREVIEW:
         raise frappe.ValidationError
     data = stream.read(length)
     if len(data) != length or not re.fullmatch(rb"[a-f0-9]{64}", data[:64]):
@@ -229,7 +229,11 @@ def _binary(data):
 @frappe.whitelist(methods=["GET"])
 def preview(node: str):
     with _read(node) as stream:
-        return _binary(_packet(stream))
+        keys = frappe.db.get_value("Photo Metadata", {"file": node}, "library_keys")
+        response = _binary(_packet(stream, migrated=bool(keys)))
+        if keys:
+            response.headers["X-Photos-Keys"] = keys
+        return response
 
 
 @frappe.whitelist(methods=["GET"])

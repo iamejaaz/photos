@@ -1,7 +1,9 @@
 """Opaque file-key wraps for owner-managed, read-only encrypted albums."""
 
 import base64
+import hashlib
 import json
+import secrets
 import re
 
 import frappe
@@ -86,7 +88,7 @@ def restrict(album, doc, user, access):
 @frappe.whitelist(methods=["POST"])
 def register(public_key: str, private_key: str):
     user = vault._user()
-    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "sharing_key", "private_key"],
+    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "sharing_key", "private_key", "confirmed_key"],
                               as_dict=True, for_update=True)
     _check(row)
     if not row.sharing_key:
@@ -94,7 +96,31 @@ def register(public_key: str, private_key: str):
         row.private_key = _packet(private_key, 72)
         frappe.db.set_value("Photo Vault", row.name, {"sharing_key": row.sharing_key, "private_key": row.private_key})
     _check(row.private_key)
-    return {"public_key": row.sharing_key, "private_key": row.private_key}
+    result = {"public_key": row.sharing_key, "private_key": row.private_key}
+    if row.confirmed_key != fingerprint(row):
+        from nacl.public import PublicKey, SealedBox
+
+        challenge = secrets.token_bytes(32)
+        result["challenge"] = base64.b64encode(SealedBox(PublicKey(base64.b64decode(row.sharing_key))).encrypt(challenge)).decode()
+        proof = hashlib.sha256(b"photos-confirm:" + challenge).hexdigest()
+        frappe.cache.set_value("photos-confirm:" + user + ":" + proof, fingerprint(row), expires_in_sec=300)
+    return result
+
+
+def fingerprint(row):
+    return hashlib.sha256((row.sharing_key + row.private_key).encode()).hexdigest()
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm(proof: str):
+    user = vault._user()
+    _check(re.fullmatch("[a-f0-9]{64}", proof))
+    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "sharing_key", "private_key"], as_dict=True, for_update=True)
+    slot = "photos-confirm:" + user + ":" + proof
+    _check(row and row.sharing_key and row.private_key and frappe.cache.get_value(slot) == fingerprint(row))
+    frappe.db.set_value("Photo Vault", row.name, "confirmed_key", fingerprint(row))
+    frappe.cache.delete_value(slot)
+    return True
 
 
 @frappe.whitelist(methods=["POST"])
@@ -216,12 +242,13 @@ def content(album: str, node: str, kind: str = "preview"):
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
     _check(doc and doc.encrypted and kind in ("preview", "original"))
     rows = members(album, doc.owner).where(Node.name == node).select(Node.title).run(pluck=True)
-    _check(len(rows) == 1 and vault.TITLE.fullmatch(rows[0]))
+    _check(len(rows) == 1)
     with drive.as_user(doc.owner):
         stream, _ = storage.read_file(node)
     if kind == "preview":
         with stream:
-            return vault._binary(vault._packet(stream, rows[0]))
+            migrated = bool(frappe.db.get_value("Photo Metadata", {"file": node}, "library_keys"))
+            return vault._binary(vault._packet(stream, migrated=migrated))
     response = vault._binary(iter(lambda: stream.read(256 * 1024), b""))
     response.call_on_close(stream.close)
     return response
