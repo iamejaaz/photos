@@ -102,12 +102,13 @@ def _files(states=("Active",), *, root=None):
 @frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
-    envelope = frappe.db.get_value("Photo Vault", {"user": user}, "envelope")
+    account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey"], as_dict=True)
+    envelope = account.envelope if account else None
     if envelope is not None and not _valid(envelope):
         frappe.throw("Invalid wrapped keys")
     if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
-    return {"user": user, "envelope": envelope}
+    return {"user": user, "envelope": envelope, "passkey": account.passkey if account else None}
 
 
 def _valid(envelope):
@@ -126,8 +127,37 @@ def _valid(envelope):
         return False
 
 
+def _passkey(packet):
+    if not packet or len(packet) > 2048:
+        raise frappe.ValidationError
+    try:
+        data = json.loads(packet)
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"id", "salt", "wrapped"}
+            or not re.fullmatch("[A-Za-z0-9_-]{1,1400}", data["id"])
+            or len(base64.b64decode(data["salt"], validate=True)) != 32
+            or len(base64.b64decode(data["wrapped"], validate=True)) != 72
+        ):
+            raise frappe.ValidationError
+    except (ValueError, TypeError) as error:
+        raise frappe.ValidationError from error
+    return packet
+
+
 @frappe.whitelist(methods=["POST"])
-def create(envelope: str, user: str):
+def add_passkey(user: str, envelope: str, passkey: str):
+    if user != _user():
+        raise frappe.PermissionError
+    account = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "envelope", "passkey"], as_dict=True, for_update=True)
+    if not account or account.envelope != envelope or account.passkey not in (None, "", passkey):
+        raise frappe.PermissionError
+    frappe.db.set_value("Photo Vault", account.name, "passkey", _passkey(passkey))
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
+def create(envelope: str, user: str, passkey: str | None = None):
     if user != _user():
         raise frappe.PermissionError
     if len(envelope) > 512 or not _valid(envelope):
@@ -142,7 +172,7 @@ def create(envelope: str, user: str):
     if current["envelope"]:
         frappe.throw("Encryption is already set up. Reload and unlock your photos.")
     frappe.get_doc(
-        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope}
+        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope, "passkey": _passkey(passkey) if passkey else None}
     ).insert(ignore_permissions=True)
     return current["user"]
 
@@ -156,7 +186,8 @@ def rewrap(user: str, previous: str, envelope: str):
         raise frappe.PermissionError
     if json.loads(row.envelope)["recovery"] != json.loads(envelope)["recovery"]:
         raise frappe.PermissionError
-    frappe.db.set_value("Photo Vault", row.name, "envelope", envelope)
+    if row.envelope != envelope:
+        frappe.db.set_value("Photo Vault", row.name, {"envelope": envelope, "passkey": None})
     return True
 
 
@@ -233,6 +264,7 @@ def preview(node: str):
         response = _binary(_packet(stream, migrated=bool(keys)))
         if keys:
             response.headers["X-Photos-Keys"] = keys
+            response.headers["Access-Control-Expose-Headers"] = "X-Photos-Keys"
         return response
 
 

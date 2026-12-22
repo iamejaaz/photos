@@ -11,7 +11,8 @@
   "envelope",
   "sharing_key",
   "private_key",
-  "confirmed_key"
+  "confirmed_key",
+  "passkey"
  ],
  "fields": [
   {
@@ -53,6 +54,15 @@
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "passkey",
+   "fieldtype": "Small Text",
+   "label": "Passkey",
+   "hidden": 1,
+   "no_copy": 1,
+   "read_only": 1,
    "permlevel": 1
   }
  ],

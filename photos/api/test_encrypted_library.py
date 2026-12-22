@@ -38,6 +38,24 @@ class TestEncryptedLibrary(IntegrationTestCase):
         frappe.db.set_value(drive.NODE, name, "mime", mime)
         return name
 
+    def test_passkey_is_bound_to_current_account_and_reset(self):
+        envelope = vault.status()["envelope"]
+        packet = json.dumps({"id": "fixture", "salt": "A" * 43 + "=", "wrapped": "B" * 96})
+        with self.assertRaises(frappe.PermissionError):
+            vault.add_passkey("other@example.com", envelope, packet)
+        with self.assertRaises(frappe.ValidationError):
+            vault.add_passkey(self.owner, envelope, "{}")
+        for _ in range(2):
+            self.assertTrue(vault.add_passkey(self.owner, envelope, packet))
+        self.assertEqual(vault.status()["passkey"], packet)
+        with self.assertRaises(frappe.PermissionError):
+            vault.add_passkey(self.owner, envelope, packet.replace("fixture", "other"))
+        updated = json.dumps({**json.loads(envelope), "pass": "C" * 96})
+        vault.rewrap(self.owner, envelope, updated)
+        self.assertFalse(vault.status()["passkey"])
+        with self.assertRaises(frappe.PermissionError):
+            vault.add_passkey(self.owner, envelope, packet)
+
     def test_encrypted_only_counts_and_cover(self):
         self.assertFalse(photos.has_media())
         self.assertEqual(photos.folders(), [])

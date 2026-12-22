@@ -36,6 +36,7 @@ doc_events = {
 auth_hooks = ["photos.api.vault.guard_upload"]
 
 before_request = [
+    "photos.api.native.app_association",
     "photos.api.native.set_cors",
     "photos.utils.permissions.block_impersonation",
     "photos.photos.doctype.photo_album.photo_album.open_album_node",

@@ -20,7 +20,13 @@
       <p v-if="loading">{{ __('Loading…') }}</p>
       <Button v-else-if="!account" @click="load">{{ __('Retry') }}</Button>
       <form v-else class="flex flex-col gap-4" @submit.prevent="submit">
-        <h2 class="text-xl font-semibold">{{ creating || resetting ? __('Set a Photos password') : __('Unlock your photos') }}</h2>
+        <h2 class="text-xl font-semibold">{{ creating ? __('Set up Photos') : resetting ? __('Set a new password') : __('Unlock your photos') }}</h2>
+        <template v-if="!recovering && canPasskey && (creating || account.passkey)">
+          <Button type="button" variant="solid" :disabled="busy" @click="usePasskey">
+            {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
+          </Button>
+          <p class="text-p-base">{{ creating ? __('For a backup password, enter it below before creating your passkey. You can also use just a password.') : __('Or use your Photos password if you set one.') }}</p>
+        </template>
         <p v-if="creating || resetting" class="text-p-base">{{ __('Use at least 12 characters. Photos remembers this device.') }}</p>
         <Button v-if="native && saved && biometric" type="button" :disabled="busy" @click="resume">
           {{ __('Unlock with biometrics') }}
@@ -28,10 +34,6 @@
         <label class="text-base">
           {{ recovering && !resetting ? __('Recovery key') : __('Photos password') }}
           <input v-model="secret" type="password" autocomplete="off" required minlength="12" />
-        </label>
-        <label v-if="!native && !saved" class="flex items-start gap-2 text-base">
-          <input v-model="trust" type="checkbox" :disabled="busy" />
-          {{ __('Trust this browser. Anyone using this signed-in browser can open your photos.') }}
         </label>
         <Button type="submit" variant="solid" :loading="busy">{{ creating || resetting ? __('Save password') : __('Unlock') }}</Button>
         <Button v-if="!creating && !resetting" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
@@ -50,6 +52,7 @@ import { useBackClose } from '../composables/useBackClose'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
 import { activate, offerRecovery, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
+import { createPasskey, supportsPasskeys, unlockPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
@@ -66,7 +69,7 @@ const resetting = ref(false)
 let recovered: VaultKey | undefined
 const saved = ref(false)
 const biometric = ref(false)
-const trust = ref(true)
+const canPasskey = supportsPasskeys()
 const busy = ref(false)
 const error = ref('')
 const loading = ref(true)
@@ -92,6 +95,7 @@ async function load() {
     biometric.value = device.biometric
     saved.value = device.saved
     if (saved.value && current()) await resume()
+    else if (status.passkey && canPasskey && current()) await usePasskey()
   } catch {
     account.value = undefined
     error.value = __('Could not confirm encryption. Check your connection and device storage, then retry.')
@@ -114,6 +118,45 @@ async function resume() {
   }
 }
 
+async function setup(password: string | undefined, passkey?: Awaited<ReturnType<typeof createPasskey>>) {
+  const created = await enroll(site, account.value!.user, current, password, passkey)
+  if (!created.envelope || !current()) throw new Error()
+  account.value = created
+  creating.value = false
+  offerRecovery.value = true
+  scope = await trustScope(site, created.user, created.envelope)
+  await ready(await restore(site, scope))
+}
+
+async function usePasskey() {
+  const status = account.value
+  if (!status || !current() || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    if (creating.value) {
+      const password = secret.value || undefined
+      if (password && password.trim().length < 12) {
+        error.value = __('Use at least 12 characters.')
+        return
+      }
+      const passkey = await createPasskey(status.user)
+      try {
+        if (current()) await setup(password, passkey)
+      } finally {
+        passkey.clear()
+      }
+    } else if (status.passkey) {
+      const key = await unlockPasskey(status.user, status.passkey)
+      await ready(key, !saved.value)
+    }
+  } catch {
+    error.value = __('Passkey unavailable. Use your password or recovery key.')
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submit() {
   const status = account.value
   if (!status || busy.value || !current()) return
@@ -123,13 +166,7 @@ async function submit() {
     const input = secret.value
     secret.value = ''
     if (creating.value) {
-      const created = await enroll(site, status.user, current, input)
-      if (!created.envelope || !current()) throw new Error()
-      account.value = created
-      creating.value = false
-      offerRecovery.value = true
-      scope = await trustScope(site, status.user, created.envelope)
-      await ready(await restore(site, scope))
+      await setup(input)
       return
     }
     if (!status.envelope) return
@@ -143,7 +180,7 @@ async function submit() {
       const key = recovered
       recovered = undefined
       resetting.value = recovering.value = false
-      await ready(key, native || trust.value)
+      await ready(key, true)
       return
     }
     if (recovering.value) {
@@ -157,9 +194,9 @@ async function submit() {
       ? await openLink(scope, input.trim().slice(5), (link_id) =>
           privateCall<string>('photos.api.device_link.claim', { link_id, user: status.user })).catch(pass)
       : await pass()
-    await ready(key, !saved.value && (native || trust.value))
+    await ready(key, !saved.value)
   } catch {
-    error.value = __('Could not unlock photos. Check your code or passphrase. Device codes expire after five minutes.')
+    error.value = __('Could not unlock Photos. Check your password or recovery key.')
   } finally {
     busy.value = false
   }

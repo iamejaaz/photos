@@ -20,6 +20,18 @@ import android.util.Base64;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.Window;
+import androidx.credentials.CreateCredentialResponse;
+import androidx.credentials.CreatePublicKeyCredentialRequest;
+import androidx.credentials.CreatePublicKeyCredentialResponse;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.GetPublicKeyCredentialOption;
+import androidx.credentials.PublicKeyCredential;
+import androidx.credentials.exceptions.CreateCredentialException;
+import androidx.credentials.exceptions.GetCredentialException;
+import org.json.JSONObject;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -65,6 +77,60 @@ public class PhotosShellPlugin extends Plugin {
         data.put("count", sharedWaiting);
         sharedWaiting = 0;
         loaded.notifyListeners("shared", data, true);
+    }
+
+    @PluginMethod
+    public void passkey(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                Uri page = Uri.parse(getBridge().getWebView().getUrl());
+                if (!"https".equals(page.getScheme()) || !"localhost".equals(page.getHost()))
+                    throw new SecurityException();
+                String request = call.getString("request");
+                CredentialManager manager = CredentialManager.create(getActivity());
+                if (call.getBoolean("create", false)) {
+                    manager.createCredentialAsync(getActivity(), new CreatePublicKeyCredentialRequest(request),
+                        null, ContextCompat.getMainExecutor(getActivity()),
+                        new CredentialManagerCallback<CreateCredentialResponse, CreateCredentialException>() {
+                            public void onResult(CreateCredentialResponse result) {
+                                if (result instanceof CreatePublicKeyCredentialResponse)
+                                    passkeyResult(call, ((CreatePublicKeyCredentialResponse) result).getRegistrationResponseJson());
+                                else call.reject("Passkey unavailable");
+                            }
+                            public void onError(CreateCredentialException error) { call.reject("Passkey unavailable"); }
+                        });
+                } else {
+                    GetCredentialRequest options = new GetCredentialRequest.Builder()
+                        .addCredentialOption(new GetPublicKeyCredentialOption(request)).build();
+                    manager.getCredentialAsync(getActivity(), options, null, ContextCompat.getMainExecutor(getActivity()),
+                        new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                            public void onResult(GetCredentialResponse result) {
+                                if (result.getCredential() instanceof PublicKeyCredential)
+                                    passkeyResult(call, ((PublicKeyCredential) result.getCredential()).getAuthenticationResponseJson());
+                                else call.reject("Passkey unavailable");
+                            }
+                            public void onError(GetCredentialException error) { call.reject("Passkey unavailable"); }
+                        });
+                }
+            } catch (Exception error) {
+                call.reject("Passkey unavailable");
+            }
+        });
+    }
+
+    private void passkeyResult(PluginCall call, String json) {
+        try {
+            JSONObject response = new JSONObject(json);
+            JSObject out = new JSObject();
+            out.put("id", response.getString("rawId"));
+            JSONObject extensions = response.optJSONObject("clientExtensionResults");
+            JSONObject prf = extensions == null ? null : extensions.optJSONObject("prf");
+            JSONObject results = prf == null ? null : prf.optJSONObject("results");
+            if (results != null) out.put("output", results.getString("first"));
+            call.resolve(out);
+        } catch (Exception error) {
+            call.reject("Passkey unavailable");
+        }
     }
 
     @PluginMethod
