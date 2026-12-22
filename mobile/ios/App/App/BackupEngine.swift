@@ -38,7 +38,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private override init() {
         super.init()
         monitor.pathUpdateHandler = { [weak self] path in
-            self?.networkChanged(wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive)
+            self?.networkChanged(wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive && !path.isConstrained)
         }
         monitor.start(queue: .main)
     }
@@ -56,6 +56,9 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func register() {
+        // Discard a previous process's interrupted staging even after sign-out
+        // or PhotoKit permission changes. Called once at process launch.
+        try? FileManager.default.removeItem(at: staging)
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: .main) { task in
             guard let task = task as? BGProcessingTask else { return task.setTaskCompleted(success: false) }
             self.schedule()
@@ -131,12 +134,13 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             return task
         }
         guard scheduled || !backgrounded else { return nil }
-        guard store.signedIn, store.enabled, permission == "granted" || permission == "partial" else { return nil }
+        guard store.signedIn, store.enabled else { return nil }
         guard store.vaultKey != nil else {
             store.finished("Unlock Photos to resume backup")
             return nil
         }
-        if !watching {
+        let canReadDevice = permission == "granted" || permission == "partial"
+        if canReadDevice && !watching {
             watching = true
             PHPhotoLibrary.shared().register(self)
         }
@@ -146,11 +150,14 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         runningWifiOnly = wifiOnly
         let run = Task { @MainActor in
             // A cold scheduled launch can precede the monitor's first callback.
-            while wifiOnly && self.wifiAvailable == nil && !Task.isCancelled {
+            while self.wifiAvailable == nil && !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if !Task.isCancelled && (!wifiOnly || self.wifiAvailable == true) {
-                await self.run(wifiOnly: wifiOnly)
+                if canReadDevice { await self.run(wifiOnly: wifiOnly) }
+                if self.network == "wifi" && !Task.isCancelled {
+                    await self.copyLibrary()
+                }
             }
             self.endExtension()
             self.task = nil
@@ -186,6 +193,13 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
+    private func prepareStaging() throws {
+        let manager = FileManager.default
+        if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+    }
+
     private func run(wifiOnly: Bool) async {
         let client = BackupClient(store: store, wifiOnly: wifiOnly)
         guard let vault = client.vault, client.active else { return }
@@ -199,8 +213,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         var skipped: String?
         do {
             let manager = FileManager.default
-            if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
-            try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            try prepareStaging()
             defer { try? manager.removeItem(at: staging) }
             let folder = try await client.uploadFolder()
             try Task.checkCancellation()
@@ -267,6 +280,42 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             try client.ifActive { store.finished(skipped) }
         } catch {
             if client.active { store.finished("Backup paused. Check your connection and available space.") }
+        }
+    }
+
+    // Run after device backups. A dedicated unmetered session keeps copies
+    // off cellular even when the user allows mobile data for new uploads.
+    private func copyLibrary() async {
+        let client = BackupClient(store: store, wifiOnly: true)
+        let manager = FileManager.default
+        do {
+            try prepareStaging()
+            defer { try? manager.removeItem(at: staging) }
+            var failures = 0
+            while client.active && network == "wifi" {
+                let rows = try await client.pending(after: store.copyCursor)
+                if rows.isEmpty {
+                    try client.ifActive { store.copyCursor = "" }
+                    return
+                }
+                for row in rows {
+                    guard client.active && network == "wifi" else { return }
+                    if await MainActor.run(body: { self.changedWhileRunning }) { return }
+                    do {
+                        try await client.copy(row, staging: staging)
+                    } catch {
+                        guard client.active else { return }
+                        failures += 1
+                    }
+                    // Unverified rows remain pending on the server. Advance
+                    // past undecodable files and retry after the cursor wraps.
+                    try client.ifActive { store.copyCursor = row.name }
+                    if failures >= 3 { return }
+                }
+            }
+        } catch {
+            // The next scheduled wake resumes from the last completed item.
+            return
         }
     }
 
@@ -498,6 +547,44 @@ enum VaultPhoto {
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw BackupError.rejected("Cannot encode thumbnail") }
         return jpeg.base64EncodedString()
+    }
+
+    static func encryptSource(_ file: URL, to target: URL, row: BackupClient.Source, title: String, key: SymmetricKey) async throws {
+        let invalid = BackupError.rejected("Cannot read original metadata")
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let parts = row.taken.split(separator: ".", maxSplits: 1)
+        guard let stamp = parts.first,
+              let base = parser.date(from: stamp.replacingOccurrences(of: "T", with: " ")) else { throw invalid }
+        var date = base
+        if parts.count == 2 {
+            guard let fraction = Double("0." + parts[1]), (0..<1).contains(fraction) else { throw invalid }
+            date.addTimeInterval(fraction)
+        }
+        let width: Int, height: Int, duration: Double
+        if row.mime.hasPrefix("video/") {
+            let asset = AVURLAsset(url: file)
+            guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw invalid }
+            let size = try await track.load(.naturalSize)
+            let transform = try await track.load(.preferredTransform)
+            let bounds = size.applying(transform)
+            guard let w = Int(exactly: abs(bounds.width.rounded())), let h = Int(exactly: abs(bounds.height.rounded())) else { throw invalid }
+            width = w
+            height = h
+            duration = try await asset.load(.duration).seconds
+        } else {
+            guard let image = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+                  let w = info[kCGImagePropertyPixelWidth] as? Int,
+                  let h = info[kCGImagePropertyPixelHeight] as? Int else { throw invalid }
+            let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+            width = rotated ? h : w
+            height = rotated ? w : h
+            duration = 0
+        }
+        try await encrypt(file, to: target, name: row.title, mime: row.mime, date: date,
+                          title: title, key: key, width: width, height: height, duration: duration)
     }
 
     static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double) async throws {

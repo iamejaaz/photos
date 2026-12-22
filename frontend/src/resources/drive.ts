@@ -122,7 +122,7 @@ export async function verifyUpload(file: File, title: string, signal?: AbortSign
   if (!Array.isArray(rows) || key !== currentKey() || signal?.aborted) throw invalid
   if (!rows.length) return undefined
   if (rows.length !== 1 || rows[0].title !== title) throw invalid
-  const response = await readEncrypted('original', rows[0].name, signal)
+  const response = await readEncrypted('original', rows[0].name, signal, undefined, 'low')
   const plain = await decryptBlob(key, title, await response.blob()).catch(() => {
     throw invalid
   })

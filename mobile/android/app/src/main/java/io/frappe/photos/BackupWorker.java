@@ -50,6 +50,7 @@ public class BackupWorker extends Worker {
     private static final int PARALLEL = 3;
     private byte[] key;
     static volatile boolean running;
+    private static final ReentrantLock COPY_LOCK = new ReentrantLock();
     private static final ReentrantLock LOCK = new ReentrantLock();
     private volatile String skipped;
 
@@ -80,10 +81,27 @@ public class BackupWorker extends Worker {
             BackupScheduler.mediaChanged(getApplicationContext(), store);
             return Result.success();
         }
+        if (getTags().contains(BackupScheduler.COPY)) {
+            if (running || !COPY_LOCK.tryLock()) return Result.retry();
+            try {
+                if (!store.legacyWorker()) return Result.success();
+                client.copyCancelled = () -> isStopped() || !store.enabled();
+                if (LegacyCopy.batch(getApplicationContext(), store, client, this::isStopped)) {
+                    BackupScheduler.copy(getApplicationContext(), androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE);
+                }
+                return Result.success();
+            } catch (IOException | RuntimeException e) {
+                return getRunAttemptCount() < 4 ? Result.retry() : Result.success();
+            } finally {
+                COPY_LOCK.unlock();
+            }
+        }
         if (!LOCK.tryLock()) return Result.retry();
         skipped = null;
         running = true;
         try {
+            if (getTags().contains(BackupScheduler.PERIODIC) && store.legacyWorker())
+                BackupScheduler.copy(getApplicationContext(), androidx.work.ExistingWorkPolicy.KEEP);
             PhotosBackupPlugin.emit(getApplicationContext());
             if (client.vaultKey.isEmpty()) {
                 store.finished("Unlock encrypted photos to start backup");
@@ -346,7 +364,7 @@ public class BackupWorker extends Worker {
         }
     }
 
-    private static byte[] readFile(File file, long offset, int length) throws IOException {
+    static byte[] readFile(File file, long offset, int length) throws IOException {
         try (FileInputStream in = new FileInputStream(file)) {
             return readChannel(in.getChannel(), offset, length);
         }

@@ -39,6 +39,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     private func status() -> [String: Any] {
         [
             "enabled": store.enabled,
+            "legacyWorker": store.enabled && store.signedIn && store.vaultKey != nil,
             "wifiOnly": store.wifiOnly,
             "network": engine.network,
             "includeVideos": store.includeVideos,

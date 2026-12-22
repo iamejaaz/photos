@@ -37,6 +37,10 @@ final class BackupStore {
         get { defaults.object(forKey: "photos.backup.includeVideos") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "photos.backup.includeVideos") }
     }
+    var copyCursor: String {
+        get { defaults.string(forKey: "photos.backup.copyCursor") ?? "" }
+        set { defaults.set(newValue, forKey: "photos.backup.copyCursor") }
+    }
     var total: Int { defaults.integer(forKey: "photos.backup.total") }
     var done: Int { defaults.integer(forKey: "photos.backup.done") }
     var lastRun: Double { defaults.double(forKey: "photos.backup.lastRun") }
@@ -90,7 +94,7 @@ final class BackupStore {
         epoch = UUID()
         setKeychain(vaultAccount, nil)
         if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }
-        for key in ["site", "user", "clientId", "expiresAt", "total", "done"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
+        for key in ["site", "user", "clientId", "expiresAt", "total", "done", "copyCursor"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
         enabled = false
         setKeychain("access", nil)
         setKeychain("refresh", nil)

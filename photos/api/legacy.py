@@ -11,7 +11,13 @@ MAX_BYTES = 64 * 1024 * 1024
 TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm")
 
 
-def _sources(user):
+# Only disk-backed clients advertise support for large originals. Keep the
+# existing browser limit so that the decrypted verification buffer stays small.
+STREAM_BYTES = 1024 * 1024 * 1024
+STREAM_TYPES = (*TYPES, "image/heic", "image/heif", "video/x-matroska")
+
+
+def _sources(user, *, streaming=True):
     from photos.api.photos import Container, Metadata, Node, media_base, taken
 
     if user != vault._user() or not vault.enrolled(user):
@@ -24,8 +30,8 @@ def _sources(user):
         .where(Container.parent_node == Node.root)
         .where(Container.title == drive.LIBRARY_FOLDER)
         .where(Container.state == "Active")
-        .where(Node.mime.isin(TYPES))
-        .where(Node.size.between(1, MAX_BYTES))
+        .where(Node.mime.isin(STREAM_TYPES if streaming else TYPES))
+        .where(Node.size.between(1, STREAM_BYTES if streaming else MAX_BYTES))
         .where(Node.blob.notnull())
         .where(Metadata.name.notnull())
         .where(fn.Coalesce(Metadata.live_video, "") == "")
@@ -36,10 +42,16 @@ def _sources(user):
 
 
 @frappe.whitelist(methods=["POST"])
-def pending(user: str, after: str = ""):
+def pending(user: str, after: str = "", streaming: int = 0):
     from photos.api.photos import Node
 
-    return _sources(user).where(Node.name > after).orderby(Node.name).limit(24).run(as_dict=True)
+    return (
+        _sources(user, streaming=bool(streaming))
+        .where(Node.name > after)
+        .orderby(Node.name)
+        .limit(24)
+        .run(as_dict=True)
+    )
 
 
 def _source(user, node, blob):

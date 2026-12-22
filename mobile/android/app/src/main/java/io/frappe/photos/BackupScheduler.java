@@ -14,6 +14,7 @@ import androidx.work.WorkManager;
 import java.util.concurrent.TimeUnit;
 
 final class BackupScheduler {
+    static final String COPY = "photos-library-copy";
     static final String PERIODIC = "photos-backup-periodic";
     static final String NOW = "photos-backup-now";
     static final String WATCH = "photos-backup-watch";
@@ -22,6 +23,11 @@ final class BackupScheduler {
 
     static void schedule(Context context, BackupStore store) {
         WorkManager work = WorkManager.getInstance(context);
+        if (store.legacyWorker()) {
+            copy(context, ExistingWorkPolicy.KEEP);
+        } else {
+            work.cancelUniqueWork(COPY);
+        }
         if (!store.signedIn() || !store.enabled()) {
             work.cancelUniqueWork(PERIODIC);
             work.cancelUniqueWork(WATCH);
@@ -30,11 +36,19 @@ final class BackupScheduler {
             return;
         }
         PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(BackupWorker.class, 15, TimeUnit.MINUTES)
-            .setConstraints(network(store))
+            .addTag(PERIODIC).setConstraints(network(store))
             .build();
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic);
         watch(context, store, ExistingWorkPolicy.REPLACE);
         runNow(context, store, false);
+    }
+
+    static void copy(Context context, ExistingWorkPolicy policy) {
+        Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
+            .setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
+            .addTag(COPY).setConstraints(constraints).build();
+        WorkManager.getInstance(context).enqueueUniqueWork(COPY, policy, request);
     }
 
     static void runNow(Context context, BackupStore store, boolean anyNetwork) {

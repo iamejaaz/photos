@@ -309,6 +309,12 @@ class TestEncryptedLibrary(IntegrationTestCase):
         frappe.get_doc({"doctype": "Photo Metadata", "file": original}).insert(ignore_permissions=True)
         (item,) = legacy.pending(self.owner)
         self.assertEqual(item.name, original)
+        frappe.db.set_value(drive.NODE, original, "size", legacy.MAX_BYTES + 1)
+        self.assertFalse(legacy.pending(self.owner))
+        self.assertEqual(legacy.pending(self.owner, streaming=1)[0].name, original)
+        frappe.db.set_value(drive.NODE, original, "size", legacy.STREAM_BYTES + 1)
+        self.assertFalse(legacy.pending(self.owner, streaming=1))
+        frappe.db.set_value(drive.NODE, original, "size", item.size)
         with self.assertRaises(frappe.PermissionError):
             legacy.pending("other@example.com")
         with self.assertRaises(frappe.PermissionError):
@@ -335,3 +341,58 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertTrue(legacy.verified(self.owner, original, item.blob, result.name, title))
         self.assertFalse(legacy.pending(self.owner))
         self.assertEqual(frappe.db.get_value(drive.NODE, original, "blob"), item.blob)
+
+    def test_copy_preserves_album_access_without_granting_library_access(self):
+        from photos.api import legacy
+
+        viewer = f"viewer-{frappe.generate_hash(length=10).lower()}@example.com"
+        ensure_user(viewer)
+        frappe.set_user(self.owner)
+        original = drive.store(self.folder, "shared.jpg", b"fixture")
+        frappe.db.set_value(drive.NODE, original, "mime", "image/jpeg")
+        frappe.get_doc({"doctype": "Photo Metadata", "file": original}).insert(ignore_permissions=True)
+        album = albums.create_album("Existing", [original])
+        node = albums.album_node(album)
+        drive.grant(node, viewer, drive.READ)
+        (row,) = legacy.pending(self.owner)
+        legacy.verified(self.owner, original, row.blob, self.file, self.title)
+        with drive.as_user(viewer):
+            self.assertEqual(albums.album_files(album), [original])
+            self.assertTrue(albums.can_read(original, album))
+            self.assertFalse(albums.can_read(self.file, album))
+            with self.assertRaises(frappe.PermissionError):
+                vault.original(self.file)
+        with drive.as_user("Guest"):
+            self.assertFalse(albums.can_read(original, album))
+        drive.revoke(node, viewer)
+        with drive.as_user(viewer):
+            self.assertFalse(albums.can_read(original, album))
+        drive.grant(node, albums.PUBLIC, drive.READ)
+        with drive.as_user("Guest"):
+            self.assertTrue(albums.can_read(original, album))
+            self.assertFalse(albums.can_read(self.file, album))
+        albums.save_link_settings(album, password="fixture", allow_download=False)
+        with drive.as_user("Guest"), patch.object(frappe.local, "request", SimpleNamespace(cookies={}, headers={}), create=True):
+            self.assertFalse(albums.can_read(original, album))
+            self.assertIsNone(albums.link_preview(f"photos/albums/{album}"))
+            frappe.request.cookies[f"photos_album_{album}"] = albums._token(album, "fixture")
+            self.assertTrue(albums.can_read(original, album))
+            self.assertFalse(albums.can_take(original, album))
+        albums.save_link_settings(album, remove_password=True)
+        hidden.set_hidden([original])
+        with drive.as_user("Guest"):
+            self.assertFalse(albums.can_read(original, album))
+        hidden.set_hidden([original], False)
+        # Album membership alone must not make a replaced node readable.
+        frappe.db.set_value(drive.NODE, original, "mime", vault.BINARY)
+        with drive.as_user("Guest"):
+            self.assertFalse(albums.can_read(original, album))
+            self.assertEqual(albums.album_files(album), [])
+        frappe.db.set_value(drive.NODE, original, "mime", "image/jpeg")
+        frappe.db.set_value(albums.ALBUM, album, "link_expires_on", "2020-01-01 00:00:00")
+        with drive.as_user("Guest"):
+            self.assertFalse(albums.can_read(original, album))
+        frappe.db.set_value(albums.ALBUM, album, "link_expires_on", None)
+        drive.revoke(node, albums.PUBLIC)
+        with drive.as_user("Guest"):
+            self.assertFalse(albums.can_read(original, album))
