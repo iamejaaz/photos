@@ -33,6 +33,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import javax.crypto.Cipher;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -75,27 +76,135 @@ public class PhotosShellPlugin extends Plugin {
 
     @PluginMethod
     public void confirmScreenLock(PluginCall call) {
-        FragmentActivity activity = getActivity();
-        activity.runOnUiThread(() -> {
-            BiometricPrompt prompt = new BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), new BiometricPrompt.AuthenticationCallback() {
-                @Override
-                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                    JSObject data = new JSObject();
-                    data.put("confirmed", true);
-                    call.resolve(data);
-                }
+        prompt(call, null, null, false);
+    }
 
-                @Override
-                public void onAuthenticationError(int code, CharSequence message) {
+    @PluginMethod
+    public void vaultTrustStatus(PluginCall call) {
+        JSObject result = new JSObject();
+        try {
+            VaultTrust vault = new VaultTrust(getContext(), call.getString("scope"));
+            result.put("available", VaultTrust.available(getContext()));
+            result.put("saved", vault.saved());
+        } catch (Exception e) {
+            result.put("available", false);
+            result.put("saved", false);
+        }
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void saveVaultKey(PluginCall call) {
+        if (!call.getString("key", "").matches("[A-Za-z0-9+/]{43}=")) {
+            call.reject("Invalid Photos key");
+            return;
+        }
+        authenticateVault(call, true);
+    }
+
+    @PluginMethod
+    public void unlockVaultKey(PluginCall call) {
+        authenticateVault(call, false);
+    }
+
+    @PluginMethod
+    public void forgetVaultKey(PluginCall call) {
+        try {
+            String scope = call.getString("scope");
+            VaultTrust vault = new VaultTrust(getContext(), scope);
+            if (pendingPrompt != null && scope.equals(pendingPrompt.getString("scope"))) {
+                forgotten = true;
+                getActivity().runOnUiThread(() -> {
+                    BiometricPrompt current = activePrompt;
+                    if (current != null) current.cancelAuthentication();
+                });
+            }
+            vault.forget();
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not forget Photos key");
+        }
+    }
+
+    private void authenticateVault(PluginCall call, boolean saving) {
+        try {
+            if (!VaultTrust.available(getContext())) throw new IllegalStateException();
+            VaultTrust vault = new VaultTrust(getContext(), call.getString("scope"));
+            prompt(call, vault, vault.prepare(saving), saving);
+        } catch (Exception e) {
+            call.reject("Biometric unlock unavailable");
+        }
+    }
+
+    // AndroidX shares one prompt callback per activity. Serialize all prompts on the bridge thread.
+    private PluginCall pendingPrompt;
+    private volatile BiometricPrompt activePrompt;
+    private boolean forgotten;
+
+    private void prompt(PluginCall call, VaultTrust vault, Cipher cipher, boolean saving) {
+        if (pendingPrompt != null) {
+            call.reject("Authentication in progress");
+            return;
+        }
+        pendingPrompt = call;
+        forgotten = false;
+        FragmentActivity activity = getActivity();
+        BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
+            @Override
+            public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                if (pendingPrompt != call) return;
+                pendingPrompt = null;
+                activePrompt = null;
+                if (forgotten) {
+                    call.reject("Photos key forgotten");
+                    return;
+                }
+                try {
+                    JSObject data = new JSObject();
+                    if (vault == null) {
+                        data.put("confirmed", true);
+                    } else {
+                        if (result.getCryptoObject() == null || result.getCryptoObject().getCipher() != cipher) {
+                            throw new IllegalStateException();
+                        }
+                        if (saving) vault.save(cipher, call.getString("key"));
+                        else data.put("key", vault.unlock(cipher));
+                    }
+                    call.resolve(data);
+                } catch (Exception e) {
+                    call.reject("Could not access Photos key");
+                }
+            }
+
+            @Override
+            public void onAuthenticationError(int code, CharSequence message) {
+                if (pendingPrompt != call) return;
+                pendingPrompt = null;
+                activePrompt = null;
+                if (vault != null) call.reject("Biometric authentication failed");
+                else {
                     JSObject data = new JSObject();
                     data.put("confirmed", false);
                     call.resolve(data);
                 }
-            });
-            prompt.authenticate(new BiometricPrompt.PromptInfo.Builder()
-                .setTitle(call.getString("title", "Unlock"))
-                .setAllowedAuthenticators(AUTHENTICATORS)
-                .build());
+            }
+        };
+        activity.runOnUiThread(() -> {
+            try {
+                BiometricPrompt prompt = new BiometricPrompt(activity, getBridge()::execute, callback);
+                activePrompt = prompt;
+                BiometricPrompt.PromptInfo.Builder info = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(saving ? "Save Photos key" : call.getString("title", "Unlock"));
+                if (vault == null) {
+                    prompt.authenticate(info.setAllowedAuthenticators(AUTHENTICATORS).build());
+                } else {
+                    info.setAllowedAuthenticators(VaultTrust.STRONG)
+                        .setNegativeButtonText(activity.getString(android.R.string.cancel));
+                    prompt.authenticate(info.build(), new BiometricPrompt.CryptoObject(cipher));
+                }
+            } catch (Exception e) {
+                getBridge().execute(() -> callback.onAuthenticationError(0, ""));
+            }
         });
     }
 

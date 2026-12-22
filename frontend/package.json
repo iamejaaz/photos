@@ -20,6 +20,7 @@
     "dayjs": "^1.11.20",
     "frappe-ui": "1.0.0",
     "html-to-image": "1.11.13",
+    "idb-keyval": "^6.2.0",
     "leaflet": "1.9.4",
     "libsodium-wrappers-sumo": "0.8.4",
     "pinia": "^3.0.4",

@@ -84,6 +84,7 @@
 </template>
 
 <script setup lang="ts">
+import { forgetDevice } from '../vault/trust'
 import { computed, onActivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
@@ -111,8 +112,9 @@ import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '..
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
-function lockPhotos() {
+async function lockPhotos() {
   lock()
+  await forgetDevice()
   window.location.reload()
 }
 const handle = createFeed('timeline')

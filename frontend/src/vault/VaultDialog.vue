@@ -19,57 +19,36 @@
       <LucideLock class="mb-5 size-7" />
       <p v-if="loading">{{ __('Loading…') }}</p>
       <Button v-else-if="!account" @click="load">{{ __('Retry') }}</Button>
-      <template v-else-if="pending">
-        <h2 class="text-xl font-semibold">{{ __('Save your recovery code') }}</h2>
-        <p class="my-4 text-p-base">
-          {{
-            __(
-              'Write this down and keep it offline. If you lose both your passphrase and this code, your encrypted photos cannot be recovered.',
-            )
-          }}
-        </p>
-        <code class="block select-all break-all rounded-8 bg-surface-gray-2 p-4 text-lg">{{
-          pending.recovery
-        }}</code>
-        <label class="my-5 flex items-center gap-2 text-base">
-          <input v-model="confirmed" type="checkbox" /> {{ __('I saved this code somewhere safe') }}
-        </label>
-        <Button variant="solid" :disabled="!confirmed || busy" @click="register">{{
-          __('Finish setup')
-        }}</Button>
-      </template>
       <form v-else class="flex flex-col gap-4" @submit.prevent="submit">
-        <h2 class="text-xl font-semibold">
-          {{ account.envelope ? __('Unlock your photos') : __('Set up encryption') }}
-        </h2>
-        <p class="text-p-base text-ink-gray-7">
-          {{
-            account.envelope
-              ? __('Use the same passphrase or recovery code on each of your devices.')
-              : __(
-                  'Choose a unique passphrase of at least 12 characters. Only your devices can unlock new photos, videos and thumbnails. Existing photos are unchanged.',
-                )
-          }}
-        </p>
-        <label class="text-base"
-          >{{ recovery ? __('Recovery code') : __('Passphrase') }}
-          <input
-            v-model="secret"
-            type="password"
-            autocomplete="off"
-            required
-            :minlength="recovery ? 43 : 12"
-          />
+        <template v-if="pending">
+          <h2 class="text-xl font-semibold">{{ __('Save your recovery code') }}</h2>
+          <p class="text-p-base">
+            {{ __('Photos encrypts new photos, videos and thumbnails on your device. Older files are unchanged.') }}
+          </p>
+          <code class="block select-all break-all rounded-8 bg-surface-gray-2 p-4 text-lg">{{ pending.recovery }}</code>
+          <p class="text-p-base">
+            {{ __('Keep this code in a password manager or somewhere safe. You’ll need it on new devices. If you lose it, we can’t restore access.') }}
+          </p>
+          <label class="flex items-center gap-2 text-base">
+            <input v-model="confirmed" type="checkbox" required /> {{ __('I saved this code somewhere safe') }}
+          </label>
+        </template>
+        <template v-else>
+          <h2 class="text-xl font-semibold">{{ __('Unlock your photos') }}</h2>
+          <Button v-if="native && saved" type="button" :disabled="busy" @click="resume">
+            {{ __('Unlock with biometrics') }}
+          </Button>
+          <label class="text-base">
+            {{ __('Recovery code or Photos passphrase') }}
+            <input v-model="secret" type="password" autocomplete="off" required minlength="12" />
+          </label>
+        </template>
+        <label v-if="available && (!saved || error)" class="flex items-start gap-2 text-base">
+          <input v-model="trust" type="checkbox" :disabled="busy" />
+          {{ native ? __('Use biometrics to unlock Photos on this device') : __('Trust this browser. Anyone using this signed-in browser can open your photos.') }}
         </label>
-        <label v-if="!account.envelope" class="text-base"
-          >{{ __('Confirm passphrase') }}
-          <input v-model="repeat" type="password" autocomplete="off" required />
-        </label>
-        <Button type="submit" variant="solid" :loading="busy">{{
-          account.envelope ? __('Unlock') : __('Continue')
-        }}</Button>
-        <Button v-if="account.envelope" type="button" variant="ghost" @click="toggleRecovery">
-          {{ recovery ? __('Use passphrase') : __('Use recovery code') }}
+        <Button type="submit" variant="solid" :disabled="!!pending && !confirmed" :loading="busy">
+          {{ pending ? __('Continue') : __('Unlock') }}
         </Button>
       </form>
     </div>
@@ -77,27 +56,34 @@
 </template>
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { Button } from 'frappe-ui'
+import { Button, toast } from 'frappe-ui'
 import LucideArrowLeft from '~icons/lucide/arrow-left'
 import LucideLock from '~icons/lucide/lock'
 import { useBackClose } from '../composables/useBackClose'
+import { siteOrigin } from '../native/site'
+import { getSessionUser } from '@/boot/session'
 import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked, vaultCall } from './session'
-import { createVault, unlockVault } from './crypto'
-type Account = Awaited<ReturnType<typeof vaultStatus>>
+import { createVault, unlockVault, type VaultKey } from './crypto'
+import { remember, restore, trustScope, trustStatus } from './trust'
+
+const native = Boolean(import.meta.env.VITE_NATIVE)
+const site = siteOrigin()
 const dialog = ref<HTMLDialogElement>()
-const account = ref<Account>()
+const account = ref<Awaited<ReturnType<typeof vaultStatus>>>()
 const secret = ref('')
-const repeat = ref('')
-const recovery = ref(false)
 const pending = shallowRef<Awaited<ReturnType<typeof createVault>>>()
 const confirmed = ref(false)
+const available = ref(false)
+const saved = ref(false)
+const trust = ref(false)
 const busy = ref(false)
 const error = ref('')
-const loading = ref(false)
+const loading = ref(true)
+let scope = ''
 let disposed = false
+const current = () => !disposed && site === siteOrigin() && account.value?.user === getSessionUser()
+
 async function load() {
-  account.value = undefined
-  confirmed.value = recovery.value = false
   loading.value = true
   error.value = ''
   try {
@@ -105,71 +91,83 @@ async function load() {
       error.value = __('Encryption requires HTTPS and a browser with Web Crypto support.')
       return
     }
-    account.value = await vaultStatus()
+    const status = await vaultStatus()
+    if (disposed) return
+    if (!status.envelope) pending.value = await createVault()
+    if (disposed) return pending.value?.key.fill(0)
+    scope = await trustScope(site, status.user, status.envelope ?? pending.value!.envelope)
+    const device = await trustStatus(scope)
+    account.value = status
+    available.value = device.available
+    saved.value = !!status.envelope && device.saved
+    if (saved.value && current()) await resume()
   } catch {
+    pending.value?.key.fill(0)
+    pending.value = undefined
     error.value = __('Cannot load encryption settings. Check your secure connection and site version.')
   } finally {
     loading.value = false
   }
 }
 
-function toggleRecovery() {
-  recovery.value = !recovery.value
-  secret.value = error.value = ''
+async function resume() {
+  if (busy.value || !current()) return
+  busy.value = true
+  error.value = ''
+  try {
+    await ready(await restore(site, scope))
+  } catch {
+    saved.value = native && (await trustStatus(scope)).saved
+    error.value = __('Could not unlock automatically. Use your recovery code or Photos passphrase.')
+  } finally {
+    busy.value = false
+  }
 }
 
 async function submit() {
-  if (!account.value || busy.value) return
+  const status = account.value
+  if (!status || busy.value || !current()) return
+  busy.value = true
   error.value = ''
-  busy.value = true
   try {
-    if (!account.value.envelope) {
-      if (secret.value !== repeat.value || secret.value.trim().length < 12) {
-        error.value = __('Enter matching passphrases of at least 12 characters.')
-        return
-      }
-      pending.value = await createVault(secret.value)
-      if (disposed) pending.value.key.fill(0)
-    } else {
-      const key = await unlockVault(account.value.envelope, secret.value, recovery.value)
-      if (!disposed) activate(key, account.value.user)
-      else key.fill(0)
+    if (pending.value) {
+      if (!confirmed.value) return
+      const { key, envelope } = pending.value
+      const user = await vaultCall<string>('create', { envelope, user: status.user })
+      const stored = await vaultStatus()
+      if (user !== status.user || user !== stored.user || stored.envelope !== envelope) throw new Error()
+      pending.value = undefined
+      await ready(key, trust.value)
+    } else if (status.envelope) {
+      const input = secret.value
+      const pass = () => unlockVault(status.envelope!, input)
+      const key = /^[a-zA-Z0-9_-]{43}$/.test(input.trim())
+        ? await unlockVault(status.envelope, input, true).catch(pass)
+        : await pass()
+      secret.value = ''
+      await ready(key, trust.value)
     }
-    secret.value = repeat.value = ''
   } catch {
-    error.value = __('Could not unlock photos. Check your passphrase or recovery code.')
-  } finally {
-    busy.value = false
-  }
-  if (unlocked.value && !disposed) ready()
-}
-
-async function register() {
-  if (!pending.value || !confirmed.value || busy.value) return
-  busy.value = true
-  try {
-    const user = await vaultCall<string>('create', {
-      envelope: pending.value.envelope,
-      user: account.value?.user,
-    })
-    const stored = await vaultStatus()
-    if (disposed) return
-    if (user !== account.value?.user || user !== stored.user || stored.envelope !== pending.value.envelope)
-      throw new Error()
-    activate(pending.value.key, user)
-    pending.value = undefined
-    ready()
-  } catch {
-    error.value = __(
-      'Setup could not be confirmed. Close and reopen Photos to check before trying again.',
-    )
+    error.value = pending.value
+      ? __('Setup could not be confirmed. Close and reopen Photos to check before trying again.')
+      : __('Could not unlock photos. Check your passphrase or recovery code.')
   } finally {
     busy.value = false
   }
 }
 
-async function ready() {
-  if (import.meta.env.VITE_NATIVE) await provisionBackup()
+async function ready(key: VaultKey, save = false) {
+  if (!current()) return key.fill(0)
+  if (save) {
+    try {
+      await remember(site, scope, key, current)
+    } catch {
+      if (current()) toast.error(__('Could not remember this device. Keep your recovery code for next time.'))
+    }
+  }
+  if (!current()) return key.fill(0)
+  activate(key, account.value!.user)
+  if (native) await provisionBackup()
   if (!disposed && unlocked.value) finishUnlock()
 }
 

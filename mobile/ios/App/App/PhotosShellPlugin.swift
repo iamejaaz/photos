@@ -2,6 +2,7 @@ import AuthenticationServices
 import Capacitor
 import Foundation
 import LocalAuthentication
+import Security
 import UIKit
 import UserNotifications
 
@@ -15,6 +16,10 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "shareText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenLockAvailable", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "confirmScreenLock", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "vaultTrustStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveVaultKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unlockVaultKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "forgetVaultKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureScreen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setLandscape", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise),
@@ -76,6 +81,90 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         let context = LAContext()
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: call.getString("title") ?? "Unlock") { confirmed, _ in
             call.resolve(["confirmed": confirmed])
+        }
+    }
+
+    private let vaultQueue = DispatchQueue(label: "io.frappe.photos.trusted")
+    private var pendingSaves: [String: LAContext] = [:]
+
+    private func withVaultItem(_ call: CAPPluginCall, _ work: @escaping (String, [String: Any]) -> Void) {
+        guard let scope = call.getString("scope"), scope.utf8.count == 64,
+              scope.utf8.allSatisfy({ "0123456789abcdef".utf8.contains($0) })
+        else { return call.reject("Invalid vault scope") }
+        vaultQueue.async {
+            work(scope, [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "io.frappe.photos.trusted",
+                kSecAttrAccount as String: scope,
+            ])
+        }
+    }
+
+    @objc func vaultTrustStatus(_ call: CAPPluginCall) {
+        withVaultItem(call) { _, item in
+            var query = item
+            let context = LAContext()
+            let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+            query[kSecReturnAttributes as String] = true
+            var attributes: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &attributes)
+            call.resolve(["available": available, "saved": status == errSecSuccess || status == errSecInteractionNotAllowed])
+        }
+    }
+
+    @objc func saveVaultKey(_ call: CAPPluginCall) {
+        guard let encoded = call.getString("key"), let key = Data(base64Encoded: encoded),
+              key.count == 32, key.base64EncodedString() == encoded else { return call.reject("Invalid vault key") }
+        withVaultItem(call) { scope, item in
+            let context = LAContext()
+            context.localizedFallbackTitle = ""
+            self.pendingSaves.updateValue(context, forKey: scope)?.invalidate()
+            context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Use biometrics to unlock Photos on this device") { ok, _ in
+                self.vaultQueue.async {
+                    defer { context.invalidate() }
+                    guard self.pendingSaves[scope] === context else { return call.reject("Save cancelled") }
+                    self.pendingSaves[scope] = nil
+                    guard ok, let access = SecAccessControlCreateWithFlags(
+                        nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil
+                    ) else { return call.reject("Could not confirm biometrics") }
+                    var entry = item
+                    entry[kSecAttrAccessControl as String] = access
+                    entry[kSecValueData as String] = key
+                    let status = SecItemDelete(item as CFDictionary)
+                    guard status == errSecSuccess || status == errSecItemNotFound,
+                          SecItemAdd(entry as CFDictionary, nil) == errSecSuccess
+                    else { return call.reject("Could not save vault key") }
+                    call.resolve()
+                }
+            }
+        }
+    }
+
+    @objc func unlockVaultKey(_ call: CAPPluginCall) {
+        withVaultItem(call) { _, item in
+            let context = LAContext()
+            defer { context.invalidate() }
+            context.localizedFallbackTitle = ""
+            let title = call.getString("title") ?? ""
+            context.localizedReason = title.isEmpty ? "Unlock Photos" : title
+            var query = item
+            query[kSecUseAuthenticationContext as String] = context
+            query[kSecReturnData as String] = true
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+                  let key = result as? Data, key.count == 32 else { return call.reject("Could not unlock Photos") }
+            call.resolve(["key": key.base64EncodedString()])
+        }
+    }
+
+    @objc func forgetVaultKey(_ call: CAPPluginCall) {
+        withVaultItem(call) { scope, item in
+            self.pendingSaves.removeValue(forKey: scope)?.invalidate()
+            let status = SecItemDelete(item as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { return call.reject("Could not forget vault key") }
+            call.resolve()
         }
     }
 

@@ -1,3 +1,4 @@
+import { forgetDevice } from '../vault/trust'
 import { stopSession } from './session'
 import { requireSite, secureSite } from './site'
 import { withPrefs } from './platform'
@@ -136,8 +137,10 @@ export const rememberAccount = async (account: Account) => {
   await writeAccounts([account, ...accounts])
 }
 
-export const forgetAccount = async (url: string) =>
-  writeAccounts((await savedAccounts()).filter((item) => item.url !== url))
+export const forgetAccount = async (url: string) => {
+  await forgetDevice(url)
+  await writeAccounts((await savedAccounts()).filter((item) => item.url !== url))
+}
 
 export const reloadApp = () => {
   window.stop()
