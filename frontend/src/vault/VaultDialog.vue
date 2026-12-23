@@ -8,13 +8,36 @@
       </template>
       <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
         <p class="text-base text-ink-gray-6">{{ hint }}</p>
-        <Button v-if="offerPasskey && !(creating && typing)" type="button" variant="solid" size="md" :disabled="busy" @click="usePasskey">
+        <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
+          <template v-if="approval.state === 'number'">
+            <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.number }}</p>
+            <p>{{ __('Tap Allow on your other device if it shows this number.') }}</p>
+          </template>
+          <template v-else-if="approval.state === 'waiting'">
+            <LoadingIndicator class="size-4 text-ink-gray-5" />
+            <p>{{ __('Open Photos on a device where your photos are already open. It will ask you to allow this one.') }}</p>
+            <p v-if="approval.devices.length" class="text-ink-gray-5">{{ lastOpen }}</p>
+          </template>
+          <template v-else>
+            <p>{{ approval.state === 'denied' ? __('The request was denied on your other device.') : __('The request timed out.') }}</p>
+            <Button type="button" @click="askApproval">{{ __('Ask again') }}</Button>
+          </template>
+        </div>
+        <Button v-if="offerPasskey && !(creating && typing)" type="button" :variant="approving ? 'subtle' : 'solid'" size="md" :disabled="busy" @click="usePasskey">
           {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
         </Button>
         <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
           {{ __('Unlock with biometrics') }}
         </Button>
         <template v-if="showField">
+          <div v-if="noPassword" class="flex flex-col gap-1 text-base text-ink-gray-6">
+            <p class="font-medium text-ink-gray-8">{{ offerPasskey ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
+            <ol class="list-decimal pl-5">
+              <li>{{ __('Open Photos on a device where your photos are already open.') }}</li>
+              <li>{{ __('Go to Settings, then Security, and tap Link a device.') }}</li>
+              <li>{{ __('Type the code it shows here.') }}</li>
+            </ol>
+          </div>
           <Password
             v-model="secret"
             size="md"
@@ -30,7 +53,7 @@
         </template>
         <template v-else>
           <ErrorMessage :message="error" />
-          <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ __('Use a password instead') }}</Button>
+          <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
         </template>
         <Button v-if="!creating && !resetting && !noPassword" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
           {{ recovering ? __('Use password') : __('Use recovery code') }}
@@ -51,6 +74,7 @@ import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
 import { remember, restore, trustScope, trustStatus } from './trust'
+import { lastActive, requestApproval, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
@@ -70,9 +94,18 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const showField = computed(() => !(creating.value && offerPasskey.value && !typing.value))
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; number?: number; devices: Device[] }>({ state: 'off', devices: [] })
+const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
+const lastOpen = computed(() => {
+  const [device] = approval.value.devices
+  return device.ago < 600
+    ? __('Your photos are open on {0}.', [device.name])
+    : __('Your photos were last open on {0}, {1}.', [device.name, lastActive(device.ago)])
+})
+const showField = computed(() =>
+  creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
-  noPassword.value ? __('Recovery code or device code') : recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
+  noPassword.value ? __('Device code or recovery code') : recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
 const title = computed(() =>
   loading.value ? __('Photos')
     : !account.value ? __("Couldn't open your photos")
@@ -83,9 +116,11 @@ const hint = computed(() => {
   if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
   if (noPassword.value)
-    return offerPasskey.value
-      ? __('Use your passkey. If this device has none, open Photos on a device that is already unlocked, go to Settings, then Security, and enter the recovery code or device code from there.')
-      : __('This account has no Photos password. Open Photos on a device that is already unlocked, go to Settings, then Security, and enter the recovery code or device code from there.')
+    return !approving.value
+      ? __('This device needs a code from a device where your photos are already open.')
+      : offerPasskey.value
+        ? __('Approve this device from another one, or use your passkey.')
+        : __('Approve this device from one where your photos are already open.')
   if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
   if (!showField.value) return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. A passkey unlocks them with your fingerprint or face.')
   return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
@@ -113,6 +148,7 @@ async function load() {
     const device = await trustStatus(scope)
     biometric.value = device.biometric
     saved.value = device.saved
+    if (!saved.value) void askApproval()
     if (saved.value && current()) await resume()
     else if (status.passkeys?.length && usedPasskey(status.user) && canPasskey && current()) await usePasskey()
   } catch {
@@ -132,8 +168,33 @@ async function resume() {
   } catch {
     saved.value = native && (await trustStatus(scope)).saved
     error.value = __('Could not unlock automatically. Use your Photos password or recovery code.')
+    void askApproval()
   } finally {
     busy.value = false
+  }
+}
+
+let asking = false
+
+async function askApproval() {
+  const status = account.value
+  if (asking || !status?.envelope || !current()) return
+  asking = true
+  approval.value = { state: 'waiting', devices: [] }
+  try {
+    const result = await requestApproval(
+      status.user,
+      scope,
+      (update) => (approval.value = { ...approval.value, ...update, state: update.number ? 'number' : approval.value.state }),
+      () => current() && !unlocked.value,
+    )
+    if (typeof result === 'string') approval.value = { state: result, devices: approval.value.devices }
+    else if (unlocked.value) result.fill(0)
+    else await ready(result, true)
+  } catch {
+    approval.value = { state: 'off', devices: [] }
+  } finally {
+    asking = false
   }
 }
 

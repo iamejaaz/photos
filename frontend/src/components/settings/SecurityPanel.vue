@@ -26,6 +26,15 @@
         </template>
         <Button @click="hide">{{ __('Hide') }}</Button>
       </template>
+      <template v-if="devices.length">
+        <p class="font-medium text-ink-gray-8">{{ __('Devices that opened your photos') }}</p>
+        <ul class="flex w-full flex-col gap-1">
+          <li v-for="row in devices" :key="row.device" class="flex justify-between gap-3">
+            <span>{{ row.name }}</span>
+            <span class="text-ink-gray-5">{{ row.device === deviceId() ? __('this device') : lastActive(row.ago) }}</span>
+          </li>
+        </ul>
+      </template>
     </div>
   </SettingsBody>
 </template>
@@ -41,9 +50,12 @@ import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
 import { vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
 import { trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
+import { deviceId, lastActive, listDevices, type Device } from '../../vault/approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const code = ref('')
+const devices = ref<Device[]>([])
+watch(unlocked, (open) => open && listDevices(getSessionUser()).then((rows) => (devices.value = rows.sort((a, b) => a.ago - b.ago)), () => {}), { immediate: true })
 let epoch = 0
 let timer: ReturnType<typeof setTimeout>
 function hide() {
