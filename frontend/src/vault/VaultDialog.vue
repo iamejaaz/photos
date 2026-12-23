@@ -11,7 +11,13 @@
         <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
           <template v-if="approval.state === 'number'">
             <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.number }}</p>
-            <p>{{ __('Tap Allow on your other device if it shows this number.') }}</p>
+            <p>
+              {{
+                approval.by
+                  ? __('Tap Allow on {0} if it shows this number.', [approval.by])
+                  : __('Tap Allow on your other device if it shows this number.')
+              }}
+            </p>
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
@@ -109,7 +115,7 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; number?: number; devices: Device[] }>({ state: 'off', devices: [] })
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; number?: number; by?: string; devices: Device[] }>({ state: 'off', devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
 const lastOpen = computed(() => {
   const [device] = approval.value.devices

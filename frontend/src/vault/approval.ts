@@ -81,7 +81,7 @@ export const listDevices = (user: string) => call<Device[]>('devices', { user })
 export async function requestApproval(
   user: string,
   scope: string,
-  update: (state: { devices?: Device[]; number?: number }) => void,
+  update: (state: { devices?: Device[]; number?: number; by?: string }) => void,
   alive: () => boolean,
 ): Promise<VaultKey | 'denied' | 'expired'> {
   const s = await sodium()
@@ -97,12 +97,13 @@ export async function requestApproval(
     const end = Date.now() + 280000
     while (alive() && Date.now() < end) {
       await sleep(peer ? 1500 : 2500)
-      const state = await call<{ key: string | null; answer: string | null }>('poll', { user, request }).catch(() => null)
+      const state = await call<{ key: string | null; answer: string | null; by?: string | null }>('poll', { user, request }).catch(() => null)
       if (!state || !alive()) continue
       if (!peer && state.key) {
         peer = decode(state.key, 32)
         await call('send', { user, request, part: 'opening', packet: base64(opening) })
-        update({ number: number(s, scope, opening, peer) })
+        const by = state.by ? new TextDecoder().decode(Uint8Array.from(state.by.match(/../g) ?? [], (x) => parseInt(x, 16))) : undefined
+        update({ number: number(s, scope, opening, peer), by })
       }
       if (peer && state.answer) {
         if (state.answer === 'denied') return 'denied'
@@ -143,7 +144,9 @@ export function watchApprovals(
       if (mine) drop()
       if (record.key) return
       const pair = s.crypto_box_keypair()
-      const won = await call<boolean>('send', { user, request: record.id, part: 'key', packet: base64(pair.publicKey) })
+      const won = await call<boolean>('send', {
+        user, request: record.id, part: 'key', packet: base64(pair.publicKey), device: deviceId(),
+      })
       if (won && !stopped) mine = { id: record.id, open: pair.publicKey, secret: pair.privateKey, shown: false }
       else pair.privateKey.fill(0)
       return

@@ -94,11 +94,11 @@ def pending(user: str, device: str, name: str):
 
 @frappe.whitelist(methods=["POST"])
 def poll(user: str, request: str):
-    return {part: _read(_stage(user, request, part)) for part in ("key", "answer")}
+    return {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by")}
 
 
 @frappe.whitelist(methods=["POST"])
-def send(user: str, request: str, part: str, packet: str):
+def send(user: str, request: str, part: str, packet: str, device: str = ""):
     if part not in SIZES:
         frappe.throw("Invalid device request")
     if not (part == "answer" and packet == "denied"):
@@ -106,4 +106,9 @@ def send(user: str, request: str, part: str, packet: str):
     record = _read(_slot(user))
     if not record or json.loads(record)["id"] != request:
         return False
-    return bool(frappe.cache.set(_stage(user, request, part), packet, nx=True, ex=LIFETIME))
+    won = bool(frappe.cache.set(_stage(user, request, part), packet, nx=True, ex=LIFETIME))
+    if won and part == "key":
+        name = _devices(user).get(device, {}).get("name")
+        if name:
+            frappe.cache.set(_stage(user, request, "by"), name.encode().hex(), ex=LIFETIME)
+    return won
