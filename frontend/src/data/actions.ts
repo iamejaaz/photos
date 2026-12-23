@@ -176,7 +176,7 @@ export async function hide(names: string[], value = true) {
     names,
     (count) =>
       tip
-        ? __('Hidden. To see it again, open Hidden and unlock it with your password or a code we email you.')
+        ? __('Hidden. To see it again, open Hidden and unlock it with the password you sign in with or a code we email you.')
         : (value ? hiddenLabel : backLabel)(count),
     (all) => setHidden(all, !value),
     value ? backLabel : hiddenLabel,

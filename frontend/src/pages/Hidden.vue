@@ -33,10 +33,10 @@
       />
     </template>
     <div v-else-if="!hasPassword" class="text-base text-ink-gray-5">
-      {{ __('Your account has no password yet. Get a code by email to see them.') }}
+      {{ __('You sign in without a password, so get a code by email to see them.') }}
     </div>
     <template v-else>
-      <div class="text-base text-ink-gray-5">{{ __('Enter your account password to see them.') }}</div>
+      <div class="text-base text-ink-gray-5">{{ __('Enter the password you sign in with. This is not your Photos password.') }}</div>
       <Password v-model="password" class="w-full" :aria-label="__('Password')" :autofocus="!screenLock" />
     </template>
     <ErrorMessage :message="passwordError" />
