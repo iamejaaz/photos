@@ -5,9 +5,9 @@
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
-        :description="__('Exports exclude encrypted photos. Download those individually from Photos.')"
+        :description="enrolled ? __('Your photos are encrypted, so the server cannot pack them. To download them, select photos in Photos and press Download.') : __('Get one zip file with all your photos and videos.')"
       >
-        <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
+        <Button v-if="!enrolled" @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
       </SettingsRow>
       <SettingsRow
         :title="__('Delete unencrypted photos')"

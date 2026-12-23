@@ -1,10 +1,10 @@
 <template>
   <SettingsHeader
     :title="__('Export')"
-    :description="__('Exports contain only unencrypted photos and videos. Download encrypted originals individually from Photos.')"
+    :description="enrolled ? __('Your photos are encrypted, so the server cannot pack them. To download them, select photos in Photos and press Download.') : __('Get one zip file with all your photos and videos.')"
   />
   <SettingsBody>
-    <div class="flex flex-col gap-4 pt-2">
+    <div v-if="!enrolled" class="flex flex-col gap-4 pt-2">
       <ul class="flex list-disc flex-col gap-2 pl-5 text-base text-ink-gray-7">
         <li>{{ __('Original quality, sorted into a folder per year.') }}</li>
         <li>{{ __('Dates and places are written into each photo, so other apps show them right.') }}</li>
@@ -16,7 +16,7 @@
       <div>
         <Button variant="solid" @click="startExport(exportLibrary)">
           <template #prefix><LucideFileArchive class="size-4" /></template>
-          {{ __('Export unencrypted library') }}
+          {{ __('Export library') }}
         </Button>
       </div>
     </div>
@@ -29,4 +29,5 @@ import LucideFileArchive from '~icons/lucide/file-archive'
 
 import { exportLibrary } from '../../resources/export'
 import { exportHint, startExport } from '../../data/imports'
+import { enrolled } from '../../vault/session'
 </script>
