@@ -81,6 +81,15 @@ class TestAlbumKeys(IntegrationTestCase):
         frappe.set_user(self.friend)
         self.assertRaises(frappe.PermissionError, keys.content, self.album, self.file, "original")
 
+    def test_revoke_drops_disabled_members(self):
+        keys.share(self.album, self.epoch, self.friend, packet(80))
+        keys.share(self.album, self.epoch, albums.PUBLIC, "")
+        change = (self.album, self.epoch, albums.PUBLIC, "b" * 32, {self.file: packet(72, 2)}, {}, packet(51))
+        self.assertRaises(frappe.PermissionError, keys.revoke, *change)
+        frappe.db.set_value("User", self.friend, "enabled", 0)
+        keys.revoke(*change)
+        self.assertEqual(keys.owner_state(self.album)["recipients"], {})
+
     def test_public_link_and_visibility(self):
         keys.share(self.album, self.epoch, albums.PUBLIC, "")
         frappe.set_user("Guest")

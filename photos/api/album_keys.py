@@ -235,17 +235,27 @@ def share(album: str, epoch: str, principal: str, packet: str):
     return True
 
 
+def _disabled(users):
+    return not users or not frappe.db.count("User", {"name": ["in", list(users)], "enabled": 1})
+
+
 @frappe.whitelist(methods=["POST"])
 def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, recipients: dict, title: str):
     doc = _owner(album, epoch)
     grants = _active(album, doc)
     _check(principal in grants and _epoch(new_epoch) != epoch)
     del grants[principal]
-    _check(set(recipients) == set(grants) - {PUBLIC} and set(items) == set(_items(album)))
-    for user, packet in recipients.items():
+    kept = set(grants) - {PUBLIC}
+    _check(set(recipients) <= kept and set(items) == set(_items(album)))
+    for user in kept:
+        packet = recipients.get(user)
         if isinstance(grants[user], dict):
-            _check(isinstance(packet, dict) and set(packet) == set(grants[user]))
+            _check(isinstance(packet, dict) and set(packet) <= set(grants[user]) and _disabled(set(grants[user]) - set(packet)))
             grants[user] = {name: _packet(value, 80) for name, value in packet.items()}
+        elif packet is None:
+            _check(_disabled({user}))
+            del grants[user]
+            drive.revoke(doc.node, user)
         else:
             grants[user] = _packet(packet, 80)
     for file, wrapped in items.items():

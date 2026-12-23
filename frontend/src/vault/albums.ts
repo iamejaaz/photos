@@ -274,9 +274,10 @@ export async function addEncryptedFiles(album: string, files: string[]) {
   return call<number>('add', { album, epoch, items })
 }
 
-async function recipientPacket(key: VaultKey, principal: string) {
+async function recipientPacket(key: VaultKey, principal: string, required = true) {
   const s = await sodium()
   const recipient = await call<string>('lookup', { user: principal })
+  if (!recipient && !required) return ''
   if (!recipient) throw new Error(__('Ask this person to open the updated Photos app first.'))
   return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
 }
@@ -329,10 +330,15 @@ export async function revokeAlbumKey(album: string, principal: string) {
     const recipients: State['recipients'] = Object.create(null)
     for (const [user, grant] of Object.entries(state.recipients)) {
       if (user === principal) continue
-      if (typeof grant === 'string') recipients[user] = await recipientPacket(key, user)
-      else {
+      if (typeof grant === 'string') {
+        const packet = await recipientPacket(key, user, false)
+        if (packet) recipients[user] = packet
+      } else {
         const packets: Packets = Object.create(null)
-        for (const member of Object.keys(grant)) packets[member] = await recipientPacket(key, member)
+        for (const member of Object.keys(grant)) {
+          const packet = await recipientPacket(key, member, false)
+          if (packet) packets[member] = packet
+        }
         recipients[user] = packets
       }
     }
