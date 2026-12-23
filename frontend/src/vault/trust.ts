@@ -90,7 +90,8 @@ export async function forgetDevice(site = siteOrigin()) {
 export async function remember(site: string, scope: string, key: VaultKey, current: () => boolean) {
   // A missing or invalidated device key must not silently drop a biometric requirement.
   const previous = localStorage.getItem(marker(site))
-  if (!current() || (hasDeviceKey(site) && (native || previous !== scope))) throw new Error()
+  if (!current() || (hasDeviceKey(site) && native)) throw new Error()
+  if (previous && previous !== scope && !previous.startsWith(saving)) await remove(previous).catch(() => {})
   // Only publish the marker after the key write completes. Interrupted first
   // writes may be retried because no registration request has been sent yet.
   const pending = saving + scope

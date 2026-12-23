@@ -9,7 +9,7 @@
         {{ __('People you add can see every photo in your library, and the ones you add later.') }}
       </div>
       <div v-if="album.encrypted" class="text-base text-ink-gray-6">
-        {{ __('Invite people who have set up Photos. They can view and download these items. Removing access will also replace any public link.') }}
+        {{ __('People need to have set up Photos first.') }}
       </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
@@ -71,7 +71,7 @@
           </div>
           <span class="px-2 text-base text-ink-gray-6">{{ __('Owner') }}</span>
         </li>
-        <li v-for="person in people" :key="person.principal" class="flex items-center gap-3 py-2">
+        <li v-for="person in people" :key="person.principal" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
           <Avatar v-if="person.user" size="xl" :image="person.image" :label="person.name" />
           <span
             v-else
@@ -84,7 +84,7 @@
             <div class="truncate text-sm text-ink-gray-5">{{ person.user ? person.principal : __('Group') }}</div>
           </div>
           <Select
-            class="w-36 shrink-0 sm:w-40"
+            class="order-last w-full sm:order-none sm:w-40 sm:shrink-0"
             :model-value="person.role"
             :options="rolesFor(person.role)"
             :disabled="busy === person.principal"

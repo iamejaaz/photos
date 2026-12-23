@@ -324,7 +324,7 @@ async function takenOn(file: File) {
   if (!file.type.startsWith('image/')) return file.lastModified
   try {
     const { default: exifr } = await import('exifr/dist/lite.esm.mjs')
-    const taken = (await exifr.parse(file, { pick: ['DateTimeOriginal'] }))?.DateTimeOriginal
+    const taken = (await exifr.parse(file, { exif: { pick: ['DateTimeOriginal'] } }))?.DateTimeOriginal
     return taken instanceof Date && taken.getTime() > 0 ? taken.getTime() : file.lastModified
   } catch {
     return file.lastModified

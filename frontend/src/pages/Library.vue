@@ -41,8 +41,8 @@
         >
           <div class="aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
-              v-if="album.cover"
-              :src="thumbnailUrl(album.cover, album.name)"
+              v-if="album.cover_thumb || (album.cover && !album.encrypted)"
+              :src="album.cover_thumb ?? thumbnailUrl(album.cover!, album.name)"
               class="size-full object-cover"
               alt=""
             />
@@ -99,6 +99,7 @@ import { useBackupOn } from '../composables/useBackupOn'
 import { thumbnailUrl } from '../resources/media'
 import { albums, albumsLoaded, loadAlbums } from '../data/albums'
 import { libraryShare, openSettings } from '../data/dialogs'
+import { enrolled } from '../vault/session'
 import { checkLibraryMedia, libraryHasMedia } from '../data/prefs'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -130,11 +131,9 @@ const actions = computed<{ label: string; icon: Component; route?: string; onCli
       ]
     : []),
   { label: __('Share your library'), icon: LucideUsers, onClick: () => (libraryShare.open = true) },
-  {
-    label: __('Import from Google Photos'),
-    icon: LucideHardDriveDownload,
-    onClick: () => openSettings('import'),
-  },
+  ...(enrolled.value === false
+    ? [{ label: __('Import from Google Photos'), icon: LucideHardDriveDownload, onClick: () => openSettings('import') }]
+    : []),
   { label: __('Settings'), icon: LucideSettings, onClick: () => openSettings() },
 ])
 

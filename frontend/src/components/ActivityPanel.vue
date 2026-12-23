@@ -31,13 +31,13 @@
             <LucideHeart class="size-3.5 fill-current text-ink-red-3" />
             {{ item.file ? __('liked a photo') : __('liked this album') }}
           </p>
-          <button v-if="item.file" class="mt-1.5" @click="emit('open-photo', item.file)">
+          <button v-if="item.file" class="mt-1.5" :aria-label="__('Open photo')" @click="emit('open-photo', item.file)">
             <img :src="thumbnailUrl(item.file, album)" class="size-14 rounded-5 object-cover" alt="" />
           </button>
         </div>
         <button
           v-if="item.owner === sessionUser || canModerate"
-          class="invisible self-start rounded-4 p-1 text-ink-gray-5 hover:bg-surface-gray-2 group-hover:visible"
+          class="self-start rounded-4 p-1 text-ink-gray-5 hover:bg-surface-gray-2 focus-visible:visible group-hover:visible md:invisible"
           :aria-label="__('Remove')"
           @click="remove(item.name)"
         >
@@ -53,7 +53,7 @@
         :placeholder="__('Add a comment')"
         @keydown.enter.exact.prevent="send"
       />
-      <Button variant="solid" type="submit" :disabled="!draft.trim()" :loading="sending">
+      <Button variant="solid" type="submit" :aria-label="__('Send comment')" :disabled="!draft.trim()" :loading="sending">
         <template #icon><LucideSendHorizontal class="size-4" /></template>
       </Button>
     </form>

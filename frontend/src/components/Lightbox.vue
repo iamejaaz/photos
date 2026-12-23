@@ -378,7 +378,7 @@
                 <InfoRow v-if="photo?.people?.length" :icon="LucideUserRound" :title="photo.people.join(', ')" />
                 <InfoRow v-if="meta?.camera" :icon="LucideAperture" :title="meta.camera" />
                 <InfoRow
-                  v-if="details.added_by"
+                  v-if="details.added_by && !photo.added_by_name"
                   :icon="LucideUserRound"
                   :title="__('Added by {0}', [details.added_by])"
                 />
@@ -472,7 +472,7 @@
                 </InfoRow>
               </dl>
             </section>
-            <section v-if="details.folder">
+            <section v-if="details.folder && details.folder_title">
               <div class="mb-2 text-sm font-medium text-ink-gray-5">
                 {{ __('Folder') }}
               </div>

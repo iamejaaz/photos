@@ -75,7 +75,8 @@ import { albums } from '../data/albums'
 import { clearRecentSearches } from '../data/search'
 import { getStorage, spaceText } from '../resources/account'
 import { upload } from '../data/uploads'
-import { libraryShare, openSettings, shortcutsHelp } from '../data/dialogs'
+import { enrolled } from '../vault/session'
+import { libraryShare, openSettings, settings, shortcutsHelp } from '../data/dialogs'
 import { themeOptions } from '../data/theme'
 import { hasNewShares } from '../data/prefs'
 
@@ -94,7 +95,7 @@ const mainItems = computed(() => [
   item(__('Explore'), LucideCompass, 'photos-explore'),
   item(__('People'), LucideUsersRound, 'photos-people'),
   item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value),
-])
+].filter((entry) => entry.to.name !== 'photos-people' || !settings.data || settings.data.people || settings.data.can_manage))
 const libraryItems = computed(() => [
   item(__('Favourites'), LucideStar, 'photos-favourites'),
   item(__('Albums'), LucideBookImage, 'photos-albums'),
@@ -129,11 +130,9 @@ const menuItems = computed(() => [
         icon: 'lucide-users',
         onClick: () => (libraryShare.open = true),
       },
-      {
-        label: __('Import from Google Photos'),
-        icon: 'lucide-hard-drive-download',
-        onClick: () => openSettings('import'),
-      },
+      ...(enrolled.value === false
+        ? [{ label: __('Import from Google Photos'), icon: 'lucide-hard-drive-download', onClick: () => openSettings('import') }]
+        : []),
       { label: __('Settings'), icon: 'lucide-settings', onClick: () => openSettings() },
       {
         label: __('Keyboard shortcuts'),

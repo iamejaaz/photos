@@ -26,6 +26,8 @@
                 class="relative aspect-square overflow-hidden bg-surface-gray-2"
                 :disabled="inAlbum.has(photo.name)"
                 :title="inAlbum.has(photo.name) ? __('Already in this album') : undefined"
+                :aria-label="photo.file_name"
+                :aria-pressed="picked.has(photo.name)"
                 @click="toggle(photo.name)"
               >
                 <img

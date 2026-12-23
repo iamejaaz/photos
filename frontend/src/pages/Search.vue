@@ -10,7 +10,7 @@
       v-model="query"
       autocapitalize="off"
       autocorrect="off"
-      :placeholder="enrolled === false ? __('Search people, places, things, dates') : __('Search file names, dates and types on this device')"
+      :placeholder="enrolled === false ? __('Search people, places, things, dates') : __('Search names, dates, types')"
       enterkeyhint="search"
       @keydown.esc="query = ''"
     >
