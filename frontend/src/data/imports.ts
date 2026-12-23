@@ -81,11 +81,12 @@ function cancelDownload(id: string) {
   cancelExport(id).catch(() => {})
 }
 
-export function exportReady(id: string, url: string, title: string) {
+export function exportReady(id: string, url: string, title: string, skipped = 0) {
   const save = () => {
     if (!import.meta.env.VITE_NATIVE) return window.location.assign(url)
     import('../native/save').then(({ saveFiles }) => saveFiles([{ url, name: title }]))
   }
+  if (skipped) toast.warning(__('{0} files could not be read and are not in the download.', [skipped]))
   if (takeDownload(id)) return save()
   toast.success(__('{0} is ready', [title]), {
     duration: 30000,

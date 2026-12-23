@@ -64,7 +64,7 @@ def build_export(user, files, title, by_album=None, export_id=None, token=None):
     try:
         if _cancelled(token):
             raise ExportCancelled
-        url, file_name = _build(user, files, title, by_album, export_id, token)
+        url, file_name, skipped = _build(user, files, title, by_album, export_id, token)
     except ExportCancelled:
         return
     except Exception as error:
@@ -74,7 +74,7 @@ def build_export(user, files, title, by_album=None, export_id=None, token=None):
         return
     _finish(user, export_id)
     frappe.publish_realtime(
-        "photos-export-ready", {"id": export_id, "url": url, "title": file_name}, user=user
+        "photos-export-ready", {"id": export_id, "url": url, "title": file_name, "skipped": skipped}, user=user
     )
 
 
@@ -104,11 +104,11 @@ def _build(user, files, title, by_album, export_id=None, token=None):
     )
     with tempfile.TemporaryDirectory() as folder:
         target = Path(folder) / "export.zip"
-        _write_zip(target, rows, user, by_album, export_id, file_name, token)
+        skipped = _write_zip(target, rows, user, by_album, export_id, file_name, token)
         with open(target, "rb") as handle:
             blob = put_blob(handle, is_private=True, filename=file_name)
     frappe.db.commit()
-    return signed_url_for_blob(blob, file_name, DOWNLOAD_TTL, as_attachment=True), file_name
+    return signed_url_for_blob(blob, file_name, DOWNLOAD_TTL, as_attachment=True), file_name, skipped
 
 
 def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
@@ -116,6 +116,7 @@ def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
 
     used = set()
     albums = {}
+    skipped = []
     shown = 0
     with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
         for done, row in enumerate(rows):
@@ -144,10 +145,14 @@ def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
                     ):
                         shutil.copyfileobj(source, entry, 1024 * 1024)
             except drive.DriveError:
+                skipped.append(row.name)
                 continue
             albums[row.name] = arcname
         if not by_album:
             archive.writestr("albums.json", json.dumps(_album_index(user, albums), indent=1))
+    if skipped:
+        frappe.log_error("Photos export left out files that could not be read", ", ".join(skipped))
+    return len(skipped)
 
 
 def with_metadata(data, row):
