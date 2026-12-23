@@ -30,8 +30,8 @@
           {{ __('Unlock with biometrics') }}
         </Button>
         <template v-if="showField">
-          <div v-if="noPassword" class="flex flex-col gap-1 text-base text-ink-gray-6">
-            <p class="font-medium text-ink-gray-8">{{ offerPasskey ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
+          <div v-if="noPassword || linking" class="flex flex-col gap-1 text-base text-ink-gray-6">
+            <p class="font-medium text-ink-gray-8">{{ offerPasskey && !linking ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
             <ol class="list-decimal pl-5">
               <li>{{ __('Open Photos on a device where your photos are already open.') }}</li>
               <li>{{ __('Go to Settings, then Security, and tap Link a device.') }}</li>
@@ -46,6 +46,15 @@
             :aria-label="fieldLabel"
             :placeholder="fieldLabel"
           />
+          <Password
+            v-if="creating || resetting"
+            v-model="again"
+            size="md"
+            class="w-full"
+            autocomplete="off"
+            :aria-label="__('Type it again')"
+            :placeholder="__('Type it again')"
+          />
           <ErrorMessage :message="error" />
           <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
             {{ creating || resetting ? __('Save password') : __('Unlock') }}
@@ -55,8 +64,11 @@
           <ErrorMessage :message="error" />
           <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
         </template>
-        <Button v-if="!creating && !resetting && !noPassword" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
+        <Button v-if="!creating && !resetting && !noPassword && !linking" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
           {{ recovering ? __('Use password') : __('Use recovery code') }}
+        </Button>
+        <Button v-if="!creating && !resetting && !noPassword && !recovering" type="button" variant="ghost" :disabled="busy" @click="linking = !linking; secret = ''; error = ''">
+          {{ linking ? __('Use password') : __('Use a code from another device') }}
         </Button>
       </form>
     </div>
@@ -66,6 +78,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Button, Dialog, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
 import { useBackClose } from '../composables/useBackClose'
+import { openSettings } from '../data/dialogs'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
 import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
@@ -80,6 +93,8 @@ const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
 const account = ref<Awaited<ReturnType<typeof vaultStatus>>>()
 const secret = ref('')
+const again = ref('')
+const linking = ref(false)
 const creating = ref(false)
 const recovering = ref(false)
 const resetting = ref(false)
@@ -105,7 +120,13 @@ const lastOpen = computed(() => {
 const showField = computed(() =>
   creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
-  noPassword.value ? __('Device code or recovery code') : recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
+  noPassword.value
+    ? __('Device code or recovery code')
+    : linking.value
+      ? __('Device code')
+      : recovering.value && !resetting.value
+        ? __('Recovery code')
+        : __('Photos password'))
 const title = computed(() =>
   loading.value ? __('Photos')
     : !account.value ? __("Couldn't open your photos")
@@ -129,7 +150,7 @@ const hint = computed(() => {
   return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })
 const focusField = () => nextTick(() => document.querySelector<HTMLInputElement>('.vault-field input')?.focus())
-watch([loading, recovering, resetting, typing], focusField)
+watch([loading, recovering, resetting, typing, linking], focusField)
 let scope = ''
 let disposed = false
 const current = () => !disposed && site === siteOrigin() && account.value?.user === getSessionUser()
@@ -252,6 +273,10 @@ async function submit() {
     error.value = __('Use at least 12 characters.')
     return
   }
+  if ((creating.value || resetting.value) && input !== again.value) {
+    error.value = __('The two passwords are not the same.')
+    return
+  }
   busy.value = true
   error.value = ''
   const saving = creating.value || resetting.value
@@ -259,6 +284,11 @@ async function submit() {
     secret.value = ''
     if (creating.value) {
       await setup(input)
+      again.value = ''
+      toast.success(__('Photos password saved. Keep a recovery code too, in case you forget it.'), {
+        duration: 10000,
+        action: { label: __('Get code'), onClick: () => openSettings('security') },
+      })
       return
     }
     if (!status.envelope) return
@@ -270,6 +300,7 @@ async function submit() {
       account.value = { ...status, envelope }
       scope = await trustScope(site, status.user, envelope)
       const key = recovered
+      again.value = ''
       recovered = undefined
       resetting.value = recovering.value = false
       await ready(key, true)
