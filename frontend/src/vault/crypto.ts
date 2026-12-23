@@ -320,21 +320,33 @@ function validate(data: Preview): Preview {
   return data
 }
 
+async function takenOn(file: File) {
+  if (!file.type.startsWith('image/')) return file.lastModified
+  try {
+    const { default: exifr } = await import('exifr/dist/lite.esm.mjs')
+    const taken = (await exifr.parse(file, { pick: ['DateTimeOriginal'] }))?.DateTimeOriginal
+    return taken instanceof Date && taken.getTime() > 0 ? taken.getTime() : file.lastModified
+  } catch {
+    return file.lastModified
+  }
+}
+
 export async function encryptMedia(
   key: VaultKey,
   file: File,
   visual: (file: File) => Promise<Visual> = thumbnail
 ) {
   if (!supportedMime(file.type) || !file.size) throw new Error('Unsupported media')
-  const [name, { thumb, width, height, duration }] = await Promise.all([
+  const [name, { thumb, width, height, duration }, date] = await Promise.all([
     encryptedName(key, file),
     visual(file),
+    takenOn(file),
   ])
   const id = name.slice(0, -5)
   const metadata = validate({
     name: file.name,
     mime: file.type,
-    date: file.lastModified,
+    date,
     size: file.size,
     thumb,
     width,
