@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import secrets
 
@@ -102,6 +103,34 @@ def unlock_with_code(code: str):
         frappe.throw("That code is not right.")
     frappe.cache.delete_value(_code_key())
     frappe.cache.set_value(_key(), 1, expires_in_sec=UNLOCK_SECONDS)
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=20, seconds=10 * 60, user_based=True)
+def key_challenge():
+    from nacl.public import PublicKey, SealedBox
+
+    key = frappe.db.get_value("Photo Vault", {"user": frappe.session.user}, "sharing_key")
+    if not key:
+        frappe.throw("Set up Photos encryption first.")
+    challenge = secrets.token_bytes(32)
+    proof = hashlib.sha256(b"photos-hidden:" + challenge).hexdigest()
+    frappe.cache.set_value(_proof_key(), proof, expires_in_sec=120)
+    return base64.b64encode(SealedBox(PublicKey(base64.b64decode(key))).encrypt(challenge)).decode()
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=10, seconds=10 * 60, user_based=True)
+def unlock_with_key(proof: str):
+    saved = frappe.cache.get_value(_proof_key())
+    frappe.cache.delete_value(_proof_key())
+    if not saved or not secrets.compare_digest(saved, proof or ""):
+        frappe.throw("Could not confirm your Photos key. Try again.")
+    frappe.cache.set_value(_key(), 1, expires_in_sec=UNLOCK_SECONDS)
+
+
+def _proof_key():
+    return f"photos-hidden-proof:{frappe.session.user}:{frappe.session.sid}"
 
 
 def _code_key():

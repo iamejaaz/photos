@@ -54,6 +54,21 @@ async function identity(master: VaultKey) {
   }
 }
 
+export async function keyProof(master: VaultKey, label: string, challenge: () => Promise<string>) {
+  const s = await sodium()
+  const pair = await identity(master)
+  try {
+    const opened = s.crypto_box_seal_open(decode(await challenge(), 80), pair.publicKey, pair.privateKey)
+    try {
+      return s.crypto_hash_sha256(new Uint8Array([...new TextEncoder().encode(label), ...opened]), 'hex')
+    } finally {
+      opened.fill(0)
+    }
+  } finally {
+    pair.privateKey.fill(0)
+  }
+}
+
 async function unseal(master: VaultKey, packet: string, length = 80) {
   const s = await sodium()
   const pair = await identity(master)
