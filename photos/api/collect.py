@@ -6,6 +6,7 @@ import frappe
 from frappe.rate_limiter import rate_limit
 from photos import drive
 from photos.api.albums import ALBUM, _broadcast, _require, _require_plaintext_upload
+from photos.utils.formats import MAX_PIXELS
 
 MAX_SIZE = 100 * 1024 * 1024
 GUEST_DAILY_LIMIT = 500
@@ -108,6 +109,8 @@ def _looks_valid(content, suffix):
 
     try:
         with Image.open(BytesIO(content)) as image:
+            if image.width * image.height > MAX_PIXELS:
+                return False
             image.verify()
     except Exception:
         return False

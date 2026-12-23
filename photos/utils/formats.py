@@ -210,7 +210,7 @@ def enqueue_display_video(name):
             timeout=60 * 60,
             deduplicate=True,
             job_id=f"photo-display-video::{name}",
-            enqueue_after_commit=False,
+            enqueue_after_commit=True,
         )
     except frappe.QueueOverloaded:
         pass

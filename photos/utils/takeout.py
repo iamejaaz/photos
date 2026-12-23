@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 import tempfile
 import zipfile
 from collections import defaultdict
@@ -20,6 +21,7 @@ NUMBERED = re.compile(r"^(.*)\((\d+)\)$")
 SUPPLEMENTAL = ".supplemental-metadata"
 SUFFIX = re.compile(r"\.s[a-z-]*$")
 TRUNCATED_AT = 46
+MAX_SIDECAR = 5 * 1024 * 1024
 
 
 class Entry:
@@ -32,7 +34,13 @@ class Entry:
         self.key = (info.file_size, info.CRC)
 
     def read(self):
+        if self.info.file_size > MAX_SIDECAR:
+            raise ValueError("Sidecar too large")
         return self.archive.read(self.info)
+
+    def save(self, path):
+        with self.archive.open(self.info) as source, open(path, "wb") as target:
+            shutil.copyfileobj(source, target)
 
 
 class Export:
@@ -49,7 +57,7 @@ class Export:
                     media.append(entry)
                 elif suffix == ".json":
                     if entry.name.startswith(("metadata", "métadonnées")):
-                        title = json.loads(entry.read()).get("title")
+                        title = _title(entry)
                         if title:
                             self.album_titles[entry.folder] = title
                     else:
@@ -83,6 +91,13 @@ class Export:
     def close(self):
         for archive in self.archives:
             archive.close()
+
+
+def _title(entry):
+    try:
+        return json.loads(entry.read()).get("title")
+    except (ValueError, AttributeError):
+        return None
 
 
 def read_export(name):
@@ -158,6 +173,8 @@ def selected(item, options):
 
 
 def _import(doc, export, options, user):
+    from photos.utils.library import claim_import, release_import
+
     items = [item for item in export.items if selected(item, options)]
     chosen_albums = None if options.get("mode", "all") == "all" else set(options.get("albums") or [])
     doc.db_set({"total": len(items), "done": 0})
@@ -165,15 +182,19 @@ def _import(doc, export, options, user):
     albums = defaultdict(list)
     for done, item in enumerate(items, 1):
         name = _existing([item["source"]], user).get(item["source"])
-        if name:
+        if name or not claim_import(user, item["source"]):
             skipped += 1
         else:
-            name = _add(item, options.get("favourites", True), user)
+            try:
+                name = _add(item, options.get("favourites", True), user)
+            except Exception:
+                release_import(user, item["source"])
+                raise
             imported += 1
-        for index in item["albums"]:
+        for index in item["albums"] if name else []:
             if chosen_albums is None or index in chosen_albums:
                 albums[export.albums[index]].append(name)
-        if item["archived"]:
+        if name and item["archived"]:
             _archive(name, user)
         if done % 10 == 0 or done == len(items):
             doc.db_set("done", done)
@@ -246,7 +267,7 @@ def _add(item, favourites, user):
     entry, details, source, taken = item["entries"][0], item["details"], item["source"], item["taken"]
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / entry.name
-        path.write_bytes(entry.read())
+        entry.save(path)
         name = add_file(path, user, taken)
 
     updates = {"source": source}

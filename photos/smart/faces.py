@@ -5,7 +5,7 @@ import frappe
 
 from photos.smart import assets
 from photos.smart.settings import enabled
-from photos.utils import auto_albums, formats
+from photos.utils import auto_albums, formats, lock_user, saved_default
 
 DETECT_SIDE = 1280
 MIN_FACE = 48
@@ -58,6 +58,8 @@ def scan_file(file_name):
         return
     with formats.source(file, system=True, missing_ok=True) as path:
         found = (_video_faces(path) if formats.is_video(file) else _image_faces(path)) if path else []
+        if found:
+            lock_user(file.owner)
         for face in found:
             doc = frappe.get_doc({"doctype": "Photo Face", "file": file_name, **face}).insert(
                 ignore_permissions=True
@@ -249,8 +251,9 @@ def _assign(face, owner):
         if score > best_score:
             best, best_score = person, score
 
-    if best:
-        stored, count = frappe.db.get_value("Photo Person", best.name, ["centroid", "face_count"], for_update=True)
+    current = best and frappe.db.get_value("Photo Person", best.name, ["centroid", "face_count"], for_update=True)
+    if current:
+        stored, count = current
         count = count or 1
         centroid = _decode(stored) * count + vector
         centroid /= np.linalg.norm(centroid) or 1
@@ -315,8 +318,10 @@ def share_photo(first, second):
     )
 
 
-def dismissed_pairs(owner=None):
-    return set(json.loads(frappe.defaults.get_user_default(NOT_SAME, owner or frappe.session.user) or "[]"))
+def dismissed_pairs(owner=None, *, fresh=False):
+    owner = owner or frappe.session.user
+    saved = saved_default(NOT_SAME, owner) if fresh else frappe.defaults.get_user_default(NOT_SAME, owner)
+    return set(json.loads(saved or "[]"))
 
 
 def _maybe_update_cover(person, face):
@@ -477,8 +482,9 @@ def regroup(owner):
 
     for person in frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"):
         recompute(person)
-    dismissed = dismissed_pairs(owner)
     while True:
+        lock_user(owner)
+        dismissed = dismissed_pairs(owner)
         rows = frappe.get_all(
             "Photo Person",
             filters={"owner": owner},
@@ -500,6 +506,7 @@ def regroup(owner):
             break
         keep, drop = sorted(pair, key=lambda row: -(row.face_count or 0))
         _absorb(keep, drop)
+        frappe.db.commit()
     for row in frappe.get_all(
         "Photo Person",
         filters={"owner": owner, "face_count": 1, "person_name": ["is", "not set"]},
@@ -534,13 +541,14 @@ def lock_people(names):
 
 
 def merge_person(source, target):
-    lock_people([source, target])
     owner = frappe.db.get_value("Photo Person", target, "owner")
+    lock_user(owner)
+    lock_people([source, target])
     frappe.db.set_value("Photo Face", {"person": source}, "person", target, update_modified=False)
     auto_albums.replace_person(source, target)
     _carry_preferences(source, target, owner)
     frappe.delete_doc("Photo Person", source, ignore_permissions=True, force=True)
-    dismissed = dismissed_pairs(owner)
+    dismissed = dismissed_pairs(owner, fresh=True)
     carried = {
         "|".join(sorted(people))
         for pair in dismissed
@@ -551,7 +559,7 @@ def merge_person(source, target):
 
 
 def _carry_preferences(source, target, owner):
-    saved = frappe.defaults.get_user_default("photos_preferences", owner)
+    saved = saved_default("photos_preferences", owner)
     preferences = json.loads(saved) if saved else {}
     hidden = preferences.get("memory_hidden_people") or []
     if source not in hidden and preferences.get("me") != source:

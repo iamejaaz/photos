@@ -57,7 +57,7 @@ def backfill(album, people):
 
 def replace_person(source, target):
     for album in albums_for(source):
-        people = json.loads(frappe.db.get_value(ALBUM, album, "auto_people") or "[]")
+        people = json.loads(frappe.db.get_value(ALBUM, album, "auto_people", for_update=True) or "[]")
         people = list(dict.fromkeys(target if person == source else person for person in people))
         frappe.db.set_value(ALBUM, album, "auto_people", json.dumps(people), update_modified=False)
     for album in albums_for(target):

@@ -32,3 +32,15 @@ def store_file(path, owner, parent=None, modified=None, *, album_owner=None):
         )
     finally:
         frappe.flags.photos_inline_extract = False
+
+
+def _claim_key(user, source):
+    return frappe.cache.make_key(f"photos-import:{user}:{source}")
+
+
+def claim_import(user, source):
+    return bool(frappe.cache.set(_claim_key(user, source), 1, nx=True, ex=30 * 60))
+
+
+def release_import(user, source):
+    frappe.cache.delete(_claim_key(user, source))

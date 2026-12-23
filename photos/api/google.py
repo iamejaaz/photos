@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 import frappe
 import requests
+from frappe.rate_limiter import rate_limit
 from frappe.utils import get_url
 from frappe.utils.password import get_decrypted_password, remove_encrypted_password, set_encrypted_password
 
@@ -111,7 +112,7 @@ def connected(nonce: str, handoff: str | None = None, error: str | None = None):
     key = CONNECT.format(nonce)
     attempt = frappe.cache.get_value(key)
     frappe.cache.delete_value(key)
-    if not attempt:
+    if not attempt or not (attempt.get("native") or frappe.session.user == attempt["user"]):
         return _back_to_app(None, "expired")
     outcome = error if error in ("cancelled", "failed") else "cancelled"
     if handoff and not error:
@@ -182,11 +183,14 @@ def picking_done(session_id: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=20, seconds=60 * 60, user_based=True)
 def import_picked(session_id: str):
     frappe.enqueue(
         "photos.api.google.run_import",
         queue="long",
         timeout=4 * 60 * 60,
+        job_id=f"photos-google-import:{frappe.session.user}:{session_id}",
+        deduplicate=True,
         session_id=session_id,
         user=frappe.session.user,
     )
@@ -195,7 +199,7 @@ def import_picked(session_id: str):
 def run_import(session_id, user):
     import tempfile
 
-    from photos.utils.library import add_file
+    from photos.utils.library import add_file, claim_import, release_import
 
     frappe.set_user(user)
     if vault.enrolled(user):
@@ -207,7 +211,7 @@ def run_import(session_id, user):
     imported = skipped = failed = 0
     for index, item in enumerate(items, 1):
         source = SOURCE.format(item["id"])
-        if frappe.db.exists("Photo Metadata", {"source": source, "owner": user}):
+        if frappe.db.exists("Photo Metadata", {"source": source, "owner": user}) or not claim_import(user, source):
             skipped += 1
         else:
             try:
@@ -229,10 +233,12 @@ def run_import(session_id, user):
                 imported += 1
             except vault.PlaintextBlocked:
                 frappe.db.rollback()
+                release_import(user, source)
                 failed += len(items) - index + 1
                 break
             except Exception:
                 frappe.db.rollback()
+                release_import(user, source)
                 frappe.log_error("Photos Google import item failed")
                 failed += 1
         if index % 5 == 0 or index == len(items):

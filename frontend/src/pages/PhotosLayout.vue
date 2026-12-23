@@ -208,8 +208,8 @@ if (loggedIn.value) {
     const job = await loadImport(data.name)
     if (job?.status === 'Done') toast.success(__('Google Photos import finished'))
   })
-  subscribe('photos-export-ready', (data: { id: string; url: string; title: string }) =>
-    exportReady(data.id, data.url, data.title),
+  subscribe('photos-export-ready', (data: { id: string; url: string; title: string; skipped?: number }) =>
+    exportReady(data.id, data.url, data.title, data.skipped),
   )
   subscribe('photos-export-failed', (data: { id: string }) => exportFailed(data.id))
   subscribe('photos-export-progress', (data: { id: string; done: number; total: number }) =>

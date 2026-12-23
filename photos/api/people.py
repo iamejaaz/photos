@@ -212,7 +212,7 @@ def _summary(person):
 def not_same_people(first: str, second: str):
     _own(first)
     _own(second)
-    dismissed = engine.dismissed_pairs()
+    dismissed = engine.dismissed_pairs(fresh=True)
     dismissed.add("|".join(sorted([first, second])))
     frappe.defaults.set_user_default(engine.NOT_SAME, json.dumps(sorted(dismissed)))
 

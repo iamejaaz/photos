@@ -2,6 +2,8 @@ import frappe
 
 
 def execute():
+    if not (frappe.db.has_column("File", "file_modified") and frappe.db.has_column("File", "status")):
+        return
     frappe.db.sql(
         """
         update `tabPhoto Metadata` meta

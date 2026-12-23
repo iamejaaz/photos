@@ -15,7 +15,7 @@ QUICK_TIMEOUT = 20 * 60
 
 
 @frappe.whitelist(methods=["POST"])
-@rate_limit(limit=30, seconds=60 * 60, user_based=True)
+@rate_limit(limit=10, seconds=60 * 60, user_based=True)
 def export_files(files: list[str] | str, album: str | None = None):
     files = names(files)
     for name in files:
@@ -27,7 +27,7 @@ def export_files(files: list[str] | str, album: str | None = None):
 
 
 @frappe.whitelist(methods=["POST"])
-@rate_limit(limit=30, seconds=60 * 60, user_based=True)
+@rate_limit(limit=10, seconds=60 * 60, user_based=True)
 def export_album(album: str):
     access = album_access(album)
     if not access["read"] or not access["download"]:
@@ -37,7 +37,7 @@ def export_album(album: str):
 
 
 @frappe.whitelist(methods=["POST"])
-@rate_limit(limit=30, seconds=60 * 60, user_based=True)
+@rate_limit(limit=10, seconds=60 * 60, user_based=True)
 def export_library():
     from photos.api.hidden import _unlocked
     from photos.api.photos import Node, media_base
