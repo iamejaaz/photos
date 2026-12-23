@@ -23,6 +23,16 @@ def _file(entity_name, album):
 
 @frappe.whitelist(allow_guest=True)
 def thumbnail(entity_name: str, album: str | None = None, large: int = 0):
+    return _album_response(_thumbnail(entity_name, album, large), album)
+
+
+def _album_response(response, album):
+    if album and hasattr(response, "headers"):
+        response.headers.set("Cache-Control", "private, no-store")
+    return response
+
+
+def _thumbnail(entity_name, album, large):
     file = _file(entity_name, album)
     if not formats.is_image(file) and not formats.is_video(file):
         return ""
@@ -36,6 +46,10 @@ def thumbnail(entity_name: str, album: str | None = None, large: int = 0):
 
 @frappe.whitelist(allow_guest=True)
 def content(entity_name: str, album: str | None = None, download: int = 0, display: int = 0, motion: int = 0):
+    return _album_response(_content(entity_name, album, download, display, motion), album)
+
+
+def _content(entity_name, album, download, display, motion):
     file = _file(entity_name, album)
     view_only = bool(album) and not can_take(entity_name, album)
     if int(motion or 0):

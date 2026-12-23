@@ -15,7 +15,9 @@ export const problemReport = reactive({
 })
 
 export function recordError(text: unknown) {
-  if (!text || unlocked.value || vaultVisible.value) return
+  if (!text || unlocked.value || vaultVisible.value || window.location.hash) return
+  // A late error may still contain the previous album URL after navigation.
+  if (/(?:key(?:=|%3d)|[A-Za-z0-9_-]{43})/i.test(String(text))) return
   recentErrors.push(`${new Date().toISOString()} ${window.location.pathname} ${String(text).slice(0, 500)}`)
   if (recentErrors.length > KEEP_ERRORS) recentErrors.shift()
 }
@@ -24,7 +26,7 @@ export async function reportProblem() {
   if (vaultVisible.value) return
   problemReport.page = window.location.pathname
   problemReport.screenshot = null
-  if (unlocked.value) {
+  if (unlocked.value || window.location.hash) {
     problemReport.open = true
     return
   }
@@ -37,7 +39,8 @@ export async function reportProblem() {
   problemReport.capturing = true
   problemReport.open = true
   await new Promise((painted) => setTimeout(painted, DIALOG_OPEN_MS))
-  problemReport.screenshot = await capturePage(onScreen).catch(screenshotFailed)
+  if (!unlocked.value && !vaultVisible.value && !window.location.hash)
+    problemReport.screenshot = await capturePage(onScreen).catch(screenshotFailed)
   problemReport.capturing = false
 }
 

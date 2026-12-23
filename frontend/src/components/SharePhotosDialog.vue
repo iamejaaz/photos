@@ -22,7 +22,7 @@
           <template #prefix><LucideLink class="size-4" /></template>
           {{ __('Create link') }}
         </Button>
-        <Button v-if="canSendFiles" class="w-full" :loading="sending" @click="sendToApps">
+        <Button v-if="canSendFiles && !sharePhotos.encrypted" class="w-full" :loading="sending" @click="sendToApps">
           <template #prefix><LucideSend class="size-4" /></template>
           {{ __('Send to apps') }}
         </Button>
@@ -38,7 +38,8 @@ import { Button, Dialog, toast } from 'frappe-ui'
 import LucideLink from '~icons/lucide/link'
 import LucideSend from '~icons/lucide/send'
 
-import { albumLink, createShareLink } from '../resources/albums'
+import { unlocked } from '../vault/session'
+import { shareUrl, createShareLink } from '../resources/albums'
 import { downloadUrl } from '../resources/media'
 import { activeFeed } from '../data/feed'
 import { clearSelection } from '../data/selection'
@@ -56,20 +57,29 @@ const canSendFiles =
   (typeof navigator.canShare === 'function' &&
     navigator.canShare({ files: [new File([], 'a.jpg', { type: 'image/jpeg' })] }))
 
+watch(unlocked, (ready) => {
+  if (!ready && sharePhotos.encrypted) sharePhotos.open = false
+}, { flush: 'sync' })
+
+let generation = 0
 watch(
   () => sharePhotos.open,
-  (open) => {
-    if (!open) return
+  () => {
+    generation++
     link.value = ''
     copied.value = false
   },
 )
 
 async function createLink() {
+  const current = generation
+  const encrypted = sharePhotos.encrypted
   creating.value = true
   try {
-    const album = await createShareLink(sharePhotos.files)
-    link.value = albumLink(album)
+    const album = await createShareLink(sharePhotos.files, encrypted)
+    const url = await shareUrl(album, encrypted)
+    if (generation !== current || !sharePhotos.open || (encrypted && !unlocked.value)) return
+    link.value = url
     clearSelection()
     await navigator.clipboard
       .writeText(link.value)

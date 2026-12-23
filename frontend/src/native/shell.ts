@@ -2,6 +2,7 @@ import { nativePlugin } from './platform'
 import type { MovieProgress } from './movie'
 
 export type PhotosShellPlugin = {
+  passkey(options: { create: boolean; host: string; name: string; challenge: string; salt: string; id: string; request: string }): Promise<{ id: string; output?: string }>
   vaultTrustStatus(options: { scope: string }): Promise<{ available: boolean; saved: boolean; biometric: boolean }>
   saveVaultKey(options: { scope: string; key: string; biometric: boolean }): Promise<void>
   unlockVaultKey(options: { scope: string; title: string }): Promise<{ key: string }>

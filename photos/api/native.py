@@ -1,6 +1,10 @@
+import json
+import re
 from urllib.parse import urlencode
 
 import frappe
+from werkzeug.exceptions import HTTPException
+from werkzeug.wrappers import Response
 
 import photos
 
@@ -9,6 +13,37 @@ APP_HEADER = "X-Photos-App"
 REDIRECT_URI = "io.frappe.photos://oauth"
 MIN_APP_VERSION = "0.1.0"
 SETTINGS = "Photos Settings"
+
+
+def app_association():
+    request = getattr(frappe.local, "request", None)
+    if not request or request.method not in ("GET", "HEAD"):
+        return
+    if request.path == "/.well-known/assetlinks.json":
+        fingerprint = frappe.conf.photos_android_cert_sha256
+        if fingerprint is None and frappe.local.site == "photos.m.frappe.cloud":
+            fingerprint = "67d54abaa3f01032e6f608f56b9a0c139a81c1f2c2fd4f7bdcd3e0284a0a8909"
+        digest = (fingerprint or "").replace(":", "").upper()
+        if not re.fullmatch("[0-9A-F]{64}", digest):
+            return
+        data = [
+            {
+                "relation": ["delegate_permission/common.get_login_creds"],
+                "target": {
+                    "namespace": "android_app",
+                    "package_name": "io.frappe.photos",
+                    "sha256_cert_fingerprints": [":".join(re.findall("..", digest))],
+                },
+            }
+        ]
+    elif request.path == "/.well-known/apple-app-site-association":
+        prefix = frappe.conf.photos_apple_app_id_prefix
+        if not prefix or not re.fullmatch("[A-Z0-9]{10}", prefix):
+            return
+        data = {"webcredentials": {"apps": [f"{prefix}.io.frappe.photos"]}}
+    else:
+        return
+    raise HTTPException(response=Response(json.dumps(data), mimetype="application/json"))
 
 
 def set_cors():

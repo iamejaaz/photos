@@ -22,14 +22,18 @@ import { Button, TextInput } from 'frappe-ui'
 import { type Album } from '../resources/albums'
 import { albums } from '../data/albums'
 
-defineProps<{ busy?: boolean; placeholder?: string; autofocus?: boolean; existingLabel?: string }>()
+const props = defineProps<{ encrypted?: boolean; busy?: boolean; placeholder?: string; autofocus?: boolean; existingLabel?: string }>()
 const title = defineModel<string>({ default: '' })
 const emit = defineEmits<{ create: [title: string]; existing: [album: Album] }>()
 
 const same = (text: string) => text.trim().toLowerCase()
-const existing = computed(() =>
-  title.value.trim() ? albums.value.find((album) => same(album.title) === same(title.value)) : undefined,
-)
+const existing = computed(() => {
+  if (!title.value.trim()) return
+  return albums.value.find((album) =>
+    (props.encrypted === undefined || Boolean(album.encrypted) === props.encrypted) &&
+    same(album.title) === same(title.value),
+  )
+})
 
 function create() {
   if (title.value.trim()) emit('create', title.value.trim())

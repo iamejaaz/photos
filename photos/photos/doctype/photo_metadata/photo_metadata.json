@@ -31,7 +31,13 @@
   "motion_photo",
   "description",
   "edited_from",
-  "copied_blob"
+  "copied_blob",
+  "library_keys",
+  "owner_index",
+  "file_grants",
+  "version_blobs",
+  "retired_blobs",
+  "people_checked"
  ],
  "fields": [
   {
@@ -194,10 +200,64 @@
    "label": "Encrypted Copy Source Version",
    "read_only": 1,
    "hidden": 1
+  },
+  {
+   "fieldname": "library_keys",
+   "fieldtype": "Small Text",
+   "label": "Library Keys",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "owner_index",
+   "fieldtype": "Small Text",
+   "label": "Owner Index",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "file_grants",
+   "fieldtype": "Long Text",
+   "label": "File Grants",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "version_blobs",
+   "fieldtype": "Long Text",
+   "label": "Version Blobs",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "retired_blobs",
+   "fieldtype": "Small Text",
+   "label": "Pending Cleanup",
+   "hidden": 1,
+   "no_copy": 1,
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "people_checked",
+   "fieldtype": "Data",
+   "label": "People Checked",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
   }
  ],
  "links": [],
- "modified": "2026-11-30 12:00:00.000000",
+ "modified": "2026-12-23 10:35:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",

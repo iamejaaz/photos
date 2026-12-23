@@ -108,7 +108,8 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
+import { loginUrl } from '../router'
 import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
   Button,
@@ -174,6 +175,13 @@ import { notifyUploaded, uploadPhotos } from '../data/uploads'
 import { updateMovie } from '../data/movies'
 
 setupTheme()
+watch(unlocked, (ready, _, cleanup) => {
+  if (!ready) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  void import('../vault/people').then(({ scheduleMatching }) => scheduleMatching(controller.signal))
+}, { flush: 'sync', immediate: true })
+
 watch(unlocked, () => {
   clearSelection()
   lightbox.open = false
@@ -181,9 +189,14 @@ watch(unlocked, () => {
   activeFeed.value = null
 }, {flush:'sync'})
 useBackClose(() => selection.size > 0, clearSelection)
+const route = useRoute()
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
+const publicLink = computed(() => route.name === 'photos-album' && /^#key=[A-Za-z0-9_-]{43}$/.test(route.hash))
 if (loggedIn.value) {
-  vaultVisible.value = !unlocked.value
+  // A recipient can open a keyed album independently of their personal vault.
+  watch(publicLink, (shared) => {
+    if (!shared && !unlocked.value) vaultVisible.value = true
+  }, { immediate: true })
   subscribe('photos-import-update', async (data: { name: string }) => {
     const job = await loadImport(data.name)
     if (job?.status === 'Done') toast.success(__('Google Photos import finished'))
@@ -245,13 +258,15 @@ if (loggedIn.value) {
   )
   loadAlbums()
   loadSettings()
-  receiveShared()
-  googleConnected()
+  if (!publicLink.value) {
+    receiveShared()
+    googleConnected()
+  }
 }
 
 function googleConnected() {
   if (new URLSearchParams(window.location.search).get('google') !== 'connected') return
-  window.history.replaceState(null, '', window.location.pathname)
+  window.history.replaceState(history.state, '', window.location.pathname + window.location.hash)
   toast.success(__('Google account connected'))
   openSettings('import')
 }
@@ -269,14 +284,11 @@ async function receiveShared() {
     }),
   )
   await Promise.all(requests.map((request) => cache.delete(request)))
-  window.history.replaceState(null, '', window.location.pathname)
+  window.history.replaceState(history.state, '', window.location.pathname + window.location.hash)
   if (files.length) uploadPhotos(files)
 }
 
-const route = useRoute()
-const router = useRouter()
-const signIn = () =>
-  window.location.assign(`/login?redirect-to=${encodeURIComponent(router.resolve(route.fullPath).href)}`)
+const signIn = () => window.location.assign(loginUrl(route.fullPath))
 const isDesktop = useMediaQuery('(min-width: 768px)')
 const mobileNavBar = ref<HTMLElement>()
 const uploadPanel = ref<InstanceType<typeof UploadPanel> | null>(null)

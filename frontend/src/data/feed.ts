@@ -41,10 +41,34 @@ export function createFeed(
     controller.abort();
     controller = new AbortController();
     pending = null;
+    refreshing = false;
     feed.loading = false;
   }
 
+  // A kept-alive timeline can otherwise keep downloading encrypted previews
+  // and restarting metadata refreshes behind Explore or Search.
+  let paused = false;
+  let needsRefresh = false;
+  let refreshing = false;
+
+  function pause() {
+    paused = true;
+    needsRefresh ||= refreshing;
+    cancel();
+  }
+
+  function resume() {
+    if (!paused) return;
+    paused = false;
+    if (needsRefresh) {
+      needsRefresh = false;
+      return refresh();
+    }
+    if (!feed.loaded) return loadMore();
+  }
+
   function loadMore(limit?: number) {
+    if (paused) return Promise.resolve();
     if (pending) return pending;
     if (!feed.hasNext) return Promise.resolve();
     const request = fetchMore(limit, generation).finally(
@@ -107,8 +131,13 @@ export function createFeed(
   }
 
   async function refresh() {
+    if (paused) {
+      needsRefresh = true;
+      return;
+    }
     if (!feed.loaded || feed.params.search) return reload();
     cancel();
+    refreshing = true;
     const started = generation;
     try {
       const page = await fetchPage(
@@ -130,7 +159,10 @@ export function createFeed(
     } catch {
       return;
     } finally {
-      if (started === generation) feed.loading = false;
+      if (started === generation) {
+        refreshing = false;
+        feed.loading = false;
+      }
     }
   }
 
@@ -144,7 +176,7 @@ export function createFeed(
     feed.rows = feed.rows.filter((row) => !gone.has(row.name));
   }
 
-  return { feed, loadMore, retryMore, reload, refresh, remove, cancel };
+  return { feed, loadMore, retryMore, reload, refresh, remove, cancel, pause, resume };
 }
 export function createStaticFeed(rows: Photo[]) {
   const handle = createFeed("static");

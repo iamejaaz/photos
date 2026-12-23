@@ -22,8 +22,8 @@
           class="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0"
         >
           <img
-            v-if="link.cover"
-            :src="thumbnailUrl(link.cover, link.name)"
+            v-if="link.cover_thumb || (link.cover && !link.encrypted)"
+            :src="link.cover_thumb ?? thumbnailUrl(link.cover!, link.name)"
             class="size-10 shrink-0 rounded-4 object-cover"
             alt=""
           />
@@ -36,7 +36,7 @@
           </div>
         </router-link>
         <div class="flex max-sm:pl-11 sm:gap-3">
-          <Button variant="ghost" @click="copyLink(link.name)">{{ __('Copy link') }}</Button>
+          <Button variant="ghost" @click="copyLink(link)">{{ __('Copy link') }}</Button>
           <Button variant="ghost" theme="red" @click="stopping = link">{{ __('Stop sharing') }}</Button>
         </div>
       </div>
@@ -126,8 +126,8 @@
         >
           <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
-              v-if="album.cover"
-              :src="thumbnailUrl(album.cover, album.name)"
+              v-if="album.cover_thumb || (album.cover && !album.encrypted)"
+              :src="album.cover_thumb ?? thumbnailUrl(album.cover!, album.name)"
               class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
               alt=""
             />
@@ -196,7 +196,9 @@ import LucideUsers from '~icons/lucide/users'
 import { PUBLIC, nodeGrants } from '@/apps/drive/client/grants'
 import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
-import { type Album, albumLink, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
+import { revokeAlbumKey } from '../vault/albums'
+import { checkEnrollment, enrolled, requestUnlock } from '../vault/session'
+import { type Album, shareUrl, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
 import { thumbnailUrl } from '../resources/media'
 import { errorText } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -275,9 +277,14 @@ const links = ref<Album[]>([])
 const allLinks = computed(() => [...links.value, ...albums.value.filter((album) => album.general === 'public')])
 if (props.shared) getShareLinks().then((rows) => (links.value = rows))
 
-async function copyLink(album: string) {
-  await navigator.clipboard.writeText(albumLink(album))
-  toast.success(__('Link copied'))
+async function copyLink(album: Album) {
+  try {
+    if (album.encrypted && !(await requestUnlock())) return
+    await navigator.clipboard.writeText(await shareUrl(album.name, Boolean(album.encrypted)))
+    toast.success(__('Link copied'))
+  } catch {
+    toast.error(__('Could not copy the link. Try again.'))
+  }
 }
 
 const stopping = ref<Album | null>(null)
@@ -290,7 +297,14 @@ async function stopLink() {
     await deleteAlbum(link.name)
     links.value = links.value.filter((each) => each.name !== link.name)
   } else {
-    await nodeGrants(String(link.node)).remove(PUBLIC)
+    if (link.encrypted) {
+      if (!(await requestUnlock())) return
+      try {
+        await revokeAlbumKey(link.name, PUBLIC)
+      } catch (error) {
+        return toast.error(errorText(error) || __('Could not stop this link. Try again.'))
+      }
+    } else await nodeGrants(String(link.node)).remove(PUBLIC)
     await loadAlbums()
   }
   stopping.value = null
@@ -316,7 +330,10 @@ async function create() {
   saving.value = true
   let name: string
   try {
-    name = await createAlbum(title.value.trim())
+    const encrypted = enrolled.value ?? await checkEnrollment()
+    if (encrypted === null) throw new Error(__('Could not check encryption status. Try again.'))
+    if (encrypted && !(await requestUnlock())) return
+    name = await createAlbum(title.value.trim(), [], encrypted)
   } catch (error) {
     return toast.error(errorText(error) || __('Could not create the album. Try again.'))
   } finally {

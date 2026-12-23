@@ -4,8 +4,11 @@ import { call, frappeRequest } from 'frappe-ui'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
+  album_key?: string
   encrypted?: number
   place?: string | null
+  description?: string
+  people?: string[]
   search_terms?: string[]
   name: string
   file_name: string
@@ -108,7 +111,7 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
     if (row.metadata === 'unavailable' || !tests.every((test) => test(row))) return false
     const day = row.taken?.slice(0, 10)
     if (!dates.every(([first, last]) => day && day >= first && day <= last)) return false
-    const fields = [row.file_name, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || [])]
+    const fields = [row.file_name, row.description, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || [])]
     return terms.every((term) => fields.some((field) => field?.toLowerCase().includes(term)))
   }
 }
@@ -117,6 +120,17 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
+  if (include && target === PHOTOS + '.timeline' && (args.place || args.camera || args.thing || args.person)) {
+    const local = await localGroups()
+    const group =
+      local?.people.find((row) => row.person === args.person) ??
+      local?.places.find((row) => row.place === args.place) ??
+      local?.things.find((row) => row.thing === args.thing) ??
+      local?.cameras.find((row) => row.camera === args.camera)
+    if (group) args.files = group.files
+    else if (args.person) return { rows: [], has_next: false, next_start: 0 } as unknown as Page
+    delete args.person
+  }
   const query =
     target === PHOTOS + '.timeline'
       ? String(args.search || '')
@@ -137,7 +151,9 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
-    if (include) await hydrate(page.rows, signal, matches)
+    if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
+    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted))
+      await hydrate(page.rows, signal, matches)
     if (!matches) return page
     scanned += page.rows.length
     page.rows = page.rows.filter(matches)
@@ -162,7 +178,84 @@ export async function getPhotoRow(name: string) {
 }
 export const getMemories = () => call(`${PHOTOS}.memories`) as Promise<Memory[]>
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
-export const getPlaces = () => call(`${PHOTOS}.places`) as Promise<Place[]>
+type Group = { count: number; cover: string; files: string[] }
+type LocalPerson = Group & { person: string; person_name: string | null; hidden: number; box: number[]; cover_thumb?: string }
+let groups: { at: number; result: ReturnType<typeof readGroups> } | undefined
+
+function faceCrop(url: string, [x, y, width, height]: number[]) {
+  return new Promise<string | undefined>((resolve) => {
+    const image = new Image()
+    image.onerror = () => resolve(undefined)
+    image.onload = () => {
+      const side = Math.max(width * image.width, height * image.height) * 1.6
+      const left = Math.max(0, (x + width / 2) * image.width - side / 2)
+      const top = Math.max(0, (y + height / 2) * image.height - side / 2)
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 192
+      canvas.getContext('2d')!.drawImage(
+        image, left, top, Math.min(image.width - left, side), Math.min(image.height - top, side), 0, 0, 192, 192,
+      )
+      resolve(canvas.toDataURL('image/jpeg', 0.85))
+    }
+    image.src = url
+  })
+}
+
+async function readGroups() {
+  const { privateCall } = await import('../vault/transport')
+  const { readIndex } = await import('../vault/albums')
+  const { currentKey } = await import('../vault/session')
+  const { localSource } = await import('../vault/media')
+  const rows = await privateCall<[string, string, string | null, string][]>('photos.api.vault.index')
+  const entries = rows.length ? await readIndex(currentKey(), rows) : []
+  const titles = new Map<string, string>()
+  const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: { name: string; title: string }) => {
+    const group = map.get(key) ?? map.set(key, make()).get(key)!
+    if (group.files.includes(entry.name)) return group
+    group.count++
+    group.files.push(entry.name)
+    titles.set(group.cover, entry.title)
+    return group
+  }
+  const places = new Map<string, Place & Group>(), things = new Map<string, { thing: string } & Group>()
+  const cameras = new Map<string, { camera: string } & Group>(), people = new Map<string, LocalPerson>()
+  for (const entry of entries) {
+    const cover = entry.name
+    const base = () => ({ count: 0, cover, files: [] })
+    if (entry.latitude || entry.longitude)
+      add(places, entry.place || `${entry.latitude!.toFixed(1)},${entry.longitude!.toFixed(1)}`, () => ({
+        ...base(), place: entry.place ?? null, latitude: entry.latitude ?? 0, longitude: entry.longitude ?? 0,
+      }), entry)
+    for (const thing of entry.things?.split(', ') ?? []) add(things, thing, () => ({ ...base(), thing }), entry)
+    if (entry.camera) add(cameras, entry.camera, () => ({ ...base(), camera: entry.camera! }), entry)
+    for (const face of entry.faces ?? []) {
+      const person = add(people, face.p, () => ({
+        ...base(), person: face.p, person_name: face.n ?? null, hidden: face.h ? 1 : 0, box: face.b,
+      }), entry)
+      if (person.cover === cover && face.b[2] * face.b[3] > person.box[2] * person.box[3]) person.box = face.b
+    }
+  }
+  await hydrate([...titles].map(([name, file_name]) => ({ name, file_name, encrypted: 1 })))
+  await Promise.all([...people.values()].map(async (person) => {
+    const url = localSource(person.cover, true)
+    if (url) person.cover_thumb = await faceCrop(url, person.box)
+  }))
+  const sorted = <T extends Group>(map: Map<string, T>) => [...map.values()].sort((a, b) => b.count - a.count)
+  return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
+}
+
+const localGroups = () => {
+  if (!unlocked.value) return Promise.resolve(undefined)
+  if (!groups || Date.now() - groups.at > 5000) groups = { at: Date.now(), result: readGroups() }
+  return groups.result.catch(() => undefined)
+}
+
+export const getLocalPeople = async () => (await localGroups())?.people ?? []
+
+export const getPlaces = async () => {
+  const [places, local] = await Promise.all([call(`${PHOTOS}.places`) as Promise<Place[]>, localGroups()])
+  return [...places, ...(local?.places ?? [])]
+}
 export const getMonths = () =>
   call(`${PHOTOS}.months`, { encrypted: Number(unlocked.value) }) as Promise<MonthCount[]>
 export const hasMedia = () =>
@@ -200,13 +293,24 @@ export const getSharedLibraries = () => call(`${PHOTOS}.shared_libraries`) as Pr
 export const showLibraryInTimeline = (folder: string, show: boolean) =>
   call(`${PHOTOS}.show_library_in_timeline`, { folder, show })
 export const leaveLibrary = (folder: string) => call(`${PHOTOS}.leave_library`, { folder })
-export const getExplore = () =>
-  call(`${PHOTOS}.explore`) as Promise<{
-    places: Place[]
-    things: { thing: string; count: number; cover: string }[]
-    cameras: { camera: string; cover: string; count: number }[]
-    videos: { count: number; cover: string | null }
-  }>
+export const getExplore = async () => {
+  const [data, local] = await Promise.all([
+    call(`${PHOTOS}.explore`) as Promise<{
+      places: Place[]
+      things: { thing: string; count: number; cover: string }[]
+      cameras: { camera: string; cover: string; count: number }[]
+      videos: { count: number; cover: string | null }
+    }>,
+    localGroups(),
+  ])
+  if (!local) return data
+  return {
+    ...data,
+    places: [...data.places, ...local.places].slice(0, 12),
+    things: [...data.things, ...local.things],
+    cameras: [...data.cameras, ...local.cameras],
+  }
+}
 export const setArchived = (files: string[], archived: boolean) =>
   call(`${PHOTOS}.set_archived`, { files, archived })
 export const folderLink = (folder: string) => `${siteOrigin()}/photos/folders/${folder}`

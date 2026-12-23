@@ -4,6 +4,7 @@ import mimetypes
 import re
 
 import frappe
+from frappe.query_builder.functions import Locate
 from frappe.utils import cint
 from pypika import Order
 from pypika import functions as fn
@@ -79,19 +80,27 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
 
 
-def encrypted_condition(node, *, root=None):
-    """Use the same owner, root and blob restrictions for the timeline and direct reads."""
-    user = _user()
-    root = root or drive.personal_root(user, create=False)
-    scope = (node.root == (root or "")) & (node.owner == user) & (node.kind == "file") & (node.mime == BINARY)
+def registered_blob(node, blob):
     marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
-    registered = node.name.isin(
+    return node.name.isin(
         frappe.qb.from_(marker)
         .select(marker.file)
         .where(marker.file == node.name)
-        .where(marker.source == fn.Concat("vault:", node.blob))
+        .where((marker.source == fn.Concat("vault:", blob)) |
+               (Locate(fn.Concat("|", blob, "|"), marker.version_blobs) > 0))
     )
-    return scope & registered
+
+
+def encrypted_condition(node, *, root=None, owner=None, shared=False):
+    """Use the same owner, root and blob restrictions for the timeline and direct reads."""
+    user = owner or _user()
+    root = root or drive.personal_root(user, create=False)
+    scope = (node.root == (root or "")) & (node.owner == user) & (node.kind == "file") & (node.mime == BINARY)
+    marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
+    if shared:
+        shared_files = frappe.qb.from_(marker).select(marker.file).where(marker.file_grants.notnull())
+        scope |= ((node.owner != user) & node.name.isin(shared_files) & (node.state == "Active") & (node.kind == "file") & (node.mime == BINARY))
+    return scope & registered_blob(node, node.blob)
 
 
 def _files(states=("Active",), *, root=None):
@@ -100,14 +109,53 @@ def _files(states=("Active",), *, root=None):
 
 
 @frappe.whitelist(methods=["POST"])
+def opened(node: str):
+    if not frappe.db.get_value("Photo Metadata", {"file": node, "owner": _user()}, "library_keys"):
+        return False
+    frappe.db.set_value("Photo Vault", {"user": _user()}, "opened_converted", 1)
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
+def set_index(node: str, packet: str):
+    if len(packet) > 4096 or not re.fullmatch(r"[A-Za-z0-9+/]{56,}={0,2}", packet):
+        raise frappe.ValidationError
+    filters = {"file": node, "owner": _user(), "source": ["like", "vault:%"], "library_keys": ["is", "not set"]}
+    name = frappe.db.get_value("Photo Metadata", filters)
+    if not name:
+        raise frappe.PermissionError
+    frappe.db.set_value("Photo Metadata", name, "owner_index", packet, update_modified=False)
+
+
+@frappe.whitelist(methods=["POST"])
+def index():
+    node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
+    return (
+        _files()
+        .join(meta)
+        .on(meta.file == node.name)
+        .where(meta.owner_index.notnull())
+        .where(node.name.notin(frappe.qb.from_(hidden).select(hidden.file).where(hidden.user == _user())))
+        .orderby(node.content_modified, order=Order.desc)
+        .select(node.name, node.title, meta.library_keys, meta.owner_index)
+        .run()
+    )
+
+
+@frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
-    envelope = frappe.db.get_value("Photo Vault", {"user": user}, "envelope")
+    account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey"], as_dict=True)
+    envelope = account.envelope if account else None
     if envelope is not None and not _valid(envelope):
         frappe.throw("Invalid wrapped keys")
     if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
-    return {"user": user, "envelope": envelope}
+    level = cint(frappe.get_request_header("X-Photos-App")) if getattr(frappe.local, "request", None) else 0
+    if account and level:
+        frappe.db.set_value("Photo Vault", {"user": user}, "app_seen" if level >= 2 else "old_app_seen",
+                            frappe.utils.now_datetime(), update_modified=False)
+    return {"user": user, "envelope": envelope, "passkeys": json.loads(account.passkey or "[]") if account else []}
 
 
 def _valid(envelope):
@@ -126,8 +174,44 @@ def _valid(envelope):
         return False
 
 
+MAX_PASSKEYS = 8
+
+
+def _passkey(packet):
+    if not packet or len(packet) > 2048:
+        raise frappe.ValidationError
+    try:
+        data = json.loads(packet)
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"id", "salt", "wrapped"}
+            or not re.fullmatch("[A-Za-z0-9_-]{1,1400}", data["id"])
+            or len(base64.b64decode(data["salt"], validate=True)) != 32
+            or len(base64.b64decode(data["wrapped"], validate=True)) != 72
+        ):
+            raise frappe.ValidationError
+    except (ValueError, TypeError) as error:
+        raise frappe.ValidationError from error
+    return packet
+
+
 @frappe.whitelist(methods=["POST"])
-def create(envelope: str, user: str):
+def add_passkey(user: str, envelope: str, passkey: str):
+    if user != _user():
+        raise frappe.PermissionError
+    account = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "envelope", "passkey"], as_dict=True, for_update=True)
+    if not account or account.envelope != envelope:
+        raise frappe.PermissionError
+    saved = json.loads(account.passkey or "[]")
+    if _passkey(passkey) not in saved:
+        if len(saved) >= MAX_PASSKEYS:
+            frappe.throw("Remove a passkey before adding another.")
+        frappe.db.set_value("Photo Vault", account.name, "passkey", json.dumps([*saved, passkey]))
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
+def create(envelope: str, user: str, passkey: str | None = None):
     if user != _user():
         raise frappe.PermissionError
     if len(envelope) > 512 or not _valid(envelope):
@@ -142,9 +226,23 @@ def create(envelope: str, user: str):
     if current["envelope"]:
         frappe.throw("Encryption is already set up. Reload and unlock your photos.")
     frappe.get_doc(
-        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope}
+        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope, "passkey": json.dumps([_passkey(passkey)]) if passkey else None}
     ).insert(ignore_permissions=True)
     return current["user"]
+
+
+@frappe.whitelist(methods=["POST"])
+def rewrap(user: str, previous: str, envelope: str):
+    if user != _user() or len(envelope) > 512 or not _valid(envelope):
+        raise frappe.PermissionError
+    row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "envelope"], as_dict=True, for_update=True)
+    if not row or row.envelope not in (previous, envelope):
+        raise frappe.PermissionError
+    if json.loads(row.envelope)["recovery"] != json.loads(envelope)["recovery"]:
+        raise frappe.PermissionError
+    if row.envelope != envelope:
+        frappe.db.set_value("Photo Vault", row.name, {"envelope": envelope, "passkey": None})
+    return True
 
 
 @frappe.whitelist(methods=["POST"])
@@ -176,11 +274,11 @@ def library(start: int = 0, title: str | None = None):
     )
 
 
-def _packet(stream, title=None):
+def _packet(stream, title=None, *, migrated=False):
     header = stream.read(8)
     length = int.from_bytes(header[4:], "big")
     # Hex ID, wrapped file key and encrypted preview (nonce + MAC).
-    if len(header) != 8 or header[:4] != b"PHS1" or not 176 <= length <= MAX_PREVIEW:
+    if len(header) != 8 or header[:4] != (b"PHS2" if migrated else b"PHS1") or not 176 <= length <= MAX_PREVIEW:
         raise frappe.ValidationError
     data = stream.read(length)
     if len(data) != length or not re.fullmatch(rb"[a-f0-9]{64}", data[:64]):
@@ -190,17 +288,33 @@ def _packet(stream, title=None):
     return data
 
 
-def _read(node):
+def _access(node):
     if not isinstance(node, str) or not node:
         raise frappe.PermissionError
     table = frappe.qb.DocType(drive.NODE)
-    query = _files(("Active", "Trashed")).where(table.name == node)
-    if not query.select(table.name).limit(1).run():
+    user = _user()
+    query = (frappe.qb.from_(table).where(table.name == node).where(table.state.isin(("Active", "Trashed")))
+             .where(encrypted_condition(table, shared=True)))
+    owners = query.select(table.owner).run(pluck=True)
+    if not owners:
         raise frappe.PermissionError
-    if frappe.db.exists("Photo Hidden", {"user": _user(), "file": node}):
+    owner = owners[0]
+    meta = frappe.db.get_value("Photo Metadata", {"file": node}, ["live_of", "library_keys", "file_grants"], as_dict=True)
+    hidden = frappe.db.exists("Photo Hidden", {"user": owner, "file": ["in", [node, meta.live_of or node]]})
+    if owner != user:
+        packet = json.loads(meta.file_grants or "{}").get(user)
+        if hidden or not packet or not drive.can(node):
+            raise frappe.PermissionError
+        return packet
+    if hidden:
         from photos.api.hidden import _require_unlocked
 
         _require_unlocked()
+    return meta.library_keys
+
+
+def _read(node):
+    _access(node)
     stream, _ = storage.read_file(node)
     return stream
 
@@ -215,8 +329,28 @@ def _binary(data):
 
 @frappe.whitelist(methods=["GET"])
 def preview(node: str):
-    with _read(node) as stream:
-        return _binary(_packet(stream))
+    keys = _access(node)
+    stream, _ = storage.read_file(node)
+    with stream:
+        response = _binary(_packet(stream, migrated=bool(keys)))
+        if keys:
+            response.headers["X-Photos-Keys"] = keys
+            response.headers["Access-Control-Expose-Headers"] = "X-Photos-Keys"
+        return response
+
+
+def _companion(node):
+    clip = frappe.db.get_value("Photo Metadata", {"file": node}, "live_video")
+    if not clip or not frappe.db.exists("Photo Metadata", {"file": clip, "live_of": node}):
+        raise frappe.PermissionError
+    return clip
+
+
+@frappe.whitelist(methods=["GET"])
+def live(node: str):
+    _access(node)
+    with drive.as_user(drive.owner_of(node)):
+        return original(_companion(node))
 
 
 @frappe.whitelist(methods=["GET"])

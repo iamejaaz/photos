@@ -1,6 +1,6 @@
 <template>
   <div
-    v-if="show"
+    v-if="show && !route.hash"
     class="fixed inset-x-3 bottom-24 z-30 flex items-center gap-3 rounded-8 bg-surface-base p-3 shadow-xl ring-1 ring-black/5"
     role="note"
   >
@@ -29,12 +29,12 @@ const show = ref(!import.meta.env.VITE_NATIVE && /Android/.test(navigator.userAg
 const appLink = computed(() => {
   const link = new URL(route.fullPath, window.location.origin)
   link.searchParams.set('site', window.location.origin)
-  const fallback = encodeURIComponent(window.location.href)
+  const fallback = encodeURIComponent(window.location.origin + window.location.pathname + window.location.search)
   return `intent://open${link.pathname}${link.search}#Intent;scheme=io.frappe.photos;package=io.frappe.photos;S.browser_fallback_url=${fallback};end`
 })
 
 function open() {
-  window.location.href = appLink.value
+  if (!window.location.hash) window.location.href = appLink.value
 }
 
 function dismiss() {

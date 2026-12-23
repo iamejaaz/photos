@@ -17,9 +17,14 @@ const router = createRouter({
   routes,
 })
 
+// Album keys belong only in the fragment. Encoding a full route into a
+// redirect query would send that fragment to the login server.
+export const loginUrl = (path: string) =>
+  '/login?redirect-to=' + encodeURIComponent('/photos' + path.split('#', 1)[0])
+
 router.beforeEach((to) => {
   if (!import.meta.env.VITE_NATIVE && !useSessionStore().isLoggedIn && !to.meta.allowGuest) {
-    window.location.href = `/login?redirect-to=${encodeURIComponent(`/photos${to.fullPath}`)}`
+    window.location.href = loginUrl(to.fullPath)
     return false
   }
 })
@@ -41,7 +46,7 @@ router.onError(async (error, to, from) => {
   if (!from.matched.length || !CHUNK_FAILURE.test(String(error?.message))) return
   const target = import.meta.env.VITE_NATIVE ? to.fullPath : `/photos${to.fullPath}`
   try {
-    await fetch(target, { method: 'HEAD', cache: 'no-store' })
+    await fetch(target.split('#', 1)[0], { method: 'HEAD', cache: 'no-store' })
   } catch {
     toast.error(errorText(error))
     return

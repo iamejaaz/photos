@@ -45,14 +45,20 @@ def album_node(album):
 
 
 def album_access(album, user=None):
+    from photos.api.album_keys import restrict
+
     user = user or frappe.session.user
     doc = frappe.db.get_value(
-        ALBUM, album, ["owner", "node", "allow_uploads", "allow_download", "link_expires_on"], as_dict=True
+        ALBUM,
+        album,
+        ["owner", "node", "allow_uploads", "allow_download", "link_expires_on", "encrypted", "key_grants"],
+        as_dict=True,
     )
     if not doc:
         return NO_ACCESS
     if user == doc.owner and user != "Guest":
-        return FULL_ACCESS | {"owner": 1}
+        access = FULL_ACCESS | {"owner": 1}
+        return restrict(album, doc, user, access) if doc.encrypted else access
     with drive.as_user(user):
         if not drive.can(doc.node, drive.READ):
             return NO_ACCESS
@@ -63,6 +69,8 @@ def album_access(album, user=None):
             "share": int(drive.can(doc.node, drive.MANAGE)),
         }
     result |= {"owner": 0, "download": 1}
+    if doc.encrypted:
+        return restrict(album, doc, user, result)
     if not _shared_directly(album, user):
         if link_closed(album, doc):
             return NO_ACCESS
@@ -164,7 +172,7 @@ def save_link_settings(
 ):
     _require(album, "owner")
     doc = frappe.get_doc(ALBUM, album)
-    doc.allow_uploads = int(bool(allow_uploads))
+    doc.allow_uploads = int(bool(allow_uploads) and not doc.encrypted)
     doc.allow_download = int(bool(allow_download))
     expires = get_datetime(link_expires_on) if link_expires_on else None
     if expires and expires != doc.link_expires_on and expires < now_datetime():
@@ -183,13 +191,15 @@ def save_link_settings(
 def can_read(file, album=None):
     if can_access(file, "read"):
         return True
-    if not album:
+    if not album or not album_access(album)["read"]:
         return False
     member = frappe.db.get_value("Photo Metadata", file, "live_of") or file
-    return bool(
-        album_access(album)["read"]
-        and frappe.db.exists("Photo Album Item", {"album": album, "file": member})
-        and not hidden_by_owner(member)
+    if member != file and not frappe.db.exists(
+        drive.NODE, {"name": file, "state": ACTIVE, "kind": "file", "mime": ["like", "video/%"]}
+    ):
+        return False
+    return not frappe.db.get_value(ALBUM, album, "encrypted") and bool(
+        _album_members(album).where(Node.name == member).limit(1).run()
     )
 
 
@@ -201,18 +211,21 @@ def _visible_to_album():
     return Node.name.notin(frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner))
 
 
-def visible_files(album, order=Order.asc):
+def _album_members(album):
+    # Drive can replace a file without changing its node ID. Recheck the
+    # current media type and visibility for direct reads as well as listings.
     return (
-        frappe.qb.from_(AlbumItem)
-        .join(Node)
-        .on(Node.name == AlbumItem.file)
+        media_base(check_permission=False, archived=None, hidden=None)
+        .join(AlbumItem)
+        .on((AlbumItem.file == Node.name) & (AlbumItem.album == album))
         .select(AlbumItem.file)
-        .where(AlbumItem.album == album)
-        .where(Node.state == ACTIVE)
+        .where(AlbumItem.wrapped_blob.isnull())
         .where(_visible_to_album())
-        .orderby(AlbumItem.creation, order=order)
-        .run(pluck=True)
     )
+
+
+def visible_files(album, order=Order.asc):
+    return _album_members(album).orderby(AlbumItem.creation, order=order).run(pluck=True)
 
 
 def hidden_by_owner(file):
@@ -286,14 +299,17 @@ def album_rows_condition(user=None, doctype=None):
 
 
 def _summaries(names):
+    from photos.api.album_keys import members, packet_for
+
     rows = frappe.get_all(
         ALBUM,
         filters={"name": ["in", names or [""]]},
-        fields=["name", "title", "cover", "node", "owner", "creation", "modified", "is_link", "auto_people"],
+        fields=["name", "title", "cover", "node", "owner", "creation", "modified", "is_link", "auto_people", "encrypted", "key_title", "key_epoch", "key_grants"],
         order_by="modified desc",
     )
     owners = {row.name: row.owner for row in rows}
     shares = _shares(None, names)
+    direct = {(row.album, row.principal) for row in shares}
     public = {row.album for row in shares if _is_link(row.principal)}
     site = {row.album for row in shares if row.principal == GENERAL}
     people = Counter(
@@ -323,10 +339,19 @@ def _summaries(names):
         )
     }
     for row in rows:
-        items = visible_files(row.name, Order.desc)
+        items = (
+            members(row.name).select(Node.name, Node.title, AlbumItem.wrapped_key).run()
+            if row.encrypted else visible_files(row.name, Order.desc)
+        )
         row.count = len(items)
         row.earliest, row.latest = span.get(row.name, (None, None))
-        if not row.cover or row.cover not in items:
+        grants = json.loads(row.pop("key_grants") or "{}")
+        if row.encrypted:
+            row.key_packet = packet_for(
+                {key: value for key, value in grants.items() if (row.name, key) in direct}, frappe.session.user
+            )
+            row.cover, row.cover_title, row.cover_key = items[0] if items else (None, None, None)
+        elif not row.cover or row.cover not in items:
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")
         row.general = "public" if row.name in public else "site" if row.name in site else None
@@ -352,6 +377,7 @@ def set_auto_people(album: str, people: list[str] | str):
     from photos.utils import auto_albums
 
     _require(album, "owner")
+    _plain_album(album)
     people = _as_list(people) or []
     owner = frappe.db.get_value(ALBUM, album, "owner")
     own = set(frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"))
@@ -389,7 +415,7 @@ def create_share_link(files: list[str] | str):
 def _open_link(files):
     links = frappe.get_all(
         ALBUM,
-        filters={"owner": frappe.session.user, "is_link": 1},
+        filters={"owner": frappe.session.user, "is_link": 1, "encrypted": 0},
         fields=["name", "link_expires_on"],
         order_by="creation desc",
     )
@@ -474,7 +500,13 @@ def _allow_plaintext_upload(owner):
     return bool(owner) and not frappe.db.exists("Photo Vault", {"user": ["in", list(users)]})
 
 
+def _plain_album(album):
+    if frappe.db.get_value(ALBUM, album, "encrypted"):
+        raise frappe.PermissionError
+
+
 def _require_plaintext_upload(album):
+    _plain_album(album)
     owner = frappe.db.get_value(ALBUM, album, "owner")
     if not _allow_plaintext_upload(owner):
         frappe.throw("Unencrypted uploads are unavailable for this album.", frappe.PermissionError)
@@ -498,8 +530,10 @@ def get_album(album: str):
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
     summary = _summaries([album])[0]
     summary.access = access
+    if summary.encrypted and access["owner"]:
+        summary.people_rule = frappe.db.get_value(ALBUM, album, "people_rule")
     summary.allow_plaintext_upload = _allow_plaintext_upload(summary.owner)
-    summary.find_me = int(faces_available() and _has_faces(album))
+    summary.find_me = int(not summary.encrypted and faces_available() and _has_faces(album))
     summary.me = int(bool(summary.find_me and my_person()))
     if link_only(album):
         summary.owner = None
@@ -515,7 +549,12 @@ def _has_faces(album):
 
 @frappe.whitelist(allow_guest=True)
 def album_files(album: str):
+    from photos.api.album_keys import members
+
     _require(album, "read")
+    doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
+    if doc.encrypted:
+        return members(album).select(Node.name).orderby(AlbumItem.creation).run(pluck=True)
     return visible_files(album)
 
 
@@ -524,15 +563,24 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     access = album_access(album)
     if not access["read"]:
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    from photos.api.album_keys import members
+
+    doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
     can_download = access["download"]
     private = link_only(album)
     start, limit = int(start or 0), int(limit or PAGE_SIZE)
     user = frappe.session.user
+    if doc.encrypted:
+        query = members(album).select(AlbumItem.wrapped_key.as_("album_key")).orderby(Node.content_modified, order=Order.desc)
+    else:
+        query = (
+            media_query(check_permission=False, archived=None)
+            .join(AlbumItem)
+            .on((AlbumItem.file == Node.name) & (AlbumItem.album == album))
+            .where(_visible_to_album())
+        )
     query = (
-        media_query(check_permission=False, archived=None)
-        .select(*NODE_FIELDS)
-        .join(AlbumItem)
-        .on((AlbumItem.file == Node.name) & (AlbumItem.album == album))
+        query.select(*NODE_FIELDS)
         .select(AlbumItem.owner.as_("added_by"), AlbumItem.added_by_name)
         .left_join(Favourite)
         .on((Favourite.node == Node.name) & (Favourite.user == user))
@@ -541,7 +589,6 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         .limit(limit + 1)
         .offset(start)
     )
-    query = query.where(_visible_to_album())
     if only is not None:
         only = json.loads(only) if isinstance(only, str) else only
         query = query.where(Node.name.isin(only or [""]))
@@ -556,6 +603,8 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         row["liked"] = any(like.file == row["name"] and like.owner == user for like in likes)
         row["file_url"] = None
         row["album"] = album
+        if doc.encrypted:
+            row["encrypted"] = 1
         row["read"] = 1
         row["write"] = int(user != "Guest" and row["owner"] == user)
         row["download"] = can_download
@@ -616,6 +665,8 @@ def create_album(title: str, files: list[str] | str | None = None):
 def rename_album(album: str, title: str):
     _require(album, "write")
     doc = frappe.get_doc(ALBUM, album)
+    if doc.encrypted:
+        raise frappe.PermissionError
     doc.title = title.strip()
     doc.save(ignore_permissions=True)
 
@@ -655,8 +706,12 @@ def leave_album(album: str):
 
 
 @frappe.whitelist()
-def album_candidates(start: int = 0, limit: int | None = None):
-    from photos.api.photos import timeline
+def album_candidates(start: int = 0, limit: int | None = None, encrypted: int = 0):
+    from photos.api import vault
+    from photos.api.photos import page, timeline
+
+    if encrypted:
+        return page(media_query(encrypted=True, shared=False).where(vault.encrypted_condition(Node)), start, limit)
 
     return timeline(start=start, limit=limit)
 
@@ -664,6 +719,7 @@ def album_candidates(start: int = 0, limit: int | None = None):
 @frappe.whitelist(methods=["POST"])
 def add_to_album(album: str, files: list[str] | str):
     _require(album, "write")
+    _plain_album(album)
     files = _as_list(files)
     if files:
         # Apply the same visibility rules as album_photos before inserting any item.

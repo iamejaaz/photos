@@ -1,5 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+    <string name="asset_statements" translatable="false">[{\"include\":\"https://photos.m.frappe.cloud/.well-known/assetlinks.json\"}]</string>
     <string name="app_name">Frappe Photos</string>
     <string name="title_activity_main">Photos</string>
     <string name="package_name">io.frappe.photos</string>

@@ -143,3 +143,27 @@ test('Takeout requires consent and current confirmation of a legacy account for 
   await startTakeout([zip])
   assert.deepEqual(takeout.job.files, ['node'])
 })
+
+test('encrypted albums use wrapped file keys and fragment links without a plaintext fallback', async () => {
+  const legacy = []
+  const files = ['node']
+  const albums = load('resources/albums', {
+    'frappe-ui': { call: async (name) => legacy.push(name) },
+    '../native/site': { siteOrigin: () => 'https://fixture.invalid' },
+    '../vault/albums': {
+      createEncryptedAlbum: async (_, items, link) => {
+        assert.deepEqual(items, files)
+        return link ? 'public' : 'private'
+      },
+      addEncryptedFiles: async () => { throw new Error('Locked') },
+      encryptedAlbumLink: async (id) => 'https://fixture.invalid/photos/albums/' + id + '#key=test',
+    },
+  })
+  assert.equal(await albums.createAlbum('Title', files, true), 'private')
+  assert.equal(await albums.createShareLink(files, true), 'public')
+  assert.equal(await albums.shareUrl('public', true), 'https://fixture.invalid/photos/albums/public#key=test')
+  await assert.rejects(albums.addToAlbum('private', files, true), /Locked/)
+  assert.deepEqual(legacy, [])
+  await albums.addToAlbum('plain', files)
+  assert.deepEqual(legacy, ['photos.api.albums.add_to_album'])
+})

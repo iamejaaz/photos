@@ -299,19 +299,20 @@ const writable = () =>
     .map((row) => row.name)
 
 const selectionActions = computed<Action[]>(() => {
+  const encrypted = selected().some((row) => row.encrypted)
   const addToAlbum: Action = {
     label: __('Add to album'),
     icon: LucideImagePlus,
     more: !phone.value,
     keepSelection: true,
-    run: (names) => pickAlbumFor(names),
+    run: (names) => pickAlbumFor(names, false, encrypted),
   }
   const save: Action = { label: downloadLabel(), icon: LucideDownload, run: () => download(selected()) }
   const share: Action = {
     label: __('Share'),
     icon: LucideShare2,
     keepSelection: true,
-    run: (names) => openShare(names.filter((name) => rowFor(name)?.write !== 0)),
+    run: (names) => openShare(names.filter((name) => rowFor(name)?.write !== 0), encrypted),
   }
   const favourite: Action = {
     label: __('Favourite'),
@@ -343,8 +344,10 @@ const selectionActions = computed<Action[]>(() => {
         run: () => (confirmDelete.value = true),
       },
     ]
-  if (selected().some((row) => row.encrypted) && props.mode !== 'hidden' && props.mode !== 'archive')
-    return [save, favourite, toTrash]
+  if (encrypted && props.mode !== 'album' && props.mode !== 'hidden' && props.mode !== 'archive') {
+    const allEncrypted = selected().length === selection.size && selected().every((row) => row.encrypted)
+    return allEncrypted ? [share, favourite, addToAlbum, save, toTrash] : [save, favourite, toTrash]
+  }
   if (props.mode === 'person')
     return [
       share,
@@ -369,6 +372,16 @@ const selectionActions = computed<Action[]>(() => {
     ]
   if (props.mode === 'album') {
     const canDownload = props.album?.access?.download !== 0
+    if (encrypted || props.album?.encrypted) {
+      const actions: Action[] = canDownload ? [save] : []
+      if (props.album?.access?.owner)
+        actions.push(addToAlbum, {
+          label: __('Remove from album'),
+          icon: LucideImageMinus,
+          run: (names) => emit('remove-from-album', names),
+        })
+      return actions
+    }
     const list: Action[] = loggedIn.value
       ? [addToAlbum, ...(canDownload ? [save, movie] : [])]
       : canDownload

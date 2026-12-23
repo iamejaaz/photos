@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Capacitor
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -11,6 +12,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PhotosShellPlugin"
     public let jsName = "PhotosShell"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "passkey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openExternal", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareText", returnType: CAPPluginReturnPromise),
@@ -25,6 +27,42 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "movieProgress", returnType: CAPPluginReturnPromise),
     ]
+
+    private var requestController: ASAuthorizationController?
+    private var passkeyCall: CAPPluginCall?
+
+    @objc func passkey(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard #available(iOS 18.0, *), self.passkeyCall == nil,
+                  let page = self.bridge?.webView?.url, page.scheme == "capacitor", page.host == "localhost",
+                  let host = call.getString("host"), let name = call.getString("name"),
+                  let challenge = Data(base64Encoded: call.getString("challenge") ?? ""), challenge.count == 32,
+                  let salt = Data(base64Encoded: call.getString("salt") ?? ""), salt.count == 32,
+                  let id = Data(base64Encoded: call.getString("id") ?? ""), !id.isEmpty else {
+                return call.reject("Passkey unavailable")
+            }
+            let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: host)
+            let request: ASAuthorizationRequest
+            if call.getBool("create") == true {
+                let registration = provider.createCredentialRegistrationRequest(challenge: challenge, name: name, userID: id)
+                registration.prf = .inputValues(.init(saltInput1: salt))
+                registration.userVerificationPreference = .required
+                request = registration
+            } else {
+                let assertion = provider.createCredentialAssertionRequest(challenge: challenge)
+                assertion.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: id)]
+                assertion.prf = .inputValues(.init(saltInput1: salt))
+                assertion.userVerificationPreference = .required
+                request = assertion
+            }
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            self.requestController = controller
+            self.passkeyCall = call
+            controller.performRequests()
+        }
+    }
 
     private static let screenshotSide: CGFloat = 1280
     private var signIn: ASWebAuthenticationSession?
@@ -289,5 +327,40 @@ extension PhotosShellPlugin: NotificationHandlerProtocol {
 extension PhotosShellPlugin: ASWebAuthenticationPresentationContextProviding {
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         bridge?.viewController?.view.window ?? ASPresentationAnchor()
+    }
+}
+
+extension PhotosShellPlugin: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    public func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        bridge?.viewController?.view.window ?? ASPresentationAnchor()
+    }
+
+    public func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        guard requestController === controller else { return }
+        passkeyCall?.reject("Passkey unavailable")
+        passkeyCall = nil
+        requestController = nil
+    }
+
+    public func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        guard #available(iOS 18.0, *), requestController === controller else { return }
+        defer { passkeyCall = nil; requestController = nil }
+        let id: Data
+        let output: SymmetricKey?
+        if let result = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration {
+            id = result.credentialID
+            output = result.prf?.first
+        } else if let result = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
+            id = result.credentialID
+            output = result.prf?.first
+        } else {
+            passkeyCall?.reject("Passkey unavailable")
+            return
+        }
+        var response: [String: Any] = ["id": id.base64EncodedString()]
+        if let output {
+            response["output"] = output.withUnsafeBytes { Data($0).base64EncodedString() }
+        }
+        passkeyCall?.resolve(response)
     }
 }

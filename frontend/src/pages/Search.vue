@@ -87,9 +87,10 @@ const params = computed(() => ({
   search: typed.value.trim().length >= MIN_LETTERS ? typed.value.trim() : undefined,
   camera: route.query.camera || undefined,
   place: route.query.place || undefined,
+  person: route.query.person || undefined,
 }))
 const hasQuery = computed(() => Object.values(params.value).some(Boolean))
-const filtered = computed(() => Boolean(params.value.thing || params.value.camera || params.value.place))
+const filtered = computed(() => Boolean(params.value.thing || params.value.camera || params.value.place || params.value.person))
 const handle = createFeed('timeline', params.value)
 const libraryEmpty = ref(false)
 getMonths()
@@ -107,7 +108,7 @@ async function checkPending() {
   const request = ++scanRequest
   const before = pending.value
   const count = await getScanPending().catch(() => 0)
-  if (request !== scanRequest) return
+  if (request !== scanRequest || (before && handle.feed.loading)) return
   pending.value = count
   if (pending.value < before && hasQuery.value) handle.refresh()
 }
@@ -122,12 +123,12 @@ watch(params, (value) => {
   handle.feed.params = value
   if (hasQuery.value) handle.reload()
   else handle.cancel()
-  checkPending()
 })
 watch(() => route.query.q, q => { query.value = String(q || '') })
 
 const title = computed(() => {
-  const { camera, place, thing, search } = params.value
+  const { camera, place, thing, search, person } = params.value
+  if (person) return String(route.query.title || __('Person'))
   if (camera) return __('Taken with {0}', [String(camera)])
   if (place) return String(place)
   if (thing) return String(thing)

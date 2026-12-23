@@ -3,6 +3,7 @@
     <div class="-mx-2 flex max-h-80 flex-col overflow-y-auto">
       <NewAlbumForm
         v-model="title"
+        :encrypted="albumPicker.encrypted"
         class="p-2"
         :busy="busy"
         :placeholder="albumPicker.create ? undefined : __('New album title')"
@@ -20,7 +21,7 @@
       >
         <LoadingIndicator v-if="adding === album.name" class="order-last ml-auto size-4" />
         <img
-          v-if="album.cover"
+          v-if="album.cover && !album.encrypted"
           :src="thumbnailUrl(album.cover, album.name)"
           class="size-12 rounded-6 object-cover"
           alt=""
@@ -57,7 +58,10 @@ const router = useRouter()
 const title = ref('')
 const phone = useMediaQuery('(max-width: 639px)')
 const targets = computed(() =>
-  albumPicker.create ? [] : [...albums.value, ...sharedAlbums.value.filter((album) => album.access?.write)],
+  albumPicker.create ? [] : [
+    ...albums.value.filter((album) => Boolean(album.encrypted) === albumPicker.encrypted),
+    ...sharedAlbums.value.filter((album) => !albumPicker.encrypted && !album.encrypted && album.access?.write),
+  ],
 )
 const heading = computed(() =>
   albumPicker.create
@@ -78,7 +82,7 @@ watch(
 async function create() {
   busy.value = true
   try {
-    const album = await createAlbum(title.value.trim(), albumPicker.files)
+    const album = await createAlbum(title.value.trim(), albumPicker.files, albumPicker.encrypted)
     done(album, title.value.trim(), albumPicker.files.length)
   } catch (error) {
     toast.error(errorText(error) || __('Could not create the album. Try again.'))
@@ -91,7 +95,7 @@ async function add(album: string, albumTitle: string) {
   busy.value = true
   adding.value = album
   try {
-    done(album, albumTitle, await addToAlbum(album, albumPicker.files))
+    done(album, albumTitle, await addToAlbum(album, albumPicker.files, albumPicker.encrypted))
   } catch (error) {
     toast.error(errorText(error) || __('Could not add to the album. Try again.'))
   } finally {

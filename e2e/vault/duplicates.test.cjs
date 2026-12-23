@@ -9,6 +9,8 @@ test('verify duplicate contents on reselect, retry, conflict and within the same
   const codec = { ...api, encryptMedia: (key, file) => api.encryptMedia(key, file, metadata) }
   const file = () => new File(['fixture'], 'test.mp4', { type: 'video/mp4' })
   const title = await api.encryptedName(key, file())
+  const checksum = require('node:crypto').createHash('sha256').update('fixture').digest('hex')
+  assert.equal(await api.copyName(key, checksum), title)
   const row = { name: 'node', title, parent_node: 'photos' }
   let uploads = 0,
     reads = 0,

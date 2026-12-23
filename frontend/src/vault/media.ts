@@ -1,24 +1,56 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, decryptBlob, decryptPreview, type Preview } from './crypto'
-import { privateFetch } from './transport'
+import { base64, decryptBlob, decryptLive, decryptPreview, type Preview } from './crypto'
+import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
+import type { FileWrap } from './crypto'
+import { privateCall, privateFetch } from './transport'
+
+let confirmed = false
 
 type Entry = {
+  wrap?: FileWrap
   scope?: AbortSignal
   title: string
+  revision?: string
   meta?: Preview
+  details?: Awaited<ReturnType<typeof ownerDetails>>
   digest?: string
   packetSize?: number
   url?: string
+  motion?: string
+  embedded?: Blob
 }
-const entries = new Map<string, Entry>()
+const personal = new Map<string, Entry>()
+const shared = new Map<string, Entry>()
+let activeAlbum: OpenAlbum | undefined
+
+export function useAlbumKey(next?: OpenAlbum) {
+  if (next && activeAlbum?.album === next.album && activeAlbum.epoch === next.epoch) {
+    next.key.fill(0)
+    return false
+  }
+  activeAlbum?.key.fill(0)
+  shared.forEach(release)
+  shared.clear()
+  activeAlbum = next
+  return true
+}
+
+function mediaKey(album?: string) {
+  if (!album) return currentKey()
+  if (activeAlbum?.album !== album) throw new Error(__('Album closed'))
+  return activeAlbum.key
+}
 const originals = new Set<Entry>()
 const pending = new Map<Entry, Promise<string>>()
 let controller = new AbortController()
 
 function release(entry: Entry) {
   if (entry.url) URL.revokeObjectURL(entry.url)
+  if (entry.motion) URL.revokeObjectURL(entry.motion)
+  entry.motion = undefined
+  entry.embedded = undefined
   entry.url = undefined
   originals.delete(entry)
 }
@@ -29,24 +61,26 @@ watch(
     controller.abort()
     controller = new AbortController()
     originals.forEach(release)
-    entries.clear()
+    personal.clear()
+    useAlbumKey()
     pending.clear()
   },
   { flush: 'sync' }
 )
 
-export function localSource(name: string, thumb = false) {
-  const entry = entries.get(name)
+export function localSource(name: string, thumb = false, album?: string) {
+  if (album && activeAlbum?.album !== album) return undefined
+  const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
   if (thumb && entry.meta) return 'data:image/jpeg;base64,' + entry.meta.thumb
   return entry.url || 'data:,'
 }
 
-export async function readEncrypted(kind: 'preview' | 'original', name: string, signal?: AbortSignal) {
-  const response = await privateFetch(
-    '/api/method/photos.api.vault.' + kind + '?node=' + encodeURIComponent(name),
-    { signal }
-  )
+export async function readEncrypted(kind: 'preview' | 'original' | 'live', name: string, signal?: AbortSignal, album?: string, priority?: RequestPriority) {
+  const path = album
+    ? '/api/method/photos.api.album_keys.content?kind=' + kind + '&album=' + encodeURIComponent(album) + '&node='
+    : '/api/method/photos.api.vault.' + kind + '?node='
+  const response = await privateFetch(path + encodeURIComponent(name), { signal, priority })
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream')
     throw new Error(__('Could not load encrypted media.'))
   return response
@@ -54,14 +88,16 @@ export async function readEncrypted(kind: 'preview' | 'original', name: string, 
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
-export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted'>>(
+export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string; own?: number }>(
   rows: T[],
   request?: AbortSignal,
-  keep?: (row: T) => boolean
+  keep?: (row: T) => boolean,
+  album?: string
 ) {
   const files = rows.filter((row) => row.encrypted)
   if (!files.length) return rows
-  const key = currentKey()
+  const key = mediaKey(album)
+  const entries = album ? shared : personal
   const session = controller.signal
   const pending = new AbortController()
   const abort = () => pending.abort()
@@ -75,21 +111,36 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const row = files.shift()!
       let entry = entries.get(row.name)
-      if (entry?.title !== row.file_name) {
-        entry = { title: row.file_name }
+      if (entry?.title !== row.file_name || entry?.revision !== row.modified) {
+        entry = { title: row.file_name, revision: row.modified }
+        if (album) entry.wrap = {
+          packet: row.album_key || '',
+          context: albumContext(activeAlbum!.epoch, row.name),
+        }
       }
       try {
         if (!entry.meta) {
-          const packet = await (await readEncrypted('preview', row.name, signal)).arrayBuffer()
-          const meta = await decryptPreview(key, entry.title, packet)
-          if (key !== currentKey()) throw new Error()
+          const response = await readEncrypted('preview', row.name, signal, album)
+          const packet = await response.arrayBuffer()
+          const header = response.headers.get('X-Photos-Keys')
+          if (!album && header) entry.wrap = await libraryWrap(key, row.name, header)
+          const meta = await decryptPreview(key, entry.title, packet, entry.wrap)
+          if (!album && row.own && header && meta.ownerInfo)
+            entry.details = await ownerDetails(key, row.name, header, meta.ownerInfo)
+          if (key !== mediaKey(album)) throw new Error()
+          if (!album && header && row.own && !confirmed) {
+            confirmed = true
+            privateCall('photos.api.vault.opened', { node: row.name }).catch(() => (confirmed = false))
+          }
           entry.digest = await fingerprint(packet)
           entry.packetSize = packet.byteLength
           entry.meta = meta
         }
         const m = entry.meta
         Object.assign(row, {
+          ...entry.details,
           file_name: m.name,
+          description: m.description,
           mime_type: m.mime,
           file_size: m.size,
           width: m.width,
@@ -110,7 +161,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   }
   try {
     await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker))
-    if (signal.aborted || currentKey() !== key) throw new DOMException('Cancelled', 'AbortError')
+    if (signal.aborted || mediaKey(album) !== key) throw new DOMException('Cancelled', 'AbortError')
   } finally {
     request?.removeEventListener('abort', abort)
     session.removeEventListener('abort', abort)
@@ -118,7 +169,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   const scoped: string[] = []
   for (const [name, entry] of retained) {
     const existing = entries.get(name)
-    if (keep && existing?.title === entry.title && existing.meta && !existing.scope) continue
+    if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta && !existing.scope) continue
     if (existing && existing !== entry) release(existing)
     entry.scope = keep ? request : undefined
     if (entry.scope) scoped.push(name)
@@ -141,8 +192,9 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   return rows
 }
 
-export async function prepareOriginal(name: string): Promise<string> {
-  const key = currentKey()
+export async function prepareOriginal(name: string, album?: string): Promise<string> {
+  const key = mediaKey(album)
+  const entries = album ? shared : personal
   const entry = entries.get(name)
   if (!entry?.meta || !entry.packetSize) throw new Error(__('Preview unavailable'))
   if (entry.url) {
@@ -154,27 +206,44 @@ export async function prepareOriginal(name: string): Promise<string> {
   if (existing) return existing
   const size = entry.packetSize
   const job = (async () => {
-    const file = await (await readEncrypted('original', name, controller.signal)).blob()
+    const file = await (await readEncrypted('original', name, controller.signal, album)).blob()
     const header = await file.slice(8, 8 + size).arrayBuffer()
     if ((await fingerprint(header)) !== entry.digest) throw new Error(__('Preview changed'))
-    const plain = await decryptBlob(key, entry.title, file)
-    if (currentKey() !== key || entries.get(name) !== entry) throw new Error(__('Photos locked'))
+    const plain = await decryptBlob(key, entry.title, file, entry.wrap)
+    if (mediaKey(album) !== key || entries.get(name) !== entry) throw new Error(__('Photos locked'))
     while (originals.size >= 3) release(originals.values().next().value!)
     originals.add(entry)
+    if (entry.meta?.motionOffset) entry.embedded = plain.slice(entry.meta.motionOffset, undefined, 'video/mp4')
     return (entry.url = URL.createObjectURL(plain))
   })().finally(() => pending.delete(entry))
   pending.set(entry, job)
   return job
 }
 
+export async function prepareLive(name: string, album?: string) {
+  const entries = album ? shared : personal
+  const entry = entries.get(name)
+  if (!entry?.url) return
+  if (entry.motion) return entry.motion
+  let clip = entry.embedded
+  if (entry.meta?.live && entry.wrap) {
+    const key = mediaKey(album)
+    const file = await (await readEncrypted('live', name, controller.signal, album)).blob()
+    clip = await decryptLive(key, name, file, entry.meta.live, entry.wrap)
+    if (mediaKey(album) !== key || entries.get(name) !== entry || !entry.url) return
+  }
+  if (clip) return entry.motion ??= URL.createObjectURL(clip)
+}
+
 export async function saveOriginal(photo: Photo) {
-  const url = await prepareOriginal(photo.name)
+  const entries = photo.album ? shared : personal
+  const url = await prepareOriginal(photo.name, photo.album)
   const { name, mime } = entries.get(photo.name)!.meta!
   if (import.meta.env.VITE_NATIVE) {
     const { photosBackup } = await import('../native/backup')
     const { plugin } = await photosBackup()
     const data = base64(await (await fetch(url)).arrayBuffer())
-    currentKey()
+    mediaKey(photo.album)
     await plugin.saveVaultPhoto({ name, mime, data })
   } else {
     const link = document.createElement('a')

@@ -12,13 +12,18 @@
       {{ __('Set up biometrics in your device settings and unlock Photos on this device first.') }}
     </p>
     <div v-if="unlocked" class="flex flex-col items-start gap-3 py-4 text-p-base">
+      <Button v-if="canAdd" :disabled="busy" @click="addPasskey">{{ __('Create a passkey') }}</Button>
       <p>{{ __('Link another signed-in device without sharing your recovery code.') }}</p>
       <Button :disabled="busy" @click="show('link')">{{ __('Link a device') }}</Button>
-      <p>{{ __('Keep a recovery code somewhere safe. If you lose all your devices, Photos cannot restore your encrypted files without it.') }}</p>
+      <p v-if="!saved">{{ __('Keep a recovery code somewhere safe. If you lose all your devices, Photos cannot restore your encrypted files without it.') }}</p>
       <Button :disabled="busy" @click="show('recovery')">{{ __('Show recovery code') }}</Button>
       <template v-if="code">
         <p>{{ code.startsWith('link-') ? __('Use once within five minutes. Only enter this on your own device.') : __('Save privately. Anyone with this code can unlock your library.') }}</p>
         <code class="select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
+        <template v-if="!code.startsWith('link-')">
+          <Button @click="save">{{ native ? __('Save privately…') : __('Download recovery key') }}</Button>
+          <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery key') }}</Button>
+        </template>
         <Button @click="hide">{{ __('Hide') }}</Button>
       </template>
     </div>
@@ -32,7 +37,9 @@ import { ref, watch, onBeforeUnmount } from 'vue'
 import { Button, SettingsHeader, SettingsBody, SettingsRow, Switch, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
-import { activeEnvelope, currentKey, unlocked } from '../../vault/session'
+import { photosShell } from '../../native/shell'
+import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
+import { offerRecovery, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
 import { trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -84,22 +91,87 @@ const busy = ref(false)
 const available = ref(false)
 const enabled = ref(false)
 let scope = ''
+const saved = ref(false)
+const canAdd = ref(false)
+
+async function addPasskey() {
+  const user = getSessionUser()
+  if (!user || busy.value || !unlocked.value) return
+  busy.value = true
+  hide()
+  try {
+    const master = currentKey()
+    const envelope = activeEnvelope()
+    const credential = await createPasskey(user)
+    try {
+      const passkey = await credential.wrap(master)
+      if (currentKey() !== master || envelope !== activeEnvelope()) return
+      await privateCall('photos.api.vault.add_passkey', { user, envelope, passkey })
+      canAdd.value = false
+      toast.success(__('Passkey added'))
+    } finally {
+      credential.clear()
+    }
+  } catch {
+    toast.error(__('Could not add a passkey. Your current unlock method still works.'))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function save() {
+  if (!unlocked.value || !code.value || code.value.startsWith('link-')) return
+  try {
+    currentKey()
+    if (native) {
+      const { plugin } = await photosShell()
+      if (unlocked.value && code.value && !code.value.startsWith('link-')) await plugin.shareText({ text: code.value })
+      return
+    }
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([code.value], { type: 'text/plain' }))
+    link.download = 'Photos recovery key.txt'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  } catch {
+    toast.error(__('Could not save your recovery key.'))
+  }
+}
+
+function confirmSaved() {
+  if (!scope || !unlocked.value) return
+  localStorage.setItem('photos.recoverySaved:' + scope, '1')
+  saved.value = true
+  offerRecovery.value = false
+  hide()
+}
 
 watch(unlocked, async (open) => {
   available.value = false
   hide()
-  if (!open || !native) return
+  canAdd.value = saved.value = false
+  scope = ''
+  if (!open) return
   busy.value = true
   try {
     const user = getSessionUser()
     const envelope = activeEnvelope()
     if (!user) return
-    scope = await trustScope(siteOrigin(), user, envelope)
+    const bound = await trustScope(siteOrigin(), user, envelope)
+    if (!unlocked.value || envelope !== activeEnvelope()) return
+    scope = bound
+    saved.value = !!localStorage.getItem('photos.recoverySaved:' + bound)
+    if (supportsPasskeys()) {
+      const account = await vaultStatus()
+      if (scope !== bound) return
+      canAdd.value = account.envelope === envelope && !usedPasskey(user)
+    }
+    if (!native) return
     const status = await trustStatus(scope)
     enabled.value = status.saved && status.biometric
     available.value = status.available && status.saved
   } catch {
-    toast.error(__('Could not check biometric unlock.'))
+    toast.error(__('Could not check unlock settings.'))
   } finally {
     busy.value = false
   }

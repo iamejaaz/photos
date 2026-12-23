@@ -73,7 +73,7 @@ def media_query(order=None, **kwargs):
 
 
 def media_base(
-    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False, encrypted=False
+    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False, encrypted=False, companions=False
 ):
     query = (
         frappe.qb.from_(Node)
@@ -85,9 +85,10 @@ def media_base(
         .where(Node.kind == "file")
         .where(Node.is_template == 0)
         .where(Container.kind != "document")
-        .where(_is_media(encrypted))
-        .where(Metadata.live_of.isnull())
+        .where(_is_media(encrypted, shared=shared and check_permission))
     )
+    if not companions:
+        query = query.where(Metadata.live_of.isnull())
     if check_permission:
         query = query.where(_scope(shared, libraries))
     archived_files = frappe.qb.from_(Archive).select(Archive.file).where(Archive.user == frappe.session.user)
@@ -99,13 +100,13 @@ def media_base(
     return query
 
 
-def _is_media(encrypted=False):
+def _is_media(encrypted=False, *, shared=False):
     media = Criterion.any([Node.mime.like(pattern) for pattern in drive.MEDIA_MIMES])
     if not encrypted:
         return media
     from photos.api.vault import encrypted_condition
 
-    return media | encrypted_condition(Node)
+    return media | encrypted_condition(Node, shared=shared)
 
 
 def _scope(shared=True, libraries=False):
@@ -334,20 +335,27 @@ def timeline(
     thing: str | None = None,
     encrypted: int = 0,
     local_search: int = 0,
+    files: list[str] | str | None = None,
 ):
-    filtered = search or camera or place or thing
+    files = [str(name) for name in _as_list(files) or []][:5000]
+    filtered = search or camera or place or thing or files
     query = media_query(
         archived=None if filtered or cint(local_search) else False,
-        encrypted=cint(encrypted) and not filtered,
+        encrypted=cint(encrypted) and (not filtered or bool(files)),
     )
     query = _apply_search(query, search)
+    exact = []
     if camera:
-        query = query.where(Metadata.camera == camera)
+        exact.append(Metadata.camera == camera)
     if place:
-        query = query.where(Metadata.place == place)
+        exact.append(Metadata.place == place)
     if thing:
         condition = _collections().get(thing)
-        query = query.where(condition if condition is not None else Metadata.things.like(f"%{thing}%"))
+        exact.append(condition if condition is not None else Metadata.things.like(f"%{thing}%"))
+    if files:
+        query = query.where(Criterion.all(exact) | Node.name.isin(files) if exact else Node.name.isin(files))
+    elif exact:
+        query = query.where(Criterion.all(exact))
     result = page(query, start, limit)
     if cint(local_search):
         from photos.api.search import add_search_fields
@@ -554,6 +562,11 @@ def delete_trashed(names, user, encrypted=0, include_hidden=False):
     companions = frappe.get_all("Photo Metadata", filters={"name": ["in", purged or [""]]}, pluck="live_video")
     if any(companions):
         library = set(library_media(user))
+        if encrypted:
+            from photos.api import vault
+
+            linked = frappe.qb.from_(Metadata).select(Metadata.file).where(Metadata.live_of.isin(purged))
+            library.update(vault._files().where(Node.name.isin(linked)).select(Node.name).run(pluck=True))
         purged.extend(drive.purge([name for name in companions if name in library])["ok"])
     forget_rows(purged)
     frappe.db.after_commit.add(lambda: forget_blobs(purged))

@@ -36,6 +36,7 @@ doc_events = {
 auth_hooks = ["photos.api.vault.guard_upload"]
 
 before_request = [
+    "photos.api.native.app_association",
     "photos.api.native.set_cors",
     "photos.utils.permissions.block_impersonation",
     "photos.photos.doctype.photo_album.photo_album.open_album_node",
@@ -44,6 +45,7 @@ before_request = [
 scheduler_events = {
     "cron": {"*/10 * * * *": ["photos.api.signups.notify_failed_emails"]},
     "hourly": ["photos.utils.cleanup.sweep_missing"],
+    "hourly_long": ["photos.patches.encrypt_library.run"],
     "daily_long": ["photos.smart.faces.regroup_recent"],
 }
 after_install = ["photos.api.native.ensure_oauth_client", "photos.utils.managers.ensure_role"]

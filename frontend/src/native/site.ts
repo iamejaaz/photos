@@ -38,4 +38,4 @@ const isAbsolute = (path: string) => /^(https?:|blob:|data:)/i.test(path)
 export const siteUrl = (path: string): string =>
   active && !isAbsolute(path) ? `${active.origin}${path}` : path
 
-export const APP_HEADERS = { 'X-Photos-App': '1' } as const
+export const APP_HEADERS = { 'X-Photos-App': '2' } as const

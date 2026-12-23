@@ -1,15 +1,24 @@
 import { call } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { privateCall, privateFetch } from '../vault/transport'
+import { addEncryptedFiles, createEncryptedAlbum, encryptedAlbumLink, readTitles } from '../vault/albums'
 import { enrolled } from '../vault/session'
 import { errorMessage } from './drive'
 import { siteOrigin } from '../native/site'
 
 export interface Album {
+  encrypted?: number
+  key_title?: string
+  key_epoch?: string
+  key_packet?: string
   node?: string | null
   name: string
   title: string
+  description?: string
   cover: string | null
+  cover_title?: string
+  cover_key?: string
+  cover_thumb?: string
   count: number
   owner: string
   owner_name: string
@@ -24,6 +33,7 @@ export interface Album {
   modified?: string
   latest?: string | null
   earliest?: string | null
+  people_rule?: string
   auto_people?: string[]
   auto_people_names?: string[]
   allow_plaintext_upload?: boolean
@@ -33,19 +43,27 @@ export interface Album {
 }
 const ALBUMS = 'photos.api.albums'
 export const ALBUM_PHOTOS = `${ALBUMS}.album_photos`
-export const createShareLink = (files: string[]) =>
-  call(`${ALBUMS}.create_share_link`, { files }) as Promise<string>
+export const createShareLink = (files: string[], encrypted = false) =>
+  encrypted
+    ? createEncryptedAlbum(__('Shared photos'), files, true)
+    : call(`${ALBUMS}.create_share_link`, { files }) as Promise<string>
 export const setAutoPeople = (album: string, people: string[]) =>
   call(`${ALBUMS}.set_auto_people`, { album, people }) as Promise<number>
 export const albumLink = (album: string) => `${siteOrigin()}/photos/albums/${album}`
-export const getShareLinks = () => call(`${ALBUMS}.share_links`) as Promise<Album[]>
-export const getAlbums = () => call(`${ALBUMS}.albums`) as Promise<Album[]>
-export const getSharedAlbums = () => call(`${ALBUMS}.shared_albums`) as Promise<Album[]>
+export const shareUrl = (album: string, encrypted: boolean) =>
+  encrypted
+    ? encryptedAlbumLink(album)
+    : Promise.resolve(albumLink(album))
+export const getShareLinks = () => (call(`${ALBUMS}.share_links`) as Promise<Album[]>).then(readTitles)
+export const getAlbums = () => (call(`${ALBUMS}.albums`) as Promise<Album[]>).then(readTitles)
+export const getSharedAlbums = () => (call(`${ALBUMS}.shared_albums`) as Promise<Album[]>).then(readTitles)
 export const markSharingSeen = () => call(`${ALBUMS}.mark_sharing_seen`)
 export const getAlbum = (album: string) => call(`${ALBUMS}.get_album`, { album }) as Promise<Album>
 export const getAlbumFiles = (album: string) => call(`${ALBUMS}.album_files`, { album }) as Promise<string[]>
-export const createAlbum = (title: string, files: string[] = []) =>
-  call(`${ALBUMS}.create_album`, { title, files }) as Promise<string>
+export const createAlbum = (title: string, files: string[] = [], encrypted = false) =>
+  encrypted
+    ? createEncryptedAlbum(title, files)
+    : call(`${ALBUMS}.create_album`, { title, files }) as Promise<string>
 export const renameAlbum = (album: string, title: string) => call(`${ALBUMS}.rename_album`, { album, title })
 export const setCover = (album: string, file: string) => call(`${ALBUMS}.set_cover`, { album, file })
 export const deleteAlbum = (album: string, trashPhotos = false) =>
@@ -58,8 +76,10 @@ export const deleteAlbumOnLeave = (album: string, trashPhotos = false) =>
     body: JSON.stringify({ album, trash_photos: trashPhotos }),
   })
 export const leaveAlbum = (album: string) => call(`${ALBUMS}.leave_album`, { album })
-export const addToAlbum = (album: string, files: string[]) =>
-  call(`${ALBUMS}.add_to_album`, { album, files }) as Promise<number>
+export const addToAlbum = (album: string, files: string[], encrypted = false) =>
+  encrypted
+    ? addEncryptedFiles(album, files)
+    : call(`${ALBUMS}.add_to_album`, { album, files }) as Promise<number>
 export const removeFromAlbum = (album: string, files: string[]) =>
   call(`${ALBUMS}.remove_from_album`, { album, files })
 export interface Activity {

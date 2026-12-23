@@ -9,7 +9,7 @@ from suite.drive.framework import principals_for
 from suite.tests.utils import ensure_user
 
 from photos import drive
-from photos.api import account, albums, hidden, photos, vault
+from photos.api import account, albums, hidden, legacy, photos, vault
 
 
 class TestEncryptedLibrary(IntegrationTestCase):
@@ -37,6 +37,38 @@ class TestEncryptedLibrary(IntegrationTestCase):
         name = create_empty_file(principals_for(self.owner), self.folder, title)
         frappe.db.set_value(drive.NODE, name, "mime", mime)
         return name
+
+    def test_passkey_is_bound_to_current_account_and_reset(self):
+        envelope = vault.status()["envelope"]
+        packet = json.dumps({"id": "fixture", "salt": "A" * 43 + "=", "wrapped": "B" * 96})
+        with self.assertRaises(frappe.PermissionError):
+            vault.add_passkey("other@example.com", envelope, packet)
+        with self.assertRaises(frappe.ValidationError):
+            vault.add_passkey(self.owner, envelope, "{}")
+        for _ in range(2):
+            self.assertTrue(vault.add_passkey(self.owner, envelope, packet))
+        self.assertEqual(vault.status()["passkeys"], [packet])
+        other = packet.replace("fixture", "other")
+        self.assertTrue(vault.add_passkey(self.owner, envelope, other))
+        self.assertEqual(vault.status()["passkeys"], [packet, other])
+        updated = json.dumps({**json.loads(envelope), "pass": "C" * 96})
+        vault.rewrap(self.owner, envelope, updated)
+        self.assertFalse(vault.status()["passkeys"])
+        with self.assertRaises(frappe.PermissionError):
+            vault.add_passkey(self.owner, envelope, packet)
+
+    def test_upload_index_is_owner_only(self):
+        import base64
+
+        packet = base64.b64encode(bytes(60)).decode()
+        self.assertRaises(frappe.ValidationError, vault.set_index, self.file, "x")
+        vault.set_index(self.file, packet)
+        self.assertEqual(vault.index(), ((self.file, self.title, None, packet),))
+        other = f"recipient-{frappe.generate_hash(length=12).lower()}@example.com"
+        ensure_user(other)
+        with drive.as_user(other):
+            self.assertRaises(frappe.PermissionError, vault.set_index, self.file, packet)
+            self.assertFalse(vault.index())
 
     def test_encrypted_only_counts_and_cover(self):
         self.assertFalse(photos.has_media())
@@ -301,37 +333,129 @@ class TestEncryptedLibrary(IntegrationTestCase):
         with self.assertRaises(frappe.PermissionError):
             albums.album_upload_access(album, "unknown")
 
-    def test_legacy_copy_requires_visible_unchanged_personal_source_and_registered_copy(self):
-        from photos.api import legacy
+    def test_library_cutover_preserves_access_and_rejects_missing_keys(self):
+        import base64
+        import hashlib
+        from io import BytesIO
 
-        original = drive.store(self.folder, "source.jpg", b"jpeg-fixture")
-        frappe.db.set_value(drive.NODE, original, "mime", "image/jpeg")
-        frappe.get_doc({"doctype": "Photo Metadata", "file": original}).insert(ignore_permissions=True)
-        (item,) = legacy.pending(self.owner)
-        self.assertEqual(item.name, original)
-        with self.assertRaises(frappe.PermissionError):
-            legacy.pending("other@example.com")
-        with self.assertRaises(frappe.PermissionError):
-            legacy.original(self.owner, original, "stale")
-        with self.assertRaises(frappe.PermissionError):
-            legacy.verified(self.owner, original, item.blob, original, self.title)
-        photos.set_archived([original])
-        self.assertFalse(legacy.pending(self.owner))
-        photos.set_archived([original], False)
-        hidden.set_hidden([original])
-        self.assertFalse(legacy.pending(self.owner))
-        with self.assertRaises(frappe.PermissionError):
-            legacy.finish(self.owner, original, item.blob, "unused", "b" * 64 + ".penc")
-        hidden.set_hidden([original], False)
-        from suite.drive._core.upload import create_upload, upload_chunk
+        from nacl.public import PrivateKey, SealedBox
+        from PIL import Image
+        from suite.drive._core.versions import read_version, restore_version, take_version
 
-        title = "b" * 64 + ".penc"
-        packet = b"PHS1" + (176).to_bytes(4, "big") + title[:64].encode() + bytes(112 + 42)
-        principals = principals_for(self.owner)
-        session = create_upload(principals, self.folder, title, len(packet), mime=vault.BINARY)
-        upload_chunk(principals, session["upload_id"], 0, packet)
-        result = legacy.finish(self.owner, original, item.blob, session["upload_id"], title)
-        self.assertEqual(result.title, title)
-        self.assertTrue(legacy.verified(self.owner, original, item.blob, result.name, title))
-        self.assertFalse(legacy.pending(self.owner))
-        self.assertEqual(frappe.db.get_value(drive.NODE, original, "blob"), item.blob)
+        from photos.api import album_keys
+        from photos.patches import encrypt_library as migration
+
+        image = BytesIO()
+        Image.new("RGB", (32, 32), "orange").save(image, "JPEG")
+        source = drive.store(self.folder, "test.jpg", image.getvalue())
+        seq = take_version(principals_for(self.owner), source)
+        frappe.get_doc({"doctype": "Photo Metadata", "file": source, "taken_on": "2021-03-04 05:06:07",
+                        "place": "Example Town", "things": "Food, Beach"}).insert(ignore_permissions=True)
+        drive.set_favourite(source, True)
+        album = albums.create_album("Fixture", [source])
+        upload = drive.store(drive.ensure_folder(self.folder, "Fixture uploads"), "upload.jpg", image.getvalue())
+        self.assertIn(upload, [row.name for row in migration._sources(self.owner)])
+        drive.purge([upload])
+        checksum = hashlib.sha256(image.getvalue()).hexdigest()
+        frappe.db.set_value("Photo Metadata", source, "copied_blob", frappe.db.get_value(drive.NODE, source, "blob"))
+        self.assertEqual([(row.name, row.checksum) for row in legacy.copies()], [(source, checksum)])
+        self.assertIsNone(migration._recipient(self.owner))
+        secret = PrivateKey.generate()
+        registered = album_keys.register(base64.b64encode(bytes(secret.public_key)).decode(),
+                                         base64.b64encode(bytes(72)).decode())
+        self.assertIsNone(migration._recipient(self.owner))
+        challenge = SealedBox(secret).decrypt(base64.b64decode(registered["challenge"]))
+        album_keys.confirm(hashlib.sha256(b"photos-confirm:" + challenge).hexdigest())
+        owner = migration._recipient(self.owner)
+        files, group = next(migration._groups(migration._sources(self.owner)))
+        self.assertEqual(group, {album})
+        for field, value, reason in (
+            ("size", 0, "missing_content"),
+            ("live_video", "missing", "incomplete_pair"),
+            ("mime", "video/unknown", "unsupported_format"),
+        ):
+            with patch.dict(files[0], {field: value}), self.assertRaisesRegex(migration.Deferred, reason):
+                migration._migrate(self.owner, files, group, owner, False)
+        version = frappe.db.get_value("Drive Node Version", {"node": source, "seq": seq}, "name")
+        frappe.db.set_value("Drive Node Version", version, "size", 0)
+        with self.assertRaisesRegex(migration.Deferred, "unsupported_version"):
+            migration._migrate(self.owner, files, group, owner, False)
+        frappe.db.set_value("Drive Node Version", version, "size", len(image.getvalue()))
+        frappe.db.set_value("Photo Album", album, "description", "Fixture notes")
+        friend = f"recipient-{frappe.generate_hash(length=12).lower()}@example.com"
+        ensure_user(friend)
+        with drive.as_user(friend):
+            pair = PrivateKey.generate()
+            record = frappe.get_doc({
+                "doctype": "Photo Vault", "user": friend,
+                "envelope": frappe.db.get_value("Photo Vault", {"user": self.owner}, "envelope"),
+                "sharing_key": base64.b64encode(bytes(pair.public_key)).decode(),
+                "private_key": base64.b64encode(bytes(72)).decode(),
+            }).insert(ignore_permissions=True)
+        drive.grant(albums.album_node(album), friend, drive.EDIT)
+        drive.grant(source, friend, drive.READ)
+        with self.assertRaisesRegex(migration.Deferred, "recipient_key"):
+            migration._migrate(self.owner, files, group, owner, False)
+        record.db_set("confirmed_key", album_keys.fingerprint(record))
+        drive.grant(albums.album_node(album), albums.PUBLIC, drive.READ)
+        self.assertEqual(migration._migrate(self.owner, files, group, owner, False), "eligible")
+        with patch.object(migration, "_store", side_effect=OSError()):
+            self.assertRaises(OSError, migration._migrate, self.owner, files, group, owner, True)
+        self.assertEqual(frappe.db.get_value(drive.NODE, source, "blob"), files[0].blob)
+        frappe.db.set_value("Photo Vault", {"user": self.owner}, "old_app_seen", frappe.utils.now_datetime())
+        migration.run()
+        self.assertTrue(migration._sources(self.owner))
+        frappe.db.set_value("Photo Vault", {"user": self.owner}, "old_app_seen", None)
+        self.assertEqual(migration._migrate(self.owner, files, group, owner, True), "verified")
+        self.assertFalse(migration._sources(self.owner))
+        self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
+        self.assertIn((2021, 3), [(m.year, m.month) for m in photos.months(encrypted=1)])
+        from nacl.bindings import crypto_aead_xchacha20poly1305_ietf_decrypt as opened
+
+        ((name, _title, header, packet),) = vault.index()
+        packet = base64.b64decode(packet)
+        collection = SealedBox(secret).decrypt(base64.b64decode(header.split(".")[0]))
+        self.assertEqual(json.loads(opened(packet[24:], f"PHS1:index:{name}".encode(), packet[:24], collection)),
+                         {"place": "Example Town", "things": "Food, Beach"})
+        self.assertEqual(name, source)
+        self.assertEqual([(row.name, row.checksum) for row in legacy.copies()], [(source, checksum)])
+        self.assertEqual(legacy.retire({source: self.title, self.file: self.title}), 1)
+        self.assertEqual(frappe.db.get_value(drive.NODE, self.file, "state"), "Trashed")
+        self.assertEqual(frappe.db.get_value(drive.NODE, source, "state"), "Active")
+        self.assertFalse(legacy.copies())
+        frappe.db.set_value("File Blob", files[0].blob, "modified", "2023-01-01 12:00:00", update_modified=False)
+        with drive.as_user("Administrator"):
+            self.assertRaises(frappe.ValidationError, migration.execute, self.owner, True, True)
+            self.assertEqual(migration.execute(self.owner, True)["cleanup_pending"], 1)
+        self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
+        self.assertFalse(vault.opened(self.file))
+        migration.run()
+        self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
+        self.assertTrue(vault.opened(source))
+        migration.run()
+        self.assertFalse(frappe.db.exists("File Blob", files[0].blob))
+        self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
+        self.assertIn("X-Photos-Keys", vault.preview(source).headers)
+        with read_version(principals_for(self.owner), source, seq) as version:
+            self.assertEqual(version.read(4), b"PHS2")
+        restore_version(principals_for(self.owner), source, seq)
+        self.assertEqual(vault.preview(source).status_code, 200)
+        state = album_keys.owner_state(album)
+        self.assertTrue(state["public"])
+        with drive.as_user(friend):
+            self.assertTrue(albums.album_access(album)["write"])
+            packet = albums.shared_albums()[0].key_packet
+            self.assertEqual(SealedBox(pair).decrypt(base64.b64decode(packet)),
+                             SealedBox(secret).decrypt(base64.b64decode(state["epoch"][2:])))
+            header = vault.preview(source).headers["X-Photos-Keys"]
+            self.assertNotEqual(header, frappe.db.get_value("Photo Metadata", source, "library_keys"))
+        drive.revoke(source, friend)
+        with drive.as_user(friend):
+            self.assertRaises(frappe.PermissionError, vault.preview, source)
+            self.assertEqual(album_keys.open_album(album)["packet"], packet)
+        self.assertFalse(frappe.db.get_value("Photo Album", album, "description"))
+        with drive.as_user("Guest"):
+            self.assertTrue(album_keys.open_album(album)["public"])
+            self.assertEqual(album_keys.content(album, source, "original").get_data()[:4], b"PHS2")
+        album_keys.share(album, state["epoch"], albums.PUBLIC, "")
+        self.assertRaises(ValueError, migration._migrate, self.owner, files, set(), owner, True)

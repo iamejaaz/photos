@@ -35,7 +35,7 @@ test('enrolment verifies local storage first and retries a lost response without
   const { enroll } = load('vault/setup', {
     './crypto': api, './trust': trust, './session': session,
   }, { localStorage })
-  const setup = () => enroll(site, user, () => true)
+  const setup = () => enroll(site, user, () => true, 'fixture passphrase')
   await assert.rejects(setup())
   assert.equal(writes, 0)
   const first = device
@@ -63,4 +63,31 @@ test('a link cannot be moved to another account or modified by the relay', async
   const corrupt = Buffer.from(packet, 'base64')
   corrupt[31] ^= 1
   await assert.rejects(openLink('owner', code, async () => corrupt.toString('base64')))
+})
+
+test('recovery changes the password without replacing the account or losing the private key', async () => {
+  const api = await import('../../frontend/src/vault/crypto.ts')
+  const previous = crypto.randomUUID()
+  const next = crypto.randomUUID()
+  const { key, recovery, envelope } = await api.createVault(previous)
+  let master = key
+  let saved
+  const album = load('vault/albums', {
+    './crypto': api,
+    './session': { currentKey: () => master },
+    './transport': { privateCall: async (_, packet) => saved ??= packet },
+  })
+  await album.registerSharing(master)
+  const first = structuredClone(saved)
+  await assert.rejects(api.unlockVault(envelope, 'a'.repeat(43), true))
+  master = await api.unlockVault(envelope, recovery, true)
+  const changed = await api.changePassword(master, envelope, next)
+  await assert.rejects(api.unlockVault(changed, previous))
+  master = await api.unlockVault(changed, next)
+  assert.deepEqual(master, key)
+  assert.deepEqual(await api.unlockVault(changed, recovery, true), key)
+  await album.registerSharing(master)
+  assert.deepEqual(saved, first)
+  saved.public_key = api.base64(crypto.getRandomValues(new Uint8Array(32)))
+  await assert.rejects(album.registerSharing(master))
 })

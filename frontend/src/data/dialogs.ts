@@ -18,8 +18,9 @@ export function makeCollage(files: string[]) {
 }
 export const libraryShare = reactive({ open: false })
 export const shortcutsHelp = reactive({ open: false })
-export const sharePhotos = reactive<{ open: boolean; files: string[] }>({ open: false, files: [] })
-export function openShare(files: string[]) {
+export const sharePhotos = reactive({ open: false, files: [] as string[], encrypted: false })
+export function openShare(files: string[], encrypted = false) {
+  sharePhotos.encrypted = encrypted
   sharePhotos.files = files
   sharePhotos.open = true
 }

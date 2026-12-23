@@ -34,10 +34,10 @@
                 <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && canWriteMetadata" :text="__('Share')">
+            <Tooltip v-if="inDrive && photo.write && !inHidden" :text="__('Share')">
               <button
                 class="flex lightbox-button max-sm:hidden"
-                @click="openShare([photo.name])"
+                @click="openShare([photo.name], !!photo.encrypted)"
                 :aria-label="__('Share')"
               >
                 <LucideShare2 class="size-5" />
@@ -168,7 +168,7 @@
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
-                  v-if="isVideo(photo) && (!photo.encrypted || loaded)"
+                  v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
                   :key="photo.name"
                   :src="streamUrl(photo.name, photo.album)"
                   :poster="thumbnailUrl(photo.name, photo.album, true)"
@@ -183,7 +183,7 @@
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
                   <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('Cannot verify or display this file. Reopen to retry.') }}</span>
                   <img
-                    v-if="!loaded || broken"
+                    v-if="!loaded || broken || (photo.encrypted && photo.download === 0)"
                     :src="
                       lightbox.placeholder?.name === photo.name
                         ? lightbox.placeholder.src
@@ -193,7 +193,7 @@
                     alt=""
                   />
                   <img
-                    v-if="loaded && !broken"
+                    v-if="loaded && !broken && !(photo.encrypted && photo.download === 0)"
                     :src="contentUrl(photo.name, photo.album)"
                     :alt="photo.file_name"
                     decoding="async"
@@ -272,7 +272,7 @@
           ref="actionBar"
           class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
         >
-          <button v-if="inDrive && canWriteMetadata" class="viewer-action" @click="openShare([photo.name])">
+          <button v-if="inDrive && photo.write && !inHidden" class="viewer-action" @click="openShare([photo.name], !!photo.encrypted)">
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
@@ -375,6 +375,7 @@
                   :title="details.file_name"
                   :subtitle="sizeLine"
                 />
+                <InfoRow v-if="photo?.people?.length" :icon="LucideUserRound" :title="photo.people.join(', ')" />
                 <InfoRow v-if="meta?.camera" :icon="LucideAperture" :title="meta.camera" />
                 <InfoRow
                   v-if="details.added_by"
@@ -388,7 +389,7 @@
                   :subtitle="__('Through the album link')"
                 />
                 <InfoRow
-                  v-if="meta?.latitude"
+                  v-if="meta?.latitude != null && meta?.longitude != null"
                   :icon="LucideMapPin"
                   :title="meta.place || `${meta.latitude.toFixed(4)}, ${meta.longitude.toFixed(4)}`"
                   :subtitle="
@@ -597,7 +598,7 @@ import LucideX from '~icons/lucide/x'
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled } from '../vault/session'
-import { prepareOriginal } from '../vault/media'
+import { prepareLive, prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -655,10 +656,10 @@ const moreActions = computed(() => {
       onClick: () => photo.value && download([photo.value]),
     })
   if (inDrive.value) {
-    if (!photo.value?.encrypted) items.push({
+    if (!photo.value?.encrypted || (photo.value.write && !inHidden.value)) items.push({
       label: __('Add to album'),
       icon: LucideImagePlus,
-      onClick: () => pickAlbumFor([photo.value!.name]),
+      onClick: () => pickAlbumFor([photo.value!.name], false, !!photo.value?.encrypted),
     })
     items.push({
       label: details.value?.archived ? __('Unarchive') : __('Archive'),
@@ -683,7 +684,8 @@ const moreActions = computed(() => {
   return items
 })
 const livePlaying = ref(false)
-const liveSource = computed(() => (photo.value ? liveUrl(photo.value) : null))
+const encryptedClip = ref<string>()
+const liveSource = computed(() => photo.value?.encrypted ? encryptedClip.value : photo.value && liveUrl(photo.value))
 watch(
   () => photo.value?.name,
   () => (livePlaying.value = Boolean(liveSource.value)),
@@ -906,15 +908,29 @@ async function retryDetails() {
 watch(
   () => photo.value,
   async (current) => {
+    encryptedClip.value = undefined
     if (!current) return
     if (current.encrypted) {
+      if (current.download === 0) {
+        broken.value = current.metadata === 'unavailable'
+        loaded.value = true
+        return
+      }
       try {
-        await prepareOriginal(current.name)
+        await prepareOriginal(current.name, current.album)
       } catch {
         if (photo.value?.name === current.name) broken.value = true
         return
       }
-      if (photo.value?.name !== current.name) return
+      if (photo.value !== current) return
+      prepareLive(current.name, current.album).then((url) => {
+        if (url && photo.value === current) {
+          encryptedClip.value = url
+          livePlaying.value = true
+        }
+      }).catch(() => {
+        if (photo.value === current) toast.error(__('Could not load the motion clip.'))
+      })
     }
     if (isVideo(current)) return void (loaded.value = true)
     const image = new Image()

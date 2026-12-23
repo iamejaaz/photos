@@ -27,7 +27,7 @@
     </template>
     <template #actions>
       <Button
-        v-if="album?.access?.write && (handle.feed.rows.length || !handle.feed.loaded)"
+        v-if="(album?.access?.write || (album?.encrypted && album.access?.upload)) && (handle.feed.rows.length || !handle.feed.loaded)"
         :variant="phone ? 'ghost' : found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
@@ -125,6 +125,7 @@
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
+      <p v-if="album.description" class="whitespace-pre-line px-4 pt-3 text-base text-ink-gray-7 sm:px-5">{{ album.description }}</p>
       <div v-if="titleClipped" class="px-4 pt-3 text-lg font-semibold text-ink-gray-9 sm:px-5">
         {{ album.title }}
       </div>
@@ -185,7 +186,7 @@
   <ActionSheet v-model:open="menuOpen" :options="menu" />
   <ShareAlbumDialog v-if="album" v-model="sharing" :album="album" @changed="refresh" />
   <AutoPeopleDialog
-    v-if="album?.access?.owner"
+    v-if="album?.access?.owner && !album.encrypted"
     v-model="autoPeople"
     :album="album"
     @saved="(handle.reload(), refresh())"
@@ -201,7 +202,7 @@
       <TextInput v-model="guestName" :placeholder="__('Your name')" @keydown.enter="pickContributions" />
     </div>
   </Dialog>
-  <AddPhotosDialog v-if="album" v-model="adding" :album="album" @added="(handle.reload(), refresh())" />
+  <AddPhotosDialog v-if="album" :key="album.name" v-model="adding" :album="album" @added="(handle.reload(), refresh())" />
   <Dialog
     v-model:open="renaming"
     :title="__('Rename album')"
@@ -229,7 +230,7 @@
           {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
         </template>
       </div>
-      <Checkbox v-if="album?.count" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
+      <Checkbox v-if="album?.count && !album.encrypted" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
     </div>
   </Dialog>
   <Dialog
@@ -318,7 +319,9 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { enrolled } from '../vault/session'
+import { openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum } from '../vault/albums'
+import { useAlbumKey } from '../vault/media'
+import { currentKey, enrolled, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -382,7 +385,7 @@ const stopSingle = watch(
   },
 )
 
-const canUpload = computed(() => album.value?.allow_plaintext_upload && (!loggedIn.value || enrolled.value === false))
+const canUpload = computed(() => !album.value?.encrypted && album.value?.allow_plaintext_upload && (!loggedIn.value || enrolled.value === false))
 const camera = ref(false)
 const touchScreen = useMediaQuery('(pointer: coarse)')
 
@@ -450,19 +453,63 @@ async function retry() {
   retrying.value = false
 }
 
+let revision = 0
+watch(unlocked, (ready) => {
+  revision++
+  if (!ready && album.value?.encrypted) album.value = null
+  if (ready || router.currentRoute.value.hash.startsWith('#key=')) void refresh()
+}, { flush: 'sync' })
+onBeforeUnmount(() => {
+  revision++
+  handle.cancel()
+  useAlbumKey()
+})
+
 async function refresh() {
+  const request = ++revision
   try {
-    album.value = await getAlbum(props.album)
+    const next = await getAlbum(props.album)
+    if (request !== revision) return
+    if (next.encrypted) {
+      const access = await openAlbum(props.album, router.currentRoute.value.hash)
+      if (next.key_title) {
+        try {
+          Object.assign(next, await readAlbumDetails(access, next.key_title))
+        } catch {
+          access.key.fill(0)
+          if (request !== revision) return
+          useAlbumKey()
+          album.value = null
+          error.value = __('Cannot verify this album. Ask the owner for a current link.')
+          return
+        }
+      }
+      if (next.people_rule && next.access?.owner && unlocked.value) {
+        const profiles = await peopleRule(currentKey(), next.name, next.people_rule).catch(() => [])
+        next.auto_people_names = profiles.map(profile => profile.name)
+      }
+      if (request !== revision) {
+        access.key.fill(0)
+        return
+      }
+      if (useAlbumKey(access) && album.value) await handle.reload()
+    }
+    if (request !== revision) return
+    album.value = next
     gate.value = null
     error.value = ''
     failed.value = false
   } catch (e) {
+    if (request !== revision) return
     if (!denied(e)) {
       if (!album.value) failed.value = true
       return
     }
     failed.value = false
+    useAlbumKey()
+    album.value = null
     const state = await albumGate(props.album).catch(() => null)
+    if (request !== revision) return
     if (state?.locked || state?.expired || state?.missing) {
       gateInfo.value = state
       gate.value = state.missing ? 'missing' : state.locked ? 'locked' : 'expired'
@@ -521,7 +568,7 @@ const menu = computed(() => {
         renaming.value = true
       },
     })
-  if (access.owner)
+  if (access.owner && !album.value?.encrypted)
     items.push({
       label: __('Auto-add people'),
       icon: LucideUsersRound,
@@ -535,6 +582,14 @@ const menu = computed(() => {
 })
 
 async function downloadAll() {
+  if (!album.value) return
+  if (album.value.encrypted) {
+    for (let seen = -1; handle.feed.hasNext && seen < handle.feed.rows.length; ) {
+      seen = handle.feed.rows.length
+      await handle.loadMore()
+    }
+    return download(handle.feed.rows)
+  }
   if (!import.meta.env.VITE_NATIVE) return startExport(() => exportAlbum(props.album))
   const files = await getAlbumFiles(props.album)
   download(files.map((name) => ({ name, album: props.album }) as Photo))
@@ -638,7 +693,8 @@ async function saveTitle() {
   if (!title.value.trim() || saving.value) return
   saving.value = true
   try {
-    await renameAlbum(props.album, title.value)
+    if (album.value?.encrypted) await renameEncryptedAlbum(props.album, title.value, album.value.description)
+    else await renameAlbum(props.album, title.value)
   } catch (error) {
     return toast.error(errorText(error) || __('Could not rename the album. Try again.'))
   } finally {
@@ -651,7 +707,7 @@ async function saveTitle() {
 
 function remove() {
   if (!album.value) return
-  deleteAlbumWithUndo(album.value, trashPhotos.value && album.value.count > 0)
+  deleteAlbumWithUndo(album.value, !album.value.encrypted && trashPhotos.value && album.value.count > 0)
   deleting.value = false
   router.push({ name: 'photos-albums' })
 }
@@ -685,7 +741,8 @@ async function removeItems(files: string[]) {
 
 async function putBack(files: string[]) {
   try {
-    await addToAlbum(props.album, files)
+    if (!album.value) return
+    await addToAlbum(props.album, files, Boolean(album.value.encrypted))
   } catch (error) {
     return toast.error(errorText(error) || __('Could not undo. Try again.'))
   }
@@ -695,6 +752,7 @@ async function putBack(files: string[]) {
 }
 
 async function useAsCover(file: string) {
+  if (album.value?.encrypted) return
   try {
     await setCover(props.album, file)
   } catch (error) {

@@ -1,6 +1,11 @@
 export type VaultKey = Uint8Array
 export type Preview = {
   name: string
+  description?: string
+  ownerInfo?: string
+  versionKey?: string
+  live?: string
+  motionOffset?: number
   mime: string
   date: number
   thumb: string
@@ -34,7 +39,7 @@ export function decode(value: string, length: number) {
 }
 
 type Sodium = typeof import('libsodium-wrappers-sumo').default
-async function sodium() {
+export async function sodium() {
   const { default: s } = await import('libsodium-wrappers-sumo')
   await s.ready
   return s
@@ -55,7 +60,7 @@ async function passwordKey(password: string, salt: Uint8Array): Promise<VaultKey
   }
 }
 
-function seal(s: Sodium, key: VaultKey, data: Uint8Array, context: string) {
+export function seal(s: Sodium, key: VaultKey, data: Uint8Array, context: string) {
   const nonce = random(24)
   const body = s.crypto_aead_xchacha20poly1305_ietf_encrypt(data, 'PHS1:' + context, null, nonce, key)
   const packet = new Uint8Array(nonce.length + body.length)
@@ -64,7 +69,7 @@ function seal(s: Sodium, key: VaultKey, data: Uint8Array, context: string) {
   return packet
 }
 
-function open(s: Sodium, key: VaultKey, packet: Uint8Array, context: string) {
+export function open(s: Sodium, key: VaultKey, packet: Uint8Array, context: string) {
   return s.crypto_aead_xchacha20poly1305_ietf_decrypt(
     null, packet.subarray(24), 'PHS1:' + context, packet.subarray(0, 24), key
   )
@@ -146,6 +151,18 @@ export async function createVault(passphrase?: string) {
   }
 }
 
+export async function changePassword(master: VaultKey, previous: string, password: string) {
+  if (password.trim().length < 12) throw new Error('Use at least 12 characters')
+  const salt = random(16)
+  const s = await sodium()
+  const key = await passwordKey(password, salt)
+  try {
+    return JSON.stringify({ ...JSON.parse(previous), salt: base64(salt), pass: base64(seal(s, key, requireKey(master), 'pass')) })
+  } finally {
+    key.fill(0)
+  }
+}
+
 export async function unlockVault(envelope: string, secret: string, recovery = false) {
   const data = JSON.parse(envelope)
   if (data.v !== 3) throw new Error('Unsupported vault version')
@@ -163,7 +180,7 @@ export async function unlockVault(envelope: string, secret: string, recovery = f
 }
 
 // A lock can wipe the master while a file read or thumbnail is in flight.
-function requireKey(key: VaultKey) {
+export function requireKey(key: VaultKey) {
   if (!key.some(Boolean)) throw new Error('Photos locked')
   return key
 }
@@ -185,6 +202,10 @@ async function digest(s: Sodium, file: Blob) {
   return checksum
 }
 
+export async function copyName(key: VaultKey, checksum: string) {
+  return (await sodium()).crypto_auth_hmacsha256('PHS1:dedup:' + checksum, requireKey(key), 'hex') + '.penc'
+}
+
 export async function encryptedName(key: VaultKey, file: File) {
   const cache = names.get(key) ?? new WeakMap<File, string>()
   names.set(key, cache)
@@ -192,7 +213,7 @@ export async function encryptedName(key: VaultKey, file: File) {
   if (cached) return cached
   const s = await sodium()
   const checksum = await digest(s, file)
-  const name = s.crypto_auth_hmacsha256('PHS1:dedup:' + checksum, requireKey(key), 'hex') + '.penc'
+  const name = await copyName(key, checksum)
   cache.set(file, name)
   return name
 }
@@ -272,6 +293,9 @@ function validate(data: Preview): Preview {
     !data ||
     typeof data.name !== 'string' ||
     !data.name ||
+    (data.ownerInfo !== undefined && typeof data.ownerInfo !== 'string') ||
+    (data.versionKey !== undefined && typeof data.versionKey !== 'string') ||
+    (data.description !== undefined && typeof data.description !== 'string') ||
     /[\x00/\\]/.test(data.name) ||
     typeof data.thumb !== 'string' ||
     data.thumb.length > maxPreview ||
@@ -279,6 +303,8 @@ function validate(data: Preview): Preview {
     typeof data.mime !== 'string' ||
     !supportedMime(data.mime) ||
     !Number.isSafeInteger(data.date) ||
+    (data.motionOffset !== undefined && (!positive(data.motionOffset) || data.motionOffset >= data.size)) ||
+    (data.live !== undefined && (typeof data.live !== 'string' || data.live.length !== 96)) ||
     !positive(data.size)
   )
     throw new Error('Invalid media metadata')
@@ -378,15 +404,19 @@ async function processStream(s: Sodium, state: State, blob: Blob, decryptFrom?: 
   }
 }
 
-async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, original?: Blob) {
+export type FileWrap = { packet: string; context: string }
+
+async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, original?: Blob, wrap?: FileWrap) {
   if (packet.byteLength < keyEnd + packetOverhead || packet.byteLength > maxPreview)
     throw new Error('Invalid preview')
   const bytes = new Uint8Array(packet)
   const id = strictText.decode(bytes.subarray(0, 64))
-  if (!/^[a-f0-9]{64}$/.test(id) || (/^[a-f0-9]{64}\.penc$/.test(filename) && id + '.penc' !== filename))
+  if (!/^[a-f0-9]{64}$/.test(id) || (!wrap && /^[a-f0-9]{64}\.penc$/.test(filename) && id + '.penc' !== filename))
     throw new Error('Unexpected media identity')
   const s = await sodium()
-  const fileKey = open(s, requireKey(key), bytes.subarray(64, keyEnd), 'key:' + id)
+  const fileKey = wrap
+    ? open(s, requireKey(key), decode(wrap.packet, 72), wrap.context)
+    : open(s, requireKey(key), bytes.subarray(64, keyEnd), 'key:' + id)
   try {
     const raw = open(s, fileKey, bytes.subarray(keyEnd), 'preview:' + id)
     const metadata = validate(JSON.parse(strictText.decode(raw)))
@@ -396,24 +426,41 @@ async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, orig
     const overhead = s.crypto_secretstream_xchacha20poly1305_ABYTES
     if (original.size !== start + metadata.size + overhead * Math.ceil(metadata.size / chunkBytes))
       throw new Error('Invalid media length')
-    const state = s.crypto_secretstream_xchacha20poly1305_init_pull(
-      await read(original, header, start - header), fileKey
-    )
-    const parts = await processStream(s, state, original, start)
-    return { metadata, blob: new Blob(parts, { type: metadata.mime }) }
+    const streamKey = metadata.versionKey
+      ? open(s, fileKey, decode(metadata.versionKey, 72), 'version:' + id)
+      : fileKey
+    try {
+      const state = s.crypto_secretstream_xchacha20poly1305_init_pull(
+        await read(original, header, start - header), streamKey
+      )
+      const parts = await processStream(s, state, original, start)
+      return { metadata, blob: new Blob(parts, { type: metadata.mime }) }
+    } finally {
+      streamKey.fill(0)
+    }
   } finally {
     fileKey.fill(0)
   }
 }
 
-export async function decryptPreview(key: VaultKey, filename: string, packet: ArrayBuffer): Promise<Preview> {
-  return (await unpack(key, filename, packet)).metadata
+export async function decryptPreview(key: VaultKey, filename: string, packet: ArrayBuffer, wrap?: FileWrap): Promise<Preview> {
+  return (await unpack(key, filename, packet, undefined, wrap)).metadata
 }
 
-export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Blob): Promise<Blob> {
+export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Blob, wrap?: FileWrap): Promise<Blob> {
   const header = new DataView(await wholeFile.slice(0, 8).arrayBuffer())
   const length = header.getUint32(4)
-  if (header.getUint32(0) !== 0x50485331 || length > maxPreview) throw new Error('Invalid media header')
+  if ((header.getUint32(0) !== 0x50485331 && !(wrap && header.getUint32(0) === 0x50485332)) || length > maxPreview) throw new Error('Invalid media header')
   const packet = await wholeFile.slice(8, 8 + length).arrayBuffer()
-  return (await unpack(key, filename, packet, wholeFile)).blob!
+  return (await unpack(key, filename, packet, wholeFile, wrap)).blob!
+}
+
+
+export async function decryptLive(key: VaultKey, node: string, clip: Blob, packet: string, wrap: FileWrap) {
+  const parent = open(await sodium(), requireKey(key), decode(wrap.packet, 72), wrap.context)
+  try {
+    return await decryptBlob(parent, '', clip, { packet, context: 'live:' + node })
+  } finally {
+    parent.fill(0)
+  }
 }
