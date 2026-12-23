@@ -600,6 +600,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         fields=["file", "owner"],
     )
     for row in rows:
+        row["added_by_name"] = row["added_by_name"] or frappe.utils.get_fullname(row["added_by"])
         row["likes"] = sum(1 for like in likes if like.file == row["name"])
         row["liked"] = any(like.file == row["name"] and like.owner == user for like in likes)
         row["file_url"] = None
