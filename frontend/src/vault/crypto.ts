@@ -2,6 +2,7 @@ export type VaultKey = Uint8Array
 export type Preview = {
   name: string
   description?: string
+  ownerInfo?: string
   versionKey?: string
   live?: string
   motionOffset?: number
@@ -288,6 +289,8 @@ function validate(data: Preview): Preview {
     !data ||
     typeof data.name !== 'string' ||
     !data.name ||
+    (data.ownerInfo !== undefined && typeof data.ownerInfo !== 'string') ||
+    (data.versionKey !== undefined && typeof data.versionKey !== 'string') ||
     (data.description !== undefined && typeof data.description !== 'string') ||
     /[\x00/\\]/.test(data.name) ||
     typeof data.thumb !== 'string' ||

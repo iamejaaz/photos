@@ -7,6 +7,8 @@ export interface Photo {
   album_key?: string
   encrypted?: number
   place?: string | null
+  description?: string
+  people?: string[]
   search_terms?: string[]
   name: string
   file_name: string
@@ -109,7 +111,7 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
     if (row.metadata === 'unavailable' || !tests.every((test) => test(row))) return false
     const day = row.taken?.slice(0, 10)
     if (!dates.every(([first, last]) => day && day >= first && day <= last)) return false
-    const fields = [row.file_name, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || [])]
+    const fields = [row.file_name, row.description, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || [])]
     return terms.every((term) => fields.some((field) => field?.toLowerCase().includes(term)))
   }
 }

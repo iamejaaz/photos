@@ -375,6 +375,7 @@
                   :title="details.file_name"
                   :subtitle="sizeLine"
                 />
+                <InfoRow v-if="photo?.people?.length" :icon="LucideUserRound" :title="photo.people.join(', ')" />
                 <InfoRow v-if="meta?.camera" :icon="LucideAperture" :title="meta.camera" />
                 <InfoRow
                   v-if="details.added_by"
@@ -388,7 +389,7 @@
                   :subtitle="__('Through the album link')"
                 />
                 <InfoRow
-                  v-if="meta?.latitude"
+                  v-if="meta?.latitude != null && meta?.longitude != null"
                   :icon="LucideMapPin"
                   :title="meta.place || `${meta.latitude.toFixed(4)}, ${meta.longitude.toFixed(4)}`"
                   :subtitle="

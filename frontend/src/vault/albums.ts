@@ -83,6 +83,34 @@ export async function libraryWrap(master: VaultKey, node: string, header: string
   }
 }
 
+export async function ownerDetails(master: VaultKey, node: string, header: string, packet: string) {
+  const s = await sodium()
+  const key = await unseal(master, header.split('.')[0])
+  try {
+    const bytes = s.from_base64(packet, s.base64_variants.ORIGINAL)
+    const raw = open(s, key, bytes, 'details:' + node)
+    try {
+      if (currentKey() !== master) throw new Error()
+      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
+      const text = (value: unknown) => typeof value === 'string' ? value : null
+      const names = (Array.isArray(data.faces) ? data.faces : [])
+        .filter((face: any) => !face.not_a_face && text(face.person_name))
+        .map((face: any) => face.person_name as string)
+      return {
+        camera: text(data.camera), place: text(data.place), labels: text(data.labels),
+        latitude: Number.isFinite(data.latitude) ? data.latitude : null,
+        longitude: Number.isFinite(data.longitude) ? data.longitude : null,
+        edited_from: text(data.edited_from), people: [...new Set<string>(names)],
+        search_terms: [data.labels, data.country, data.things, data.text, ...names].filter(text) as string[],
+      }
+    } finally {
+      raw.fill(0)
+    }
+  } finally {
+    key.fill(0)
+  }
+}
+
 async function ownerKey(master: VaultKey, epoch: string) {
   if (epoch.startsWith('m:')) return unseal(master, epoch.slice(2))
   if (!/^[a-f0-9]{32}$/.test(epoch)) throw new Error('Invalid album version')

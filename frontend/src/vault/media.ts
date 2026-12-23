@@ -2,7 +2,7 @@ import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
 import { base64, decryptBlob, decryptLive, decryptPreview, type Preview } from './crypto'
-import { type OpenAlbum, albumContext, libraryWrap } from './albums'
+import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateFetch } from './transport'
 
@@ -12,6 +12,7 @@ type Entry = {
   title: string
   revision?: string
   meta?: Preview
+  details?: Awaited<ReturnType<typeof ownerDetails>>
   digest?: string
   packetSize?: number
   url?: string
@@ -85,7 +86,7 @@ export async function readEncrypted(kind: 'preview' | 'original' | 'live', name:
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
-export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string }>(
+export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string; own?: number }>(
   rows: T[],
   request?: AbortSignal,
   keep?: (row: T) => boolean,
@@ -119,9 +120,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         if (!entry.meta) {
           const response = await readEncrypted('preview', row.name, signal, album)
           const packet = await response.arrayBuffer()
-          if (!album && response.headers.get('X-Photos-Keys'))
-            entry.wrap = await libraryWrap(key, row.name, response.headers.get('X-Photos-Keys'))
+          const header = response.headers.get('X-Photos-Keys')
+          if (!album && header) entry.wrap = await libraryWrap(key, row.name, header)
           const meta = await decryptPreview(key, entry.title, packet, entry.wrap)
+          if (!album && row.own && header && meta.ownerInfo)
+            entry.details = await ownerDetails(key, row.name, header, meta.ownerInfo)
           if (key !== mediaKey(album)) throw new Error()
           entry.digest = await fingerprint(packet)
           entry.packetSize = packet.byteLength
@@ -129,6 +132,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         }
         const m = entry.meta
         Object.assign(row, {
+          ...entry.details,
           file_name: m.name,
           description: m.description,
           mime_type: m.mime,

@@ -86,6 +86,8 @@ def _preview(row, path):
         data["live"] = row.clip
     if row.version_key:
         data["versionKey"] = row.version_key
+    if row.details:
+        data["ownerInfo"] = row.details
     if row.description:
         data["description"] = row.description
     return json.dumps(data, separators=(",", ":")).encode()
@@ -291,10 +293,34 @@ def _versions(row, secret, old):
     return "|" + "|".join(converted) + "|" if converted else None
 
 
+def _owner_info(row, collection):
+    fields = ["taken_on", "date_from_file", "camera", "latitude", "longitude", "place", "country",
+              "labels", "things", "text", "phash", "embedding", "edited_from"]
+    metadata = frappe.db.get_value("Photo Metadata", {"file": row.name}, fields, as_dict=True) or {}
+    details = {key: value for key, value in metadata.items() if value not in (None, "")}
+    faces = frappe.get_all("Photo Face", filters={"file": row.name},
+                           fields=["person", "x", "y", "width", "height", "timestamp", "score", "quality",
+                                   "embedding", "embedder", "not_a_face"])
+    if faces:
+        for face in faces:
+            if face.person:
+                face.person_name = frappe.db.get_value("Photo Person", {"name": face.person, "owner": row.owner}, "person_name")
+        details["faces"] = faces
+    if details:
+        data = json.dumps(details, default=str, separators=(",", ":"), ensure_ascii=False).encode()
+        packet = _seal(collection, data, "details:" + row.name)
+        if sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+            packet[24:], ("PHS1:details:" + row.name).encode(), packet[:24], collection
+        ) != data:
+            raise ValueError("Metadata verification failed")
+        return _b64(packet)
+
+
 def _replace(user, row, keys, collection, sealed):
     from photos.smart.faces import recompute
 
     secret = os.urandom(32)
+    row.details = _owner_info(row, collection)
     if row.live_video:
         row.clip = _b64(_seal(secret, keys[row.live_video][1], "live:" + row.name))
     title, blob = _store(row, secret)
