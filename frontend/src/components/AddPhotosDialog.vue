@@ -74,9 +74,9 @@
         <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
           <LucideImages class="size-6 text-ink-gray-6" />
         </div>
-        <div class="text-lg font-medium text-ink-gray-8">{{ album.encrypted ? __('No encrypted photos available') : __('No unencrypted photos available') }}</div>
+        <div class="text-lg font-medium text-ink-gray-8">{{ album.encrypted ? __('You have no photos to add yet') : __('No unencrypted photos available') }}</div>
         <div class="max-w-sm text-base text-ink-gray-5">
-          {{ album.encrypted ? __('Only encrypted items can be added to this album.') : __('Create a new encrypted album for encrypted photos.') }}
+          {{ album.encrypted ? __('Upload some from this device to add them here.') : __('Create a new encrypted album for encrypted photos.') }}
         </div>
       </div>
     </div>
@@ -86,6 +86,10 @@
           <Button v-if="!album.encrypted && album.allow_plaintext_upload && enrolled === false" @click="uploadFromComputer">
             <template #prefix><LucideUpload class="size-4" /></template>
             {{ __('Upload unencrypted') }}
+          </Button>
+          <Button v-if="album.encrypted && enrolled" @click="uploadFromDevice">
+            <template #prefix><LucideUpload class="size-4" /></template>
+            {{ __('Upload from this device') }}
           </Button>
           <span class="text-base text-ink-gray-6">{{ __('{0} selected', [picked.size]) }}</span>
         </div>
@@ -110,7 +114,7 @@ import { errorText } from '../resources/drive'
 import { enrolled, unlocked } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
 import { createFeed } from '../data/feed'
-import { MEDIA_TYPES, chooseFiles, uploadPhotos } from '../data/uploads'
+import { MEDIA_TYPES, chooseFiles, uploadPhotos, uploadToAlbum } from '../data/uploads'
 import { dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import SelectCheck from './SelectCheck.vue'
@@ -163,6 +167,13 @@ function toggle(name: string) {
 function onScroll(event: Event) {
   const el = event.target as HTMLElement
   if (el.scrollTop + el.clientHeight > el.scrollHeight - 400) handle.loadMore()
+}
+
+function uploadFromDevice() {
+  chooseFiles(MEDIA_TYPES, async (files) => {
+    open.value = false
+    if (await uploadToAlbum(files, props.album.name)) emit('added')
+  })
 }
 
 function uploadFromComputer() {
