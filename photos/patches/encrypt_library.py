@@ -360,7 +360,7 @@ def _replace(user, row, keys, collection, sealed):
     old = [row.blob] + frappe.db.get_values("Drive Node Preview", {"node": row.name}, "blob", pluck=True, for_update=True)
     history = _versions(row, secret, old)
     update(principals_for(user), row.name, blob=blob.name, size=blob.file_size, mime=blob.mime_type,
-           _bound_parent=row.parent_node, _keep_old_head=False)
+           content_modified=row.taken, _bound_parent=row.parent_node, _keep_old_head=False)
     frappe.db.set_value(drive.NODE, row.name, "title", title)
     people = frappe.get_all("Photo Face", filters={"file": row.name}, pluck="person", distinct=True)
     frappe.db.delete("Photo Face", {"file": row.name})

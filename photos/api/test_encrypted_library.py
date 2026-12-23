@@ -335,7 +335,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
         Image.new("RGB", (32, 32), "orange").save(image, "JPEG")
         source = drive.store(self.folder, "test.jpg", image.getvalue())
         seq = take_version(principals_for(self.owner), source)
-        frappe.get_doc({"doctype": "Photo Metadata", "file": source}).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "Photo Metadata", "file": source, "taken_on": "2021-03-04 05:06:07"}).insert(ignore_permissions=True)
         drive.set_favourite(source, True)
         album = albums.create_album("Fixture", [source])
         self.assertIsNone(migration._recipient(self.owner))
@@ -384,6 +384,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertEqual(migration._migrate(self.owner, files, group, owner, True), "verified")
         self.assertFalse(migration._sources(self.owner))
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
+        self.assertIn((2021, 3), [(m.year, m.month) for m in photos.months(encrypted=1)])
         self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
         with read_version(principals_for(self.owner), source, seq) as version:
