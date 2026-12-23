@@ -32,3 +32,19 @@ export async function forgetPackets() {
     return
   }
 }
+
+export async function savedValue(key: string) {
+  try {
+    return await get<Uint8Array>(id('~' + key), open())
+  } catch {
+    return undefined
+  }
+}
+
+export function saveValue(key: string, value: Uint8Array) {
+  try {
+    set(id('~' + key), value, open()).catch(() => {})
+  } catch {
+    return
+  }
+}

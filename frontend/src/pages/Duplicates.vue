@@ -6,6 +6,10 @@
       </Button>
     </template>
   </PhotosHeader>
+  <div v-if="checking" class="flex items-center gap-2 px-3 pt-3 text-base text-ink-gray-6 sm:px-5" role="status">
+    <LoadingIndicator class="size-4" />
+    {{ __('Checking your encrypted photos: {0} of {1}', [checking.done, checking.total]) }}
+  </div>
   <LoadFailed v-if="failed" :retrying="loading" @retry="load" />
   <div v-else-if="loading" class="flex justify-center py-16"><LoadingIndicator class="size-5" /></div>
   <div v-else-if="!groups.length" class="flex flex-col items-center gap-3 py-24 text-center">
@@ -15,8 +19,8 @@
     <div class="text-lg font-medium text-ink-gray-8">{{ __('No duplicates found') }}</div>
     <div class="max-w-sm text-base text-ink-gray-5">
       {{
-        enrolled
-          ? __('A photo you already have is skipped when you upload it again. Resized copies are found only among photos that are not encrypted.')
+        enrolled && !unlocked
+          ? __('Unlock Photos to check your encrypted photos for copies that look the same.')
           : __('Photos you uploaded more than once, or resized copies, show up here.')
       }}
     </div>
@@ -70,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Badge, Button, Checkbox, LoadingIndicator, call, toast, usePageMeta } from 'frappe-ui'
 import dayjs from 'dayjs'
 import LucideCopyCheck from '~icons/lucide/copy-check'
@@ -80,7 +84,7 @@ import { thumbnailUrl } from '../resources/media'
 import { trashNodes } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
-import { enrolled } from '../vault/session'
+import { enrolled, unlocked } from '../vault/session'
 
 interface Row {
   name: string
@@ -96,6 +100,29 @@ const loading = ref(true)
 const failed = ref(false)
 const busy = ref(false)
 const selected = reactive(new Set<string>())
+const checking = ref<{ done: number; total: number } | null>(null)
+let scan = new AbortController()
+onBeforeUnmount(() => scan.abort())
+
+async function checkEncrypted() {
+  scan.abort()
+  const current = (scan = new AbortController())
+  try {
+    const { lookalikes } = await import('../vault/lookalike')
+    const found = (await lookalikes((done, total) => {
+      if (!current.signal.aborted) checking.value = total > done ? { done, total } : null
+    }, current.signal)) as Row[][]
+    if (current.signal.aborted) return
+    const shown = new Set(groups.value.flat().map((row) => row.name))
+    const added = found.filter((group) => !group.some((row) => shown.has(row.name)))
+    added.forEach((group) => group.slice(1).forEach((row) => selected.add(row.name)))
+    groups.value = [...groups.value, ...added].sort((a, b) => String(b[0].taken).localeCompare(String(a[0].taken)))
+  } catch {
+    if (!current.signal.aborted) toast.error(__('Could not check your encrypted photos. Try again.'))
+  } finally {
+    if (!current.signal.aborted) checking.value = null
+  }
+}
 
 async function load() {
   loading.value = true
@@ -109,8 +136,15 @@ async function load() {
   } finally {
     loading.value = false
   }
+  if (!failed.value && unlocked.value) void checkEncrypted()
 }
 load()
+watch(unlocked, (ready) => {
+  scan.abort()
+  checking.value = null
+  if (ready) void load()
+  else groups.value = groups.value.filter((group) => !group.some((row) => (row as { encrypted?: number }).encrypted))
+})
 
 const extraCount = computed(() => groups.value.reduce((sum, group) => sum + group.length - 1, 0))
 const picked = (group: Row[]) => group.filter((row) => selected.has(row.name)).map((row) => row.name)
