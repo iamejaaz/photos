@@ -83,7 +83,10 @@ export async function libraryWrap(master: VaultKey, node: string, header: string
   }
 }
 
-type IndexEntry = { place?: string; latitude?: number; longitude?: number; camera?: string; things?: string; people?: string[] }
+type IndexEntry = {
+  place?: string; latitude?: number; longitude?: number; camera?: string; things?: string
+  faces?: { p: string; n?: string | null; h?: number; b: number[] }[]
+}
 
 export async function readIndex(master: VaultKey, rows: [string, string, string, string][]) {
   const s = await sodium()

@@ -335,20 +335,27 @@ def timeline(
     thing: str | None = None,
     encrypted: int = 0,
     local_search: int = 0,
+    files: list[str] | str | None = None,
 ):
-    filtered = search or camera or place or thing
+    files = [str(name) for name in _as_list(files) or []][:5000]
+    filtered = search or camera or place or thing or files
     query = media_query(
         archived=None if filtered or cint(local_search) else False,
-        encrypted=cint(encrypted) and not filtered,
+        encrypted=cint(encrypted) and (not filtered or bool(files)),
     )
     query = _apply_search(query, search)
+    exact = []
     if camera:
-        query = query.where(Metadata.camera == camera)
+        exact.append(Metadata.camera == camera)
     if place:
-        query = query.where(Metadata.place == place)
+        exact.append(Metadata.place == place)
     if thing:
         condition = _collections().get(thing)
-        query = query.where(condition if condition is not None else Metadata.things.like(f"%{thing}%"))
+        exact.append(condition if condition is not None else Metadata.things.like(f"%{thing}%"))
+    if files:
+        query = query.where(Criterion.all(exact) | Node.name.isin(files) if exact else Node.name.isin(files))
+    elif exact:
+        query = query.where(Criterion.all(exact))
     result = page(query, start, limit)
     if cint(local_search):
         from photos.api.search import add_search_fields

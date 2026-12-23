@@ -46,11 +46,12 @@
         <router-link
           v-for="person in shownPeople"
           :key="person.name"
-          :to="{ name: 'photos-person', params: { person: person.name } }"
+          :to="personLink(person)"
           class="group flex w-24 shrink-0 flex-col items-center gap-1.5 text-center"
         >
           <FaceAvatar
             :face="person.cover_face"
+            :thumb="person.cover_thumb"
             class="size-24 transition-transform duration-300 group-hover:scale-105"
           />
           <span
@@ -59,21 +60,6 @@
           >
             {{ person.person_name || __('Add a name') }}
           </span>
-        </router-link>
-      </div>
-    </section>
-    <section v-if="data?.people?.length">
-      <h2 v-if="!people.length && !scan.enabled" class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('People') }}</h2>
-      <div class="flex flex-wrap gap-2">
-        <router-link
-          v-for="person in data.people"
-          :key="person.person"
-          :to="{ name: 'photos-search', query: { q: person.person } }"
-          class="flex items-center gap-2 rounded-full bg-surface-gray-2 py-1 pl-1 pr-3 text-sm text-ink-gray-8 hover:bg-surface-gray-3"
-        >
-          <img :src="thumbnailUrl(person.cover)" class="size-6 rounded-full object-cover" alt="" />
-          {{ person.person }}
-          <span class="text-ink-gray-5">{{ person.count }}</span>
         </router-link>
       </div>
     </section>
@@ -180,7 +166,7 @@ import LucidePlay from '~icons/lucide/play'
 
 import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
-import { type FaceScan, type Person, getPeople, noPeopleText } from '../resources/people'
+import { type FaceScan, type Person, getPeople, noPeopleText, personLink } from '../resources/people'
 import { type Place, getExplore, getPlaces, getScanPending } from '../resources/photos'
 import { unlocked } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
@@ -204,7 +190,6 @@ const empty = computed(
     !places.value.length &&
     !data.value.things.length &&
     !data.value.cameras.length &&
-    !data.value.people?.length &&
     !data.value.videos.count,
 )
 const namedPlaces = computed(() => places.value.filter((place) => place.place).slice(0, 16))

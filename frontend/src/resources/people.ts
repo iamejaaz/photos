@@ -1,5 +1,6 @@
 import { call } from 'frappe-ui'
 import { mediaUrl } from './media'
+import { getLocalPeople } from './photos'
 
 export interface Person {
   name: string
@@ -8,7 +9,13 @@ export interface Person {
   face_count: number
   hidden: number
   is_me?: number
+  cover_thumb?: string
+  local?: boolean
 }
+export const personLink = (person: Person) =>
+  person.local
+    ? { name: 'photos-search', query: { person: person.name, title: person.person_name || undefined } }
+    : { name: 'photos-person', params: { person: person.name } }
 export interface PhotoPerson {
   face: string
   person: string
@@ -22,13 +29,29 @@ export interface FaceScan {
   scanned?: number
   total?: number
 }
-export const getPeople = (includeHidden = false) =>
-  call(`${PEOPLE}.people`, { include_hidden: includeHidden }) as Promise<
-    FaceScan & {
-      enabled: boolean
-      people: Person[]
-    }
-  >
+export const getPeople = async (includeHidden = false) => {
+  const [result, local] = await Promise.all([
+    call(`${PEOPLE}.people`, { include_hidden: includeHidden }) as Promise<
+      FaceScan & {
+        enabled: boolean
+        people: Person[]
+      }
+    >,
+    getLocalPeople(),
+  ])
+  const found = local
+    .filter((row) => (includeHidden || !row.hidden) && (row.person_name || row.count >= 3))
+    .map((row) => ({
+      name: row.person, person_name: row.person_name, cover_face: '', cover_thumb: row.cover_thumb,
+      face_count: row.count, hidden: row.hidden, local: true,
+    }))
+  if (!found.length) return result
+  const people = [...result.people, ...found].sort((a, b) => b.face_count - a.face_count)
+  return {
+    ...result, enabled: true,
+    people: [...people.filter((row) => row.person_name), ...people.filter((row) => !row.person_name)],
+  }
+}
 export function noPeopleText({ scanned = 0, total }: FaceScan, stalled = false) {
   if (total === undefined) return __('People show up here once photos with faces are processed.')
   if (!total) return __('Add photos with faces and the people in them show up here.')

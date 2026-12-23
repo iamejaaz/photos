@@ -47,12 +47,13 @@
     <router-link
       v-for="person in shownPeople"
       :key="person.name"
-      :to="{ name: 'photos-person', params: { person: person.name } }"
+      :to="personLink(person)"
       class="group flex flex-col items-center gap-2 text-center"
       :class="{ 'opacity-50': person.hidden }"
     >
       <FaceAvatar
         :face="person.cover_face"
+        :thumb="person.cover_thumb"
         class="size-20 transition-transform duration-300 group-hover:scale-105 sm:size-24"
       />
       <div
@@ -99,12 +100,14 @@ import {
   type FaceScan,
   type Person,
   getPeople,
+  personLink,
   mergePeople,
   mergeSuggestions,
   noPeopleText,
   notSamePeople,
   rescanPeople,
 } from '../resources/people'
+import { unlocked } from '../vault/session'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
@@ -169,6 +172,8 @@ async function tryAgain() {
     rescanning.value = false
   }
 }
+
+watch(unlocked, (ready) => ready && load())
 
 async function load() {
   try {
