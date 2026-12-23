@@ -153,13 +153,16 @@ def attach_edits(rows):
 
 
 @frappe.whitelist(methods=["POST"])
-def index():
+def index(edits: int = 0):
     node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
+    wanted = meta.owner_index.notnull()
+    if frappe.utils.cint(edits):
+        wanted = wanted | meta.owner_edits.notnull()
     return (
         _files()
         .join(meta)
         .on(meta.file == node.name)
-        .where(meta.owner_index.notnull() | meta.owner_edits.notnull())
+        .where(wanted)
         .where(node.name.notin(frappe.qb.from_(hidden).select(hidden.file).where(hidden.user == _user())))
         .orderby(node.content_modified, order=Order.desc)
         .select(node.name, node.title, meta.library_keys, meta.owner_index, meta.owner_edits)

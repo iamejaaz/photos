@@ -207,7 +207,7 @@ async function readGroups() {
   const { readIndex } = await import('../vault/albums')
   const { currentKey } = await import('../vault/session')
   const { localSource } = await import('../vault/media')
-  const rows = await privateCall<[string, string, string | null, string | null, string | null][]>('photos.api.vault.index')
+  const rows = await privateCall<[string, string, string | null, string | null, string | null][]>('photos.api.vault.index', { edits: 1 })
   const entries = rows.length ? await readIndex(currentKey(), rows) : []
   const titles = new Map<string, string>()
   const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: { name: string; title: string }) => {
