@@ -367,18 +367,27 @@ async function recipientPacket(key: VaultKey, principal: string, required = true
   return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
 }
 
-export async function shareAlbumKey(album: string, principal: string) {
+export async function shareAlbumKey(album: string, principal: string, waitRole?: number) {
   const master = currentKey()
   const { epoch } = await call<State>('owner_state', { album })
   const key = await ownerKey(master, epoch)
   try {
-    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal)
+    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal, !waitRole)
     if (currentKey() !== master) throw new Error()
+    if (principal !== '$PUBLIC' && !packet) {
+      await call('invite', { album, principal, role: waitRole })
+      return 'waiting' as const
+    }
     await call('share', { album, epoch, principal, packet })
+    return 'shared' as const
   } finally {
     key.fill(0)
   }
 }
+
+export type Invite = { album: string; node: string; principal: string; role: number; name: string; image: string | null; ready: boolean }
+export const albumInvites = (album?: string) => call<Invite[]>('invites', album ? { album } : {})
+export const cancelInvite = (album: string, principal: string) => call('cancel_invite', { album, principal })
 
 export async function encryptedAlbumLink(album: string) {
   const master = currentKey()

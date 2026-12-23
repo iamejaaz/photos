@@ -15,7 +15,8 @@ from photos.api.albums import ALBUM, PUBLIC, AlbumItem, Node
 from photos.utils.privacy import impersonating
 
 ITEM = "Photo Album Item"
-FIELDS = ["owner", "node", "key_epoch", "key_grants", "encrypted", "key_title"]
+FIELDS = ["owner", "node", "key_epoch", "key_grants", "encrypted", "key_title", "pending_shares"]
+MAX_WAITING = 50
 
 
 def _check(condition):
@@ -231,8 +232,51 @@ def share(album: str, epoch: str, principal: str, packet: str):
     grants = json.loads(doc.key_grants or "{}")
     grants[principal] = packet
     drive.grant(doc.node, principal, drive.READ)
-    frappe.db.set_value(ALBUM, album, "key_grants", json.dumps(grants))
+    waiting = json.loads(doc.pending_shares or "{}")
+    waiting.pop(principal, None)
+    frappe.db.set_value(ALBUM, album, {"key_grants": json.dumps(grants), "pending_shares": json.dumps(waiting)})
     return True
+
+
+@frappe.whitelist(methods=["POST"])
+def invite(album: str, principal: str, role: int = drive.READ):
+    doc = _owner(album)
+    role = frappe.utils.cint(role)
+    _check(principal != doc.owner and not principal.startswith("$") and role in (drive.READ, drive.UPLOAD))
+    _check(frappe.db.get_value("User", principal, "enabled") and not lookup(principal))
+    waiting = json.loads(doc.pending_shares or "{}")
+    waiting[principal] = role
+    _check(len(waiting) <= MAX_WAITING)
+    frappe.db.set_value(ALBUM, album, "pending_shares", json.dumps(waiting))
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_invite(album: str, principal: str):
+    doc = _owner(album)
+    waiting = json.loads(doc.pending_shares or "{}")
+    waiting.pop(principal, None)
+    frappe.db.set_value(ALBUM, album, "pending_shares", json.dumps(waiting))
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
+def invites(album: str | None = None):
+    user = vault._user()
+    _check(vault.enrolled(user))
+    filters = {"owner": user, "encrypted": 1, "pending_shares": ["like", "%@%"]}
+    if album:
+        filters["name"] = album
+    rows = []
+    for doc in frappe.get_all(ALBUM, filters=filters, fields=["name", "node", "pending_shares"], limit=200):
+        for principal, role in json.loads(doc.pending_shares or "{}").items():
+            person = frappe.db.get_value("User", principal, ["full_name", "user_image", "enabled"], as_dict=True)
+            if person and person.enabled:
+                rows.append({
+                    "album": doc.name, "node": doc.node, "principal": principal, "role": role,
+                    "name": person.full_name or principal, "image": person.user_image, "ready": bool(lookup(principal)),
+                })
+    return rows
 
 
 def _disabled(users):
