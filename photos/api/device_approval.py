@@ -78,7 +78,7 @@ def pending(user: str, device: str, name: str):
     _seen(user, device, name)
     record = _read(_slot(user))
     if not record:
-        return None
+        return False
     record = json.loads(record)
     for part in ("key", "opening", "answer"):
         record[part] = _read(_stage(user, record["id"], part))
