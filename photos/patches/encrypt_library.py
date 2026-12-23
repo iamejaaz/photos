@@ -159,7 +159,7 @@ def _sources(user):
             .where(Node.owner == user).where(Container.parent_node == Node.root)
             .where(Container.title == drive.LIBRARY_FOLDER).where(Container.state == "Active")
             .select(Node.name, Node.owner, Node.root, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
-                    Metadata.live_video, Metadata.live_of, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, taken.as_("taken"))
+                    Metadata.live_video, Metadata.live_of, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, Metadata.copied_blob, taken.as_("taken"))
             .run(as_dict=True))
 
 
@@ -370,10 +370,11 @@ def _replace(user, row, keys, collection, sealed):
         recompute(person)
     frappe.db.delete("Photo Metadata", {"file": row.name})
     frappe.db.sql("""insert into `tabPhoto Metadata`
-        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, version_blobs, retired_blobs, live_video, live_of, edited_from)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, version_blobs, retired_blobs, live_video, live_of, edited_from, copied_blob)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (row.name, row.name, user, frappe.utils.now(), frappe.utils.now(), user, "vault:" + blob.name,
-         sealed + "." + _b64(wrapped), json.dumps(grants) if grants else None, history, json.dumps(old), row.live_video, row.live_of, row.edited_from))
+         sealed + "." + _b64(wrapped), json.dumps(grants) if grants else None, history, json.dumps(old), row.live_video, row.live_of, row.edited_from,
+         frappe.db.get_value("File Blob", row.blob, "checksum") if row.copied_blob == row.blob else None))
     keys[row.name] = (blob.name, secret)
 
 

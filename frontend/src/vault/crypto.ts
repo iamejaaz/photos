@@ -202,6 +202,10 @@ async function digest(s: Sodium, file: Blob) {
   return checksum
 }
 
+export async function copyName(key: VaultKey, checksum: string) {
+  return (await sodium()).crypto_auth_hmacsha256('PHS1:dedup:' + checksum, requireKey(key), 'hex') + '.penc'
+}
+
 export async function encryptedName(key: VaultKey, file: File) {
   const cache = names.get(key) ?? new WeakMap<File, string>()
   names.set(key, cache)
@@ -209,7 +213,7 @@ export async function encryptedName(key: VaultKey, file: File) {
   if (cached) return cached
   const s = await sodium()
   const checksum = await digest(s, file)
-  const name = s.crypto_auth_hmacsha256('PHS1:dedup:' + checksum, requireKey(key), 'hex') + '.penc'
+  const name = await copyName(key, checksum)
   cache.set(file, name)
   return name
 }

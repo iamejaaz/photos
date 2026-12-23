@@ -219,6 +219,7 @@ async function ready(key: VaultKey, save = false) {
     void import('./albums').then(({ registerSharing }) => registerSharing(key)).catch(() => {
       if (unlocked.value) toast.warning(__('Could not register this device for encrypted album sharing.'))
     })
+    void import('./copies').then(({ retireCopies }) => retireCopies(key)).catch(() => {})
   }
 }
 

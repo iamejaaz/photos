@@ -9,7 +9,7 @@ from suite.drive.framework import principals_for
 from suite.tests.utils import ensure_user
 
 from photos import drive
-from photos.api import account, albums, hidden, photos, vault
+from photos.api import account, albums, hidden, legacy, photos, vault
 
 
 class TestEncryptedLibrary(IntegrationTestCase):
@@ -338,6 +338,9 @@ class TestEncryptedLibrary(IntegrationTestCase):
         frappe.get_doc({"doctype": "Photo Metadata", "file": source, "taken_on": "2021-03-04 05:06:07"}).insert(ignore_permissions=True)
         drive.set_favourite(source, True)
         album = albums.create_album("Fixture", [source])
+        checksum = hashlib.sha256(image.getvalue()).hexdigest()
+        frappe.db.set_value("Photo Metadata", source, "copied_blob", frappe.db.get_value(drive.NODE, source, "blob"))
+        self.assertEqual([(row.name, row.checksum) for row in legacy.copies()], [(source, checksum)])
         self.assertIsNone(migration._recipient(self.owner))
         secret = PrivateKey.generate()
         registered = album_keys.register(base64.b64encode(bytes(secret.public_key)).decode(),
@@ -385,6 +388,11 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertFalse(migration._sources(self.owner))
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
         self.assertIn((2021, 3), [(m.year, m.month) for m in photos.months(encrypted=1)])
+        self.assertEqual([(row.name, row.checksum) for row in legacy.copies()], [(source, checksum)])
+        self.assertEqual(legacy.retire({source: self.title, self.file: self.title}), 1)
+        self.assertEqual(frappe.db.get_value(drive.NODE, self.file, "state"), "Trashed")
+        self.assertEqual(frappe.db.get_value(drive.NODE, source, "state"), "Active")
+        self.assertFalse(legacy.copies())
         frappe.db.set_value("File Blob", files[0].blob, "modified", "2023-01-01 12:00:00", update_modified=False)
         with drive.as_user("Administrator"):
             self.assertRaises(frappe.ValidationError, migration.execute, self.owner, True, True)
