@@ -39,7 +39,7 @@ import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
-import { offerRecovery, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
+import { vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
 import { trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -141,8 +141,8 @@ async function save() {
 function confirmSaved() {
   if (!scope || !unlocked.value) return
   localStorage.setItem('photos.recoverySaved:' + scope, '1')
+  void vaultCall('saved_recovery').catch(() => {})
   saved.value = true
-  offerRecovery.value = false
   hide()
 }
 

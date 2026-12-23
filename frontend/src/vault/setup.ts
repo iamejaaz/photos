@@ -36,7 +36,7 @@ export async function enroll(site: string, user: string, current: () => boolean,
       if (!current()) throw new Error()
       const packet = await passkey?.wrap(local)
       if (!current()) throw new Error()
-      await vaultCall('create', { user, envelope, ...(packet && { passkey: packet }) })
+      await vaultCall('create', { user, envelope, password: Boolean(password), ...(packet && { passkey: packet }) })
       const confirmed = await vaultStatus()
       if (confirmed.user !== user || confirmed.envelope !== envelope) throw new Error()
       localStorage.removeItem(checkpoint)

@@ -26,7 +26,7 @@ test('enrolment verifies local storage first and retries a lost response without
     vaultStatus: async () => ({ user, envelope }),
     vaultCall: async (method, payload) => {
       assert.equal(method, 'create')
-      assert.deepEqual(Object.keys(payload).sort(), ['envelope', 'user'])
+      assert.deepEqual(Object.keys(payload).sort(), ['envelope', 'password', 'user'])
       assert.equal(payload.envelope, device.scope)
       if (++writes === 2) envelope = payload.envelope
       throw new Error('interrupted')

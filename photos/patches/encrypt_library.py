@@ -493,8 +493,12 @@ def run():
     with drive.as_user("Administrator"):
         totals = execute(apply=True, hold=_held())
     cleaned = Counter()
-    for account in frappe.get_all("Photo Vault", filters={"opened_converted": 1}, pluck="user"):
-        with drive.as_user(account):
+    for account in frappe.get_all(
+        "Photo Vault", filters={"opened_converted": 1}, fields=["user", "has_password", "recovery_saved", "passkey"]
+    ):
+        if not vault.second_way(account):
+            continue
+        with drive.as_user(account.user):
             _cleanup(True, cleaned)
     return {**totals, "cleaned": cleaned["cleaned"], "cleanup_pending": totals["cleanup_pending"] - cleaned["cleaned"]}
 

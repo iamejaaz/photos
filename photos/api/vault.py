@@ -145,7 +145,7 @@ def index():
 @frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
-    account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey"], as_dict=True)
+    account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey", "has_password"], as_dict=True)
     envelope = account.envelope if account else None
     if envelope is not None and not _valid(envelope):
         frappe.throw("Invalid wrapped keys")
@@ -155,7 +155,12 @@ def status():
     if account and level:
         frappe.db.set_value("Photo Vault", {"user": user}, "app_seen" if level >= 2 else "old_app_seen",
                             frappe.utils.now_datetime(), update_modified=False)
-    return {"user": user, "envelope": envelope, "passkeys": json.loads(account.passkey or "[]") if account else []}
+    return {
+        "user": user,
+        "envelope": envelope,
+        "passkeys": json.loads(account.passkey or "[]") if account else [],
+        "password": bool(account and account.has_password),
+    }
 
 
 def _valid(envelope):
@@ -211,7 +216,7 @@ def add_passkey(user: str, envelope: str, passkey: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def create(envelope: str, user: str, passkey: str | None = None):
+def create(envelope: str, user: str, passkey: str | None = None, password: bool = False):
     if user != _user():
         raise frappe.PermissionError
     if len(envelope) > 512 or not _valid(envelope):
@@ -226,7 +231,13 @@ def create(envelope: str, user: str, passkey: str | None = None):
     if current["envelope"]:
         frappe.throw("Encryption is already set up. Reload and unlock your photos.")
     frappe.get_doc(
-        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope, "passkey": json.dumps([_passkey(passkey)]) if passkey else None}
+        {
+            "doctype": "Photo Vault",
+            "user": current["user"],
+            "envelope": envelope,
+            "passkey": json.dumps([_passkey(passkey)]) if passkey else None,
+            "has_password": int(bool(password)),
+        }
     ).insert(ignore_permissions=True)
     return current["user"]
 
@@ -241,8 +252,18 @@ def rewrap(user: str, previous: str, envelope: str):
     if json.loads(row.envelope)["recovery"] != json.loads(envelope)["recovery"]:
         raise frappe.PermissionError
     if row.envelope != envelope:
-        frappe.db.set_value("Photo Vault", row.name, {"envelope": envelope, "passkey": None})
+        frappe.db.set_value("Photo Vault", row.name, {"envelope": envelope, "passkey": None, "has_password": 1})
     return True
+
+
+@frappe.whitelist(methods=["POST"])
+def saved_recovery():
+    frappe.db.set_value("Photo Vault", {"user": _user()}, "recovery_saved", 1)
+    return True
+
+
+def second_way(account):
+    return bool(account.has_password or account.recovery_saved or json.loads(account.passkey or "[]"))
 
 
 @frappe.whitelist(methods=["POST"])
