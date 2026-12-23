@@ -827,7 +827,7 @@ def save_to_library(files: list[str] | str, album: str | None = None):
             continue
         taken_on = frappe.db.get_value("Photo Metadata", name, "taken_on") or frappe.utils.now_datetime()
         with drive.local_copy(name, system=True) as source, tempfile.TemporaryDirectory() as folder:
-            copy = Path(folder) / file.title
+            copy = Path(folder) / (Path(file.title.replace("\\", "/")).name.strip(". ") or "photo")
             shutil.copyfile(source, copy)
             saved.append(add_file(copy, frappe.session.user, taken_on))
     return saved
