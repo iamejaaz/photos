@@ -155,9 +155,10 @@ def _store(row, file_key):
 def _sources(user):
     from photos.api.photos import Container, Metadata, Node, media_base, taken
 
+    library = drive.library_folder(user)
     return (media_base(shared=False, hidden=None, archived=None, companions=True)
-            .where(Node.owner == user).where(Container.parent_node == Node.root)
-            .where(Container.title == drive.LIBRARY_FOLDER).where(Container.state == "Active")
+            .where(Node.owner == user).where((Container.name == library) | (Container.parent_node == library))
+            .where(Container.state == "Active")
             .select(Node.name, Node.owner, Node.root, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
                     Metadata.live_video, Metadata.live_of, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, Metadata.copied_blob, taken.as_("taken"))
             .run(as_dict=True))
