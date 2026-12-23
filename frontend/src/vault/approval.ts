@@ -122,7 +122,7 @@ export function watchApprovals(
   }
 
   async function check() {
-    const record = await call<Record | null>('pending', { user, device: deviceId(), name: deviceName() })
+    const record = await call<Record | false>('pending', { user, device: deviceId(), name: deviceName() })
     if (stopped) return
     if (!record || record.answer) {
       if (mine) drop()
