@@ -100,6 +100,7 @@ import LucideMapPin from '~icons/lucide/map-pin'
 import { type Person, getPeople } from '../resources/people'
 import { getExplore } from '../resources/photos'
 import { clearRecentSearches, recentSearches } from '../data/search'
+import { enrolled } from '../vault/session'
 import FaceAvatar from './FaceAvatar.vue'
 import LoadFailed from './LoadFailed.vue'
 

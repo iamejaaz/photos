@@ -94,7 +94,7 @@ const mainItems = computed(() => [
   item(__('Explore'), LucideCompass, 'photos-explore'),
   item(__('People'), LucideUsersRound, 'photos-people'),
   item(__('Sharing'), LucideUsers, 'photos-sharing', hasNewShares.value),
-].filter((entry) => entry.route.name !== 'photos-people' || !settings.data || settings.data.people || settings.data.can_manage))
+].filter((entry) => entry.to.name !== 'photos-people' || !settings.data || settings.data.people || settings.data.can_manage))
 const libraryItems = computed(() => [
   item(__('Favourites'), LucideStar, 'photos-favourites'),
   item(__('Albums'), LucideBookImage, 'photos-albums'),
