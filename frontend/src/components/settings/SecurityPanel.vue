@@ -204,6 +204,7 @@ async function changePhotosPassword() {
     const bound = await trustScope(site, user, envelope)
     await forgetDevice(site)
     activate(key, user, envelope)
+    if (saved.value) localStorage.setItem('photos.recoverySaved:' + bound, '1')
     scope = bound
     await remember(site, bound, key, () => unlocked.value && getSessionUser() === user).catch(() =>
       toast.warning(__('Could not remember this device. It will ask for your new password next time.')),
