@@ -23,7 +23,7 @@ from suite.drive.framework import principals_for
 
 from photos import drive
 from photos.api import album_keys, albums, vault
-from photos.utils import formats
+from photos.utils import auto_albums, formats
 from photos.utils.cleanup import forget_blobs
 
 CHUNK = 4194304
@@ -275,15 +275,22 @@ def _convert_album(plan, keys):
     frappe.db.set_value(drive.NODE, album.node, "title", "Album " + album.name)
 
 
-def _versions(row, secret, old):
-    converted = []
-    for version in frappe.db.get_values("Drive Node Version", {"node": row.name},
-                                        ["name", "seq", "blob", "size"], as_dict=True, for_update=True):
+def _history(row):
+    versions = frappe.db.get_values("Drive Node Version", {"node": row.name},
+                                    ["name", "seq", "blob", "size"], as_dict=True, for_update=True)
+    for version in versions:
         mime = frappe.db.get_value("File Blob", version.blob, "mime_type")
         if mime not in SUPPORTED or not version.size:
             raise Deferred("unsupported_version")
+        version.mime = mime
+    return versions
+
+
+def _versions(row, secret, old):
+    converted = []
+    for version in _history(row):
         source = frappe._dict(row, seq=version.seq, blob=version.blob, size=version.size,
-                              mime=mime, live_video=None, motion_photo=None)
+                              mime=version.mime, live_video=None, motion_photo=None)
         _, blob = _store(source, secret)
         admit(row.root, blob.file_size - version.size)
         frappe.db.set_value("Drive Node Version", version.name, {"blob": blob.name, "size": blob.file_size},
@@ -373,7 +380,12 @@ def _migrate(user, files, group, owner, apply):
                 if drive.can(row.name):
                     row.recipients[principal] = box
     plans = _albums(user, group, set(names))
+    people = frappe.get_all("Photo Face", filters={"file": ["in", names]}, distinct=True, pluck="person")
+    if any(auto_albums.albums_for(person) for person in people if person):
+        raise Deferred("automatic_album")
     if not apply:
+        for row in files:
+            _history(row)
         return "eligible"
     current = frappe.db.get_values(drive.NODE, {"name": ["in", names]}, ["name", "blob", "owner", "state", "title"],
                                    as_dict=True, for_update=True)

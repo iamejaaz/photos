@@ -355,6 +355,11 @@ class TestEncryptedLibrary(IntegrationTestCase):
         ):
             with patch.dict(files[0], {field: value}), self.assertRaisesRegex(migration.Deferred, reason):
                 migration._migrate(self.owner, files, group, owner, False)
+        version = frappe.db.get_value("Drive Node Version", {"node": source, "seq": seq}, "name")
+        frappe.db.set_value("Drive Node Version", version, "size", 0)
+        with self.assertRaisesRegex(migration.Deferred, "unsupported_version"):
+            migration._migrate(self.owner, files, group, owner, False)
+        frappe.db.set_value("Drive Node Version", version, "size", len(image.getvalue()))
         frappe.db.set_value("Photo Album", album, "description", "Fixture notes")
         friend = f"recipient-{frappe.generate_hash(length=12).lower()}@example.com"
         ensure_user(friend)
