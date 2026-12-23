@@ -182,6 +182,12 @@
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
                   <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span
+                    v-if="photo.encrypted && photo.download === 0 && !broken"
+                    class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"
+                  >
+                    {{ __('Preview only. The owner turned off downloads.') }}
+                  </span>
                   <img
                     v-if="!loaded || broken || (photo.encrypted && photo.download === 0)"
                     :src="

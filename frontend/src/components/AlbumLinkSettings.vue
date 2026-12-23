@@ -11,7 +11,7 @@
     >
       <Switch v-model="form.allow_uploads" @update:model-value="save()" />
     </SettingsRow>
-    <SettingsRow :title="__('Allow downloads')" :description="encrypted ? __('When off, visitors see small previews only and videos do not play.') : __('Show download and export buttons.')">
+    <SettingsRow :title="__('Allow downloads')" :description="encrypted ? __('When off, visitors see small previews only, so photos look blurry when opened, and videos do not play.') : __('Show download and export buttons.')">
       <Switch v-model="form.allow_download" @update:model-value="save()" />
     </SettingsRow>
     <SettingsRow :title="__('Link expires')" :description="__('After this, the link stops working.')">
