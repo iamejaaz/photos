@@ -103,6 +103,7 @@ export async function requestApproval(
     return 'expired'
   } finally {
     pair.privateKey.fill(0)
+    void call('send', { user, request, part: 'answer', packet: 'denied' }).catch(() => {})
   }
 }
 
