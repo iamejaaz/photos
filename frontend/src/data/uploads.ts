@@ -38,11 +38,13 @@ export const onUploaded = (fn: UploadListener) => {
   return () => uploadListeners.delete(fn)
 }
 const REFRESH_MS = 2000
+const RETRY_WAITS = [2000, 5000, 10000]
 interface Task {
   album?: string
   account?: string
   uploadedNode?: string
   candidate?: string
+  attempts?: number
   file: File
   item: UploadItem
   batch: Batch
@@ -196,6 +198,23 @@ async function run() {
           await online()
           continue
         }
+        const attempts = task.attempts ?? 0
+        if (
+          !signal.aborted &&
+          (error as Error).message === __('Upload failed. Try again.') &&
+          attempts < RETRY_WAITS.length
+        ) {
+          item.status = 'waiting'
+          task.attempts = attempts + 1
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, RETRY_WAITS[attempts])
+            signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true })
+          })
+          if (!signal.aborted) {
+            queue.unshift(task)
+            continue
+          }
+        }
         if (signal.aborted) cancel(task)
         else fail(task, (error as Error).message)
       }
@@ -255,7 +274,7 @@ export function retryUploads() {
   for (const task of tasks) {
     Object.assign(task.item, { status: 'waiting', error: undefined })
     upload.totalBytes += task.file.size
-    queue.push({ ...task, batch })
+    queue.push({ ...task, batch, attempts: 0 })
   }
   Object.assign(upload, { active: true, open: true })
   if (!running) run()
