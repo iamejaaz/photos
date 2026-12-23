@@ -348,7 +348,11 @@ const selectionActions = computed<Action[]>(() => {
     ]
   if (encrypted && props.mode !== 'album' && props.mode !== 'hidden' && props.mode !== 'archive') {
     const allEncrypted = selected().length === selection.size && selected().every((row) => row.encrypted)
-    return allEncrypted ? [share, favourite, addToAlbum, save, toTrash] : [save, favourite, toTrash]
+    const tidy: Action[] = [
+      { label: __('Hide'), icon: LucideEyeOff, more: true, run: () => hide(writable()) },
+      { label: __('Archive'), icon: LucideArchive, more: true, run: (names) => archive(names) },
+    ]
+    return allEncrypted ? [share, favourite, addToAlbum, save, ...tidy, toTrash] : [save, favourite, ...tidy, toTrash]
   }
   if (props.mode === 'person')
     return [
