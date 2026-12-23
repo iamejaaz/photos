@@ -96,4 +96,7 @@ def send(user: str, request: str, part: str, packet: str):
         frappe.throw("Invalid device request")
     if not (part == "answer" and packet == "denied"):
         _packet(packet, SIZES[part])
+    record = _read(_slot(user))
+    if not record or json.loads(record)["id"] != request:
+        return False
     return bool(frappe.cache.set(_stage(user, request, part), packet, nx=True, ex=LIFETIME))

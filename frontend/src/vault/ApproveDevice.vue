@@ -31,8 +31,12 @@ async function answer(allow: boolean) {
   try {
     await current.answer(allow)
     if (allow) toast.success(__('{0} can now open your photos.', [current.name]))
-  } catch {
-    toast.error(__('Could not answer the request. Try again.'))
+  } catch (error) {
+    toast.error(
+      (error as Error).message === 'over'
+        ? __('That request is over. Ask again from the other device.')
+        : __('Could not answer the request. Try again.'),
+    )
   } finally {
     busy.value = false
   }
