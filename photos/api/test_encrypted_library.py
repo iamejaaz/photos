@@ -348,7 +348,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertEqual(group, {album})
         for field, value, reason in (
             ("size", 0, "missing_content"),
-            ("motion_photo", 1, "live_or_motion"),
+            ("live_video", "missing", "incomplete_pair"),
             ("mime", "video/unknown", "unsupported_format"),
         ):
             with patch.dict(files[0], {field: value}), self.assertRaisesRegex(migration.Deferred, reason):

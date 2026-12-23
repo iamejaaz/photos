@@ -2,6 +2,8 @@ export type VaultKey = Uint8Array
 export type Preview = {
   name: string
   description?: string
+  live?: string
+  motionOffset?: number
   mime: string
   date: number
   thumb: string
@@ -293,6 +295,8 @@ function validate(data: Preview): Preview {
     typeof data.mime !== 'string' ||
     !supportedMime(data.mime) ||
     !Number.isSafeInteger(data.date) ||
+    (data.motionOffset !== undefined && (!positive(data.motionOffset) || data.motionOffset >= data.size)) ||
+    (data.live !== undefined && (typeof data.live !== 'string' || data.live.length !== 96)) ||
     !positive(data.size)
   )
     throw new Error('Invalid media metadata')
@@ -434,4 +438,14 @@ export async function decryptBlob(key: VaultKey, filename: string, wholeFile: Bl
   if ((header.getUint32(0) !== 0x50485331 && !(wrap && header.getUint32(0) === 0x50485332)) || length > maxPreview) throw new Error('Invalid media header')
   const packet = await wholeFile.slice(8, 8 + length).arrayBuffer()
   return (await unpack(key, filename, packet, wholeFile, wrap)).blob!
+}
+
+
+export async function decryptLive(key: VaultKey, node: string, clip: Blob, packet: string, wrap: FileWrap) {
+  const parent = open(await sodium(), requireKey(key), decode(wrap.packet, 72), wrap.context)
+  try {
+    return await decryptBlob(parent, '', clip, { packet, context: 'live:' + node })
+  } finally {
+    parent.fill(0)
+  }
 }

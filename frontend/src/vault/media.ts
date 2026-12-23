@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, decryptBlob, decryptPreview, type Preview } from './crypto'
+import { base64, decryptBlob, decryptLive, decryptPreview, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap } from './albums'
 import type { FileWrap } from './crypto'
 import { privateFetch } from './transport'
@@ -14,6 +14,8 @@ type Entry = {
   digest?: string
   packetSize?: number
   url?: string
+  motion?: string
+  embedded?: Blob
 }
 const personal = new Map<string, Entry>()
 const shared = new Map<string, Entry>()
@@ -42,6 +44,9 @@ let controller = new AbortController()
 
 function release(entry: Entry) {
   if (entry.url) URL.revokeObjectURL(entry.url)
+  if (entry.motion) URL.revokeObjectURL(entry.motion)
+  entry.motion = undefined
+  entry.embedded = undefined
   entry.url = undefined
   originals.delete(entry)
 }
@@ -67,7 +72,7 @@ export function localSource(name: string, thumb = false, album?: string) {
   return entry.url || 'data:,'
 }
 
-export async function readEncrypted(kind: 'preview' | 'original', name: string, signal?: AbortSignal, album?: string, priority?: RequestPriority) {
+export async function readEncrypted(kind: 'preview' | 'original' | 'live', name: string, signal?: AbortSignal, album?: string, priority?: RequestPriority) {
   const path = album
     ? '/api/method/photos.api.album_keys.content?kind=' + kind + '&album=' + encodeURIComponent(album) + '&node='
     : '/api/method/photos.api.vault.' + kind + '?node='
@@ -197,10 +202,26 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
     if (mediaKey(album) !== key || entries.get(name) !== entry) throw new Error(__('Photos locked'))
     while (originals.size >= 3) release(originals.values().next().value!)
     originals.add(entry)
+    if (entry.meta?.motionOffset) entry.embedded = plain.slice(entry.meta.motionOffset, undefined, 'video/mp4')
     return (entry.url = URL.createObjectURL(plain))
   })().finally(() => pending.delete(entry))
   pending.set(entry, job)
   return job
+}
+
+export async function prepareLive(name: string, album?: string) {
+  const entries = album ? shared : personal
+  const entry = entries.get(name)
+  if (!entry?.url) return
+  if (entry.motion) return entry.motion
+  let clip = entry.embedded
+  if (entry.meta?.live && entry.wrap) {
+    const key = mediaKey(album)
+    const file = await (await readEncrypted('live', name, controller.signal, album)).blob()
+    clip = await decryptLive(key, name, file, entry.meta.live, entry.wrap)
+    if (mediaKey(album) !== key || entries.get(name) !== entry || !entry.url) return
+  }
+  if (clip) return entry.motion ??= URL.createObjectURL(clip)
 }
 
 export async function saveOriginal(photo: Photo) {

@@ -73,7 +73,7 @@ def media_query(order=None, **kwargs):
 
 
 def media_base(
-    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False, encrypted=False
+    state=ACTIVE, check_permission=True, shared=True, archived=False, hidden=False, libraries=False, encrypted=False, companions=False
 ):
     query = (
         frappe.qb.from_(Node)
@@ -86,8 +86,9 @@ def media_base(
         .where(Node.is_template == 0)
         .where(Container.kind != "document")
         .where(_is_media(encrypted))
-        .where(Metadata.live_of.isnull())
     )
+    if not companions:
+        query = query.where(Metadata.live_of.isnull())
     if check_permission:
         query = query.where(_scope(shared, libraries))
     archived_files = frappe.qb.from_(Archive).select(Archive.file).where(Archive.user == frappe.session.user)
@@ -554,6 +555,11 @@ def delete_trashed(names, user, encrypted=0, include_hidden=False):
     companions = frappe.get_all("Photo Metadata", filters={"name": ["in", purged or [""]]}, pluck="live_video")
     if any(companions):
         library = set(library_media(user))
+        if encrypted:
+            from photos.api import vault
+
+            linked = frappe.qb.from_(Metadata).select(Metadata.file).where(Metadata.live_of.isin(purged))
+            library.update(vault._files().where(Node.name.isin(linked)).select(Node.name).run(pluck=True))
         purged.extend(drive.purge([name for name in companions if name in library])["ok"])
     forget_rows(purged)
     frappe.db.after_commit.add(lambda: forget_blobs(purged))

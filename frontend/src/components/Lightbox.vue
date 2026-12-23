@@ -597,7 +597,7 @@ import LucideX from '~icons/lucide/x'
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled } from '../vault/session'
-import { prepareOriginal } from '../vault/media'
+import { prepareLive, prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -683,7 +683,8 @@ const moreActions = computed(() => {
   return items
 })
 const livePlaying = ref(false)
-const liveSource = computed(() => (photo.value ? liveUrl(photo.value) : null))
+const encryptedClip = ref<string>()
+const liveSource = computed(() => photo.value?.encrypted ? encryptedClip.value : photo.value && liveUrl(photo.value))
 watch(
   () => photo.value?.name,
   () => (livePlaying.value = Boolean(liveSource.value)),
@@ -906,6 +907,7 @@ async function retryDetails() {
 watch(
   () => photo.value,
   async (current) => {
+    encryptedClip.value = undefined
     if (!current) return
     if (current.encrypted) {
       if (current.download === 0) {
@@ -919,7 +921,15 @@ watch(
         if (photo.value?.name === current.name) broken.value = true
         return
       }
-      if (photo.value?.name !== current.name) return
+      if (photo.value !== current) return
+      prepareLive(current.name, current.album).then((url) => {
+        if (url && photo.value === current) {
+          encryptedClip.value = url
+          livePlaying.value = true
+        }
+      }).catch(() => {
+        if (photo.value === current) toast.error(__('Could not load the motion clip.'))
+      })
     }
     if (isVideo(current)) return void (loaded.value = true)
     const image = new Image()

@@ -324,16 +324,21 @@ def _rotate(frame, rotation):
     return av.VideoFrame.from_ndarray(np.ascontiguousarray(array), format="rgb24").reformat(format="yuv420p")
 
 
+def motion_offset(data):
+    if b"MotionPhoto" not in data and b"MicroVideo" not in data:
+        return None
+    marker = max(data.rfind(b"ftypmp4"), data.rfind(b"ftypisom"), data.rfind(b"ftypmp42"))
+    return marker - 4 if marker >= 4 else None
+
+
 def extract_motion_clip(file, path):
     if extension(file.title) not in ("jpg", "jpeg") or not path.exists():
         return False
     data = path.read_bytes()
-    if b"MotionPhoto" not in data and b"MicroVideo" not in data:
+    offset = motion_offset(data)
+    if offset is None:
         return False
-    marker = max(data.rfind(b"ftypmp4"), data.rfind(b"ftypisom"), data.rfind(b"ftypmp42"))
-    if marker < 4:
-        return False
-    derived_path(file.name, ".motion.mp4").write_bytes(data[marker - 4 :])
+    derived_path(file.name, ".motion.mp4").write_bytes(data[offset:])
     return True
 
 

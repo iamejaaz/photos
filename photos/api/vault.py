@@ -241,7 +241,8 @@ def _read(node):
     query = _files(("Active", "Trashed")).where(table.name == node)
     if not query.select(table.name).limit(1).run():
         raise frappe.PermissionError
-    if frappe.db.exists("Photo Hidden", {"user": _user(), "file": node}):
+    parent = frappe.db.get_value("Photo Metadata", {"file": node}, "live_of")
+    if frappe.db.exists("Photo Hidden", {"user": _user(), "file": ["in", [node, parent or node]]}):
         from photos.api.hidden import _require_unlocked
 
         _require_unlocked()
@@ -266,6 +267,19 @@ def preview(node: str):
             response.headers["X-Photos-Keys"] = keys
             response.headers["Access-Control-Expose-Headers"] = "X-Photos-Keys"
         return response
+
+
+def _companion(node):
+    clip = frappe.db.get_value("Photo Metadata", {"file": node}, "live_video")
+    if not clip or not frappe.db.exists("Photo Metadata", {"file": clip, "live_of": node}):
+        raise frappe.PermissionError
+    return clip
+
+
+@frappe.whitelist(methods=["GET"])
+def live(node: str):
+    with _read(node):
+        return original(_companion(node))
 
 
 @frappe.whitelist(methods=["GET"])

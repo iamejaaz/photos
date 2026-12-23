@@ -72,6 +72,13 @@ def _preview(row, path):
     taken = frappe.utils.get_datetime(row.taken).replace(tzinfo=ZoneInfo(frappe.utils.get_system_timezone()))
     data = dict(name=row.title, size=row.size, mime=row.mime, width=width, height=height, duration=duration,
                 date=int(taken.timestamp() * 1000), thumb=_b64(thumb.getvalue()))
+    if row.motion_photo:
+        offset = formats.motion_offset(path.read_bytes())
+        if not offset:
+            raise ValueError("Missing embedded motion clip")
+        data["motionOffset"] = offset
+    if row.live_video:
+        data["live"] = row.clip
     if row.description:
         data["description"] = row.description
     return json.dumps(data, separators=(",", ":")).encode()
@@ -121,11 +128,11 @@ def _store(row, file_key):
 def _sources(user):
     from photos.api.photos import Container, Metadata, Node, media_base, taken
 
-    return (media_base(shared=False, hidden=None, archived=None)
+    return (media_base(shared=False, hidden=None, archived=None, companions=True)
             .where(Node.owner == user).where(Container.parent_node == Node.root)
             .where(Container.title == drive.LIBRARY_FOLDER).where(Container.state == "Active")
             .select(Node.name, Node.owner, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
-                    Metadata.live_video, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, taken.as_("taken"))
+                    Metadata.live_video, Metadata.live_of, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, taken.as_("taken"))
             .run(as_dict=True))
 
 
@@ -138,11 +145,22 @@ def _groups(rows):
     for file, names in albums.items():
         for name in names:
             members.setdefault(name, set()).add(file)
+    pairs = {}
+    for row in rows:
+        for peer in (row.live_video, row.live_of):
+            if peer:
+                pairs.setdefault(row.name, set()).add(peer)
+                pairs.setdefault(peer, set()).add(row.name)
     while by_file:
         first, row = by_file.popitem()
         files, group, todo = [row], set(), [first]
         while todo:
-            for name in albums.get(todo.pop(), set()) - group:
+            node = todo.pop()
+            for peer in pairs.get(node, ()):
+                if peer in by_file:
+                    files.append(by_file.pop(peer))
+                    todo.append(peer)
+            for name in albums.get(node, set()) - group:
                 group.add(name)
                 for file in members[name]:
                     if file in by_file:
@@ -212,6 +230,8 @@ def _replace(user, row, keys, collection, sealed):
     from photos.smart.faces import recompute
 
     secret = os.urandom(32)
+    if row.live_video:
+        row.clip = _b64(_seal(secret, keys[row.live_video][1], "live:" + row.name))
     title, blob = _store(row, secret)
     wrapped = _seal(collection, secret, "library:" + row.name)
     old = [row.blob] + frappe.db.get_values("Drive Node Preview", {"node": row.name}, "blob", pluck=True, for_update=True)
@@ -224,10 +244,10 @@ def _replace(user, row, keys, collection, sealed):
         recompute(person)
     frappe.db.delete("Photo Metadata", {"file": row.name})
     frappe.db.sql("""insert into `tabPhoto Metadata`
-        (name, file, owner, creation, modified, modified_by, source, library_keys, retired_blobs)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (name, file, owner, creation, modified, modified_by, source, library_keys, retired_blobs, live_video, live_of, edited_from)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (row.name, row.name, user, frappe.utils.now(), frappe.utils.now(), user, "vault:" + blob.name,
-         sealed + "." + _b64(wrapped), json.dumps(old)))
+         sealed + "." + _b64(wrapped), json.dumps(old), row.live_video, row.live_of, row.edited_from))
     keys[row.name] = (blob.name, secret)
 
 
@@ -236,11 +256,17 @@ def _migrate(user, files, group, owner, apply):
     owners = {user: owner} if user else {name: _recipient(name) for name in {r.owner for r in files}}
     if any(not owners.get(r.owner) for r in files):
         return "missing_key"
+    by_name = {r.name: r for r in files}
     for row in files:
         if not row.blob or not row.size:
             raise Deferred("missing_content")
-        if row.live_video or row.motion_photo:
-            raise Deferred("live_or_motion")
+        if row.live_video or row.live_of:
+            peer = by_name.get(row.live_video or row.live_of)
+            if (not peer or peer.owner != row.owner or peer.parent_node != row.parent_node
+                    or (row.live_of and frappe.db.exists("Photo Hidden", {"file": row.name, "user": row.owner}))
+                    or (row.live_video and (peer.live_of != row.name or not peer.mime.startswith("video/")))
+                    or (row.live_of and (peer.live_video != row.name or not peer.mime.startswith("image/")))):
+                raise Deferred("incomplete_pair")
         if row.mime not in SUPPORTED:
             raise Deferred("unsupported_format")
     if frappe.db.exists("Drive Node Version", {"node": ["in", names]}):
@@ -267,7 +293,7 @@ def _migrate(user, files, group, owner, apply):
         library = os.urandom(32)
         sealed = _b64(recipient.encrypt(library))
         with drive.as_user(account):
-            for row in files:
+            for row in sorted(files, key=lambda r: bool(r.live_video)):
                 if row.owner == account:
                     _replace(account, row, keys, library, sealed)
     for plan in plans:

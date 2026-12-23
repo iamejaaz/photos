@@ -253,10 +253,12 @@ def content(album: str, node: str, kind: str = "preview"):
     access = albums.album_access(album)
     _check(access["read"] and (kind == "preview" or access["download"]))
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
-    _check(doc and doc.encrypted and kind in ("preview", "original"))
+    _check(doc and doc.encrypted and kind in ("preview", "original", "live"))
     rows = members(album).where(Node.name == node).select(Node.owner).run(pluck=True)
     _check(len(rows) == 1)
     with drive.as_user(rows[0]):
+        if kind == "live":
+            return vault.original(vault._companion(node))
         stream, _ = storage.read_file(node)
     if kind == "preview":
         with stream:
