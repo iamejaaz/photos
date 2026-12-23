@@ -9,7 +9,7 @@ const SIZE = 16
 const THRESHOLD = 8
 const CHUNK = 60
 type Row = Photo & { modified?: string; creation?: string }
-type Known = Record<string, [string, number]>
+type Known = Record<string, [string, number, number]>
 
 async function hashOf(thumb: string) {
   const image = new Image()
@@ -73,7 +73,7 @@ export async function lookalikes(progress: (done: number, total: number) => void
   const saved = await known(master)
   const stamp = (row: Row) => row.name + '|' + (row.modified ?? '')
   const fresh: Known = {}
-  const todo = rows.filter((row) => !(fresh[stamp(row)] = saved[stamp(row)]))
+  const todo = rows.filter((row) => !(saved[stamp(row)]?.length === 3 && (fresh[stamp(row)] = saved[stamp(row)])))
   progress(rows.length - todo.length, rows.length)
   for (let at = 0; at < todo.length; at += CHUNK) {
     if (signal.aborted || currentKey() !== master) throw new DOMException('Cancelled', 'AbortError')
@@ -84,7 +84,11 @@ export async function lookalikes(progress: (done: number, total: number) => void
       for (const row of chunk) {
         const thumb = row.metadata === 'encrypted' ? previewOf(row.name)?.thumb : ''
         const video = row.mime_type.startsWith('video/')
-        fresh[stamp(row)] = [thumb ? await hashOf(thumb).catch(() => '') : '', video ? Math.round(row.duration ?? 0) : -1]
+        fresh[stamp(row)] = [
+          thumb ? await hashOf(thumb).catch(() => '') : '',
+          video ? Math.round(row.duration ?? 0) : -1,
+          row.width && row.height ? Number((row.width / row.height).toFixed(3)) : 0,
+        ]
       }
     } finally {
       scope.abort()
@@ -97,6 +101,7 @@ export async function lookalikes(progress: (done: number, total: number) => void
   const list = rows.filter((row) => fresh[stamp(row)]?.[0].length === (SIZE * SIZE) / 4)
   const bits = list.map((row) => words(fresh[stamp(row)][0]))
   const kind = list.map((row) => fresh[stamp(row)][1])
+  const shape = list.map((row) => fresh[stamp(row)][2])
   const parent = list.map((_, at) => at)
   const find = (at: number) => {
     while (parent[at] !== at) at = parent[at] = parent[parent[at]]
@@ -105,6 +110,7 @@ export async function lookalikes(progress: (done: number, total: number) => void
   for (let a = 0; a < list.length; a++)
     for (let b = a + 1; b < list.length; b++) {
       const same = kind[a] < 0 ? kind[b] < 0 : kind[b] >= 0 && Math.abs(kind[a] - kind[b]) <= 1
+      if (Math.abs(shape[a] - shape[b]) > 0.03 * Math.max(shape[a], shape[b])) continue
       if (same && apart(bits[a], bits[b]) <= THRESHOLD) parent[find(a)] = find(b)
     }
   const groups = new Map<number, Row[]>()
