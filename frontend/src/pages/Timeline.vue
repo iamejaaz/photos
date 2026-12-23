@@ -83,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { confirmForget, lockDevice } from '../vault/trust'
+import { lockDevice, maySignOut } from '../vault/trust'
 import { computed, onActivated, onDeactivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
@@ -115,7 +115,7 @@ const locked = computed(() => enrolled.value === true && !unlocked.value)
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
 async function lockPhotos() {
-  if (!confirmForget()) return
+  if (!(await maySignOut())) return
   lock()
   await lockDevice()
   window.location.reload()
