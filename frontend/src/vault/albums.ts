@@ -4,7 +4,7 @@ import { currentKey } from './session'
 import { privateCall, privateFetch } from './transport'
 
 type Packets = Record<string, string>
-type State = { title: string; epoch: string; items: Packets; recipients: Packets; public: boolean }
+type State = { title: string; epoch: string; items: Packets; recipients: Record<string, string | Packets>; public: boolean }
 type Access = { epoch: string; owner: boolean; packet: string | null; public: boolean }
 const call = <T>(name: string, data: object) => privateCall<T>('photos.api.album_keys.' + name, data)
 const epochId = () => crypto.randomUUID().replaceAll('-', '')
@@ -275,9 +275,15 @@ export async function revokeAlbumKey(album: string, principal: string) {
         fileKey.fill(0)
       }
     }
-    const recipients: Packets = Object.create(null)
-    for (const user of Object.keys(state.recipients)) {
-      if (user !== principal) recipients[user] = await recipientPacket(key, user)
+    const recipients: State['recipients'] = Object.create(null)
+    for (const [user, grant] of Object.entries(state.recipients)) {
+      if (user === principal) continue
+      if (typeof grant === 'string') recipients[user] = await recipientPacket(key, user)
+      else {
+        const packets: Packets = Object.create(null)
+        for (const member of Object.keys(grant)) packets[member] = await recipientPacket(key, member)
+        recipients[user] = packets
+      }
     }
     if (currentKey() !== master) throw new Error()
     const details = await readAlbumDetails({ album, key: previous, epoch: state.epoch }, state.title)

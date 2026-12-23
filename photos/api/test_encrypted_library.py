@@ -354,6 +354,21 @@ class TestEncryptedLibrary(IntegrationTestCase):
             with patch.dict(files[0], {field: value}), self.assertRaisesRegex(migration.Deferred, reason):
                 migration._migrate(self.owner, files, group, owner, False)
         frappe.db.set_value("Photo Album", album, "description", "Fixture notes")
+        friend = f"recipient-{frappe.generate_hash(length=12).lower()}@example.com"
+        ensure_user(friend)
+        with drive.as_user(friend):
+            pair = PrivateKey.generate()
+            record = frappe.get_doc({
+                "doctype": "Photo Vault", "user": friend,
+                "envelope": frappe.db.get_value("Photo Vault", {"user": self.owner}, "envelope"),
+                "sharing_key": base64.b64encode(bytes(pair.public_key)).decode(),
+                "private_key": base64.b64encode(bytes(72)).decode(),
+            }).insert(ignore_permissions=True)
+        drive.grant(albums.album_node(album), friend, drive.EDIT)
+        drive.grant(source, friend, drive.READ)
+        with self.assertRaisesRegex(migration.Deferred, "recipient_key"):
+            migration._migrate(self.owner, files, group, owner, False)
+        record.db_set("confirmed_key", album_keys.fingerprint(record))
         drive.grant(albums.album_node(album), albums.PUBLIC, drive.READ)
         self.assertEqual(migration._migrate(self.owner, files, group, owner, False), "eligible")
         with patch.object(migration, "_store", side_effect=OSError()):
@@ -366,6 +381,17 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
         state = album_keys.owner_state(album)
         self.assertTrue(state["public"])
+        with drive.as_user(friend):
+            self.assertTrue(albums.album_access(album)["write"])
+            packet = albums.shared_albums()[0].key_packet
+            self.assertEqual(SealedBox(pair).decrypt(base64.b64decode(packet)),
+                             SealedBox(secret).decrypt(base64.b64decode(state["epoch"][2:])))
+            header = vault.preview(source).headers["X-Photos-Keys"]
+            self.assertNotEqual(header, frappe.db.get_value("Photo Metadata", source, "library_keys"))
+        drive.revoke(source, friend)
+        with drive.as_user(friend):
+            self.assertRaises(frappe.PermissionError, vault.preview, source)
+            self.assertEqual(album_keys.open_album(album)["packet"], packet)
         self.assertFalse(frappe.db.get_value("Photo Album", album, "description"))
         with drive.as_user("Guest"):
             self.assertTrue(album_keys.open_album(album)["public"])

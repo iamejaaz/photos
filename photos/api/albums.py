@@ -299,7 +299,7 @@ def album_rows_condition(user=None, doctype=None):
 
 
 def _summaries(names):
-    from photos.api.album_keys import members
+    from photos.api.album_keys import members, packet_for
 
     rows = frappe.get_all(
         ALBUM,
@@ -347,8 +347,9 @@ def _summaries(names):
         row.earliest, row.latest = span.get(row.name, (None, None))
         grants = json.loads(row.pop("key_grants") or "{}")
         if row.encrypted:
-            if (row.name, frappe.session.user) in direct:
-                row.key_packet = grants.get(frappe.session.user)
+            row.key_packet = packet_for(
+                {key: value for key, value in grants.items() if (row.name, key) in direct}, frappe.session.user
+            )
             row.cover = row.earliest = row.latest = None
         elif not row.cover or row.cover not in items:
             row.cover = items[0] if items else None

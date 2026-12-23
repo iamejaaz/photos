@@ -173,6 +173,38 @@ class Deferred(Exception):
     pass
 
 
+def _recipients(node, owner, *, public=False):
+    recipients = {}
+    for grant in frappe.db.get_values(drive.GRANT, {"node": node}, ["principal", "role", "expires_on"], as_dict=True, for_update=True):
+        if grant.expires_on and frappe.utils.get_datetime(grant.expires_on) <= frappe.utils.now_datetime():
+            continue
+        if grant.role < drive.READ or grant.principal == owner:
+            continue
+        if public and grant.principal == albums.PUBLIC:
+            recipients[albums.PUBLIC] = None
+            continue
+        if grant.principal.startswith("$GROUP:"):
+            users = frappe.get_all("User Group Member", filters={
+                "parenttype": "User Group", "parent": grant.principal.removeprefix("$GROUP:")
+            }, pluck="user")
+        elif grant.principal == albums.GENERAL:
+            users = frappe.get_all("User", filters={"enabled": 1, "name": ["not in", ["Guest", "Administrator"]]},
+                                   pluck="name")
+        elif grant.principal.startswith("$"):
+            raise Deferred("drive_link")
+        else:
+            users = [grant.principal]
+        for user in set(users) - {owner}:
+            recipient = _recipient(user)
+            if not recipient:
+                raise Deferred("recipient_key")
+            if public and grant.principal.startswith("$"):
+                recipients.setdefault(grant.principal, {})[user] = recipient
+            else:
+                recipients[user] = recipient
+    return recipients
+
+
 def _albums(user, group, names):
     plans = []
     for name in sorted(group):
@@ -185,21 +217,7 @@ def _albums(user, group, names):
         items = frappe.db.get_values(ITEM, {"album": name}, ["name", "file"], as_dict=True, for_update=True)
         if not items or any(item.file not in names for item in items):
             raise Deferred("mixed_album")
-        recipients = {}
-        for grant in frappe.db.get_values(drive.GRANT, {"node": album.node}, ["principal", "role", "expires_on"], as_dict=True, for_update=True):
-            if grant.expires_on and frappe.utils.get_datetime(grant.expires_on) <= frappe.utils.now_datetime():
-                continue
-            if grant.role < drive.READ or grant.principal == album.owner:
-                continue
-            if grant.principal == albums.PUBLIC:
-                recipients[albums.PUBLIC] = None
-                continue
-            if grant.principal.startswith("$"):
-                raise Deferred("general_access")
-            recipient = _recipient(grant.principal)
-            if not recipient:
-                raise Deferred("recipient_key")
-            recipients[grant.principal] = recipient
+        recipients = _recipients(album.node, album.owner, public=True)
         owner = _recipient(album.owner)
         if not owner:
             raise Deferred("album_owner_key")
@@ -218,10 +236,16 @@ def _convert_album(plan, keys):
     title = album.title
     if album.description:
         title = "\0" + json.dumps([title, album.description], ensure_ascii=False)
+    grants = {}
+    for principal, box in recipients.items():
+        if isinstance(box, dict):
+            grants[principal] = {user: _b64(member.encrypt(key)) for user, member in box.items()}
+        else:
+            grants[principal] = _b64(box.encrypt(key)) if box else ""
     frappe.db.set_value(ALBUM, album.name, {
         "encrypted": 1, "title": "Encrypted album", "key_epoch": epoch, "description": None,
         "key_title": _b64(_seal(key, title.encode(), "album-title:" + epoch)),
-        "key_grants": json.dumps({user: _b64(box.encrypt(key)) if box else "" for user, box in recipients.items()}),
+        "key_grants": json.dumps(grants),
     })
     frappe.db.set_value(drive.NODE, album.node, "title", "Album " + album.name)
 
@@ -234,6 +258,11 @@ def _replace(user, row, keys, collection, sealed):
         row.clip = _b64(_seal(secret, keys[row.live_video][1], "live:" + row.name))
     title, blob = _store(row, secret)
     wrapped = _seal(collection, secret, "library:" + row.name)
+    grants = {}
+    if row.recipients:
+        shared = os.urandom(32)
+        packet = _b64(_seal(shared, secret, "library:" + row.name))
+        grants = {user: _b64(box.encrypt(shared)) + "." + packet for user, box in row.recipients.items()}
     old = [row.blob] + frappe.db.get_values("Drive Node Preview", {"node": row.name}, "blob", pluck=True, for_update=True)
     update(principals_for(user), row.name, blob=blob.name, size=blob.file_size, mime=blob.mime_type,
            _bound_parent=row.parent_node, _keep_old_head=False)
@@ -244,10 +273,10 @@ def _replace(user, row, keys, collection, sealed):
         recompute(person)
     frappe.db.delete("Photo Metadata", {"file": row.name})
     frappe.db.sql("""insert into `tabPhoto Metadata`
-        (name, file, owner, creation, modified, modified_by, source, library_keys, retired_blobs, live_video, live_of, edited_from)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, retired_blobs, live_video, live_of, edited_from)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (row.name, row.name, user, frappe.utils.now(), frappe.utils.now(), user, "vault:" + blob.name,
-         sealed + "." + _b64(wrapped), json.dumps(old), row.live_video, row.live_of, row.edited_from))
+         sealed + "." + _b64(wrapped), json.dumps(grants) if grants else None, json.dumps(old), row.live_video, row.live_of, row.edited_from))
     keys[row.name] = (blob.name, secret)
 
 
@@ -271,8 +300,12 @@ def _migrate(user, files, group, owner, apply):
             raise Deferred("unsupported_format")
     if frappe.db.exists("Drive Node Version", {"node": ["in", names]}):
         raise Deferred("version_history")
-    if frappe.db.exists(drive.GRANT, {"node": ["in", names]}):
-        raise Deferred("file_permissions")
+    for row in files:
+        row.recipients = _recipients(row.name, row.owner)
+        for principal, box in _recipients(row.parent_node, row.owner).items():
+            with drive.as_user(principal):
+                if drive.can(row.name):
+                    row.recipients[principal] = box
     plans = _albums(user, group, set(names))
     if not apply:
         return "eligible"

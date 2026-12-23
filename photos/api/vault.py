@@ -79,7 +79,7 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
 
 
-def encrypted_condition(node, *, root=None, owner=None):
+def encrypted_condition(node, *, root=None, owner=None, shared=False):
     """Use the same owner, root and blob restrictions for the timeline and direct reads."""
     user = owner or _user()
     root = root or drive.personal_root(user, create=False)
@@ -91,6 +91,9 @@ def encrypted_condition(node, *, root=None, owner=None):
         .where(marker.file == node.name)
         .where(marker.source == fn.Concat("vault:", node.blob))
     )
+    if shared:
+        shared_files = frappe.qb.from_(marker).select(marker.file).where(marker.file_grants.notnull())
+        scope |= ((node.owner != user) & node.name.isin(shared_files) & (node.state == "Active") & (node.kind == "file") & (node.mime == BINARY))
     return scope & registered
 
 
@@ -234,18 +237,33 @@ def _packet(stream, title=None, *, migrated=False):
     return data
 
 
-def _read(node):
+def _access(node):
     if not isinstance(node, str) or not node:
         raise frappe.PermissionError
     table = frappe.qb.DocType(drive.NODE)
-    query = _files(("Active", "Trashed")).where(table.name == node)
-    if not query.select(table.name).limit(1).run():
+    user = _user()
+    query = (frappe.qb.from_(table).where(table.name == node).where(table.state.isin(("Active", "Trashed")))
+             .where(encrypted_condition(table, shared=True)))
+    owners = query.select(table.owner).run(pluck=True)
+    if not owners:
         raise frappe.PermissionError
-    parent = frappe.db.get_value("Photo Metadata", {"file": node}, "live_of")
-    if frappe.db.exists("Photo Hidden", {"user": _user(), "file": ["in", [node, parent or node]]}):
+    owner = owners[0]
+    meta = frappe.db.get_value("Photo Metadata", {"file": node}, ["live_of", "library_keys", "file_grants"], as_dict=True)
+    hidden = frappe.db.exists("Photo Hidden", {"user": owner, "file": ["in", [node, meta.live_of or node]]})
+    if owner != user:
+        packet = json.loads(meta.file_grants or "{}").get(user)
+        if hidden or not packet or not drive.can(node):
+            raise frappe.PermissionError
+        return packet
+    if hidden:
         from photos.api.hidden import _require_unlocked
 
         _require_unlocked()
+    return meta.library_keys
+
+
+def _read(node):
+    _access(node)
     stream, _ = storage.read_file(node)
     return stream
 
@@ -260,8 +278,9 @@ def _binary(data):
 
 @frappe.whitelist(methods=["GET"])
 def preview(node: str):
-    with _read(node) as stream:
-        keys = frappe.db.get_value("Photo Metadata", {"file": node}, "library_keys")
+    keys = _access(node)
+    stream, _ = storage.read_file(node)
+    with stream:
         response = _binary(_packet(stream, migrated=bool(keys)))
         if keys:
             response.headers["X-Photos-Keys"] = keys
@@ -278,7 +297,8 @@ def _companion(node):
 
 @frappe.whitelist(methods=["GET"])
 def live(node: str):
-    with _read(node):
+    _access(node)
+    with drive.as_user(drive.owner_of(node)):
         return original(_companion(node))
 
 

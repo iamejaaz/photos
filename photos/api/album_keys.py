@@ -72,13 +72,26 @@ def _active(album, doc):
     }
 
 
+def packet_for(grants, user):
+    if user == "Guest":
+        return None
+    if user in grants:
+        return grants[user]
+    if any(isinstance(value, dict) for value in grants.values()):
+        for principal in albums.own_principals(user)[1:]:
+            packet = grants.get(principal, {}).get(user)
+            if packet:
+                return packet
+    return None
+
+
 def restrict(album, doc, user, access):
     if impersonating():
         return albums.NO_ACCESS
     if doc.owner == user:
         return access | {"upload": 0}
     active = _active(album, doc)
-    if user in active and user != "Guest":
+    if packet_for(active, user):
         return access | {"share": 0}
     if PUBLIC not in active or albums.link_closed(album, doc):
         return albums.NO_ACCESS
@@ -166,7 +179,7 @@ def _contributor(album, epoch, permission):
     doc = frappe.db.get_value(ALBUM, album, FIELDS, as_dict=True, for_update=True)
     _check(doc and doc.encrypted and doc.key_epoch == epoch and vault.enrolled(user))
     if doc.owner != user:
-        _check(user in _active(album, doc))
+        _check(packet_for(_active(album, doc), user))
         access = albums.album_access(album)
         _check(access[permission] or (permission == "upload" and access["write"]))
 
@@ -230,7 +243,11 @@ def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, 
     del grants[principal]
     _check(set(recipients) == set(grants) - {PUBLIC} and set(items) == set(_items(album)))
     for user, packet in recipients.items():
-        grants[user] = _packet(packet, 80)
+        if isinstance(grants[user], dict):
+            _check(isinstance(packet, dict) and set(packet) == set(grants[user]))
+            grants[user] = {name: _packet(value, 80) for name, value in packet.items()}
+        else:
+            grants[user] = _packet(packet, 80)
     for file, wrapped in items.items():
         frappe.db.set_value(ITEM, {"album": album, "file": file}, "wrapped_key", _packet(wrapped, 72))
     drive.revoke(doc.node, principal)
@@ -245,7 +262,7 @@ def open_album(album: str):
     _check(doc and doc.encrypted)
     grants = _active(album, doc)
     user = frappe.session.user
-    return {"epoch": doc.key_epoch, "packet": grants.get(user), "public": PUBLIC in grants, "owner": doc.owner == user}
+    return {"epoch": doc.key_epoch, "packet": packet_for(grants, user), "public": PUBLIC in grants, "owner": doc.owner == user}
 
 
 @frappe.whitelist(methods=["GET"], allow_guest=True)
