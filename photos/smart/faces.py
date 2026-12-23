@@ -58,6 +58,8 @@ def scan_file(file_name):
         return
     with formats.source(file, system=True, missing_ok=True) as path:
         found = (_video_faces(path) if formats.is_video(file) else _image_faces(path)) if path else []
+        if found:
+            lock_user(file.owner)
         for face in found:
             doc = frappe.get_doc({"doctype": "Photo Face", "file": file_name, **face}).insert(
                 ignore_permissions=True
@@ -479,8 +481,9 @@ def regroup(owner):
 
     for person in frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"):
         recompute(person)
-    dismissed = dismissed_pairs(owner)
     while True:
+        lock_user(owner)
+        dismissed = dismissed_pairs(owner)
         rows = frappe.get_all(
             "Photo Person",
             filters={"owner": owner},
@@ -502,6 +505,7 @@ def regroup(owner):
             break
         keep, drop = sorted(pair, key=lambda row: -(row.face_count or 0))
         _absorb(keep, drop)
+        frappe.db.commit()
     for row in frappe.get_all(
         "Photo Person",
         filters={"owner": owner, "face_count": 1, "person_name": ["is", "not set"]},
@@ -536,8 +540,9 @@ def lock_people(names):
 
 
 def merge_person(source, target):
-    lock_people([source, target])
     owner = frappe.db.get_value("Photo Person", target, "owner")
+    lock_user(owner)
+    lock_people([source, target])
     frappe.db.set_value("Photo Face", {"person": source}, "person", target, update_modified=False)
     auto_albums.replace_person(source, target)
     _carry_preferences(source, target, owner)
