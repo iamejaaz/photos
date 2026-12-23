@@ -37,7 +37,7 @@
         </div>
         <button
           v-if="item.owner === sessionUser || canModerate"
-          class="invisible self-start rounded-4 p-1 text-ink-gray-5 hover:bg-surface-gray-2 group-hover:visible"
+          class="self-start rounded-4 p-1 text-ink-gray-5 hover:bg-surface-gray-2 focus-visible:visible group-hover:visible md:invisible"
           :aria-label="__('Remove')"
           @click="remove(item.name)"
         >
