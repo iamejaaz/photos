@@ -4,6 +4,7 @@ import mimetypes
 import re
 
 import frappe
+from frappe.query_builder.functions import Locate
 from frappe.utils import cint
 from pypika import Order
 from pypika import functions as fn
@@ -79,22 +80,27 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
 
 
+def registered_blob(node, blob):
+    marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
+    return node.name.isin(
+        frappe.qb.from_(marker)
+        .select(marker.file)
+        .where(marker.file == node.name)
+        .where((marker.source == fn.Concat("vault:", blob)) |
+               (Locate(fn.Concat("|", blob, "|"), marker.version_blobs) > 0))
+    )
+
+
 def encrypted_condition(node, *, root=None, owner=None, shared=False):
     """Use the same owner, root and blob restrictions for the timeline and direct reads."""
     user = owner or _user()
     root = root or drive.personal_root(user, create=False)
     scope = (node.root == (root or "")) & (node.owner == user) & (node.kind == "file") & (node.mime == BINARY)
     marker = frappe.qb.DocType("Photo Metadata").as_("encrypted_marker")
-    registered = node.name.isin(
-        frappe.qb.from_(marker)
-        .select(marker.file)
-        .where(marker.file == node.name)
-        .where(marker.source == fn.Concat("vault:", node.blob))
-    )
     if shared:
         shared_files = frappe.qb.from_(marker).select(marker.file).where(marker.file_grants.notnull())
         scope |= ((node.owner != user) & node.name.isin(shared_files) & (node.state == "Active") & (node.kind == "file") & (node.mime == BINARY))
-    return scope & registered
+    return scope & registered_blob(node, node.blob)
 
 
 def _files(states=("Active",), *, root=None):

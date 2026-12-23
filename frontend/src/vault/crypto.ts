@@ -2,6 +2,7 @@ export type VaultKey = Uint8Array
 export type Preview = {
   name: string
   description?: string
+  versionKey?: string
   live?: string
   motionOffset?: number
   mime: string
@@ -418,11 +419,18 @@ async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, orig
     const overhead = s.crypto_secretstream_xchacha20poly1305_ABYTES
     if (original.size !== start + metadata.size + overhead * Math.ceil(metadata.size / chunkBytes))
       throw new Error('Invalid media length')
-    const state = s.crypto_secretstream_xchacha20poly1305_init_pull(
-      await read(original, header, start - header), fileKey
-    )
-    const parts = await processStream(s, state, original, start)
-    return { metadata, blob: new Blob(parts, { type: metadata.mime }) }
+    const streamKey = metadata.versionKey
+      ? open(s, fileKey, decode(metadata.versionKey, 72), 'version:' + id)
+      : fileKey
+    try {
+      const state = s.crypto_secretstream_xchacha20poly1305_init_pull(
+        await read(original, header, start - header), streamKey
+      )
+      const parts = await processStream(s, state, original, start)
+      return { metadata, blob: new Blob(parts, { type: metadata.mime }) }
+    } finally {
+      streamKey.fill(0)
+    }
   } finally {
     fileKey.fill(0)
   }

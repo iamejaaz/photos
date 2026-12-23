@@ -10,6 +10,7 @@ type Entry = {
   wrap?: FileWrap
   scope?: AbortSignal
   title: string
+  revision?: string
   meta?: Preview
   digest?: string
   packetSize?: number
@@ -84,7 +85,7 @@ export async function readEncrypted(kind: 'preview' | 'original' | 'live', name:
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
-export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'>>(
+export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string }>(
   rows: T[],
   request?: AbortSignal,
   keep?: (row: T) => boolean,
@@ -107,8 +108,8 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const row = files.shift()!
       let entry = entries.get(row.name)
-      if (entry?.title !== row.file_name) {
-        entry = { title: row.file_name }
+      if (entry?.title !== row.file_name || entry?.revision !== row.modified) {
+        entry = { title: row.file_name, revision: row.modified }
         if (album) entry.wrap = {
           packet: row.album_key || '',
           context: albumContext(activeAlbum!.epoch, row.name),
@@ -158,7 +159,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   const scoped: string[] = []
   for (const [name, entry] of retained) {
     const existing = entries.get(name)
-    if (keep && existing?.title === entry.title && existing.meta && !existing.scope) continue
+    if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta && !existing.scope) continue
     if (existing && existing !== entry) release(existing)
     entry.scope = keep ? request : undefined
     if (entry.scope) scoped.push(name)

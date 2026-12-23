@@ -4,9 +4,12 @@ import base64
 import hashlib
 import json
 import os
+import shutil
+from contextlib import contextmanager
+from pathlib import Path
 from collections import Counter
 from io import BytesIO
-from tempfile import TemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -14,6 +17,8 @@ from frappe.storage import gc, get_driver, put_blob
 from nacl import bindings as sodium
 from nacl.public import PublicKey, SealedBox
 from suite.drive._core.nodes import update
+from suite.drive._core.quota import admit
+from suite.drive._core.versions import read_version
 from suite.drive.framework import principals_for
 
 from photos import drive
@@ -79,15 +84,33 @@ def _preview(row, path):
         data["motionOffset"] = offset
     if row.live_video:
         data["live"] = row.clip
+    if row.version_key:
+        data["versionKey"] = row.version_key
     if row.description:
         data["description"] = row.description
     return json.dumps(data, separators=(",", ":")).encode()
 
 
+@contextmanager
+def _source(row):
+    if row.seq:
+        with read_version(principals_for(row.owner), row.name, row.seq) as stream, NamedTemporaryFile() as tmp:
+            shutil.copyfileobj(stream, tmp)
+            tmp.flush()
+            yield Path(tmp.name)
+    else:
+        with formats.source(row) as path:
+            yield path
+
+
 def _store(row, file_key):
     identity = os.urandom(32).hex()
     title = identity + ".penc"
-    with formats.source(row) as path, TemporaryFile() as out:
+    stream_key = file_key
+    if row.seq:
+        stream_key = os.urandom(32)
+        row.version_key = _b64(_seal(file_key, stream_key, "version:" + identity))
+    with _source(row) as path, TemporaryFile() as out:
         info = _preview(row, path)
         preview = _seal(file_key, info, "preview:" + identity)
         header = identity.encode() + bytes(72) + preview
@@ -95,7 +118,7 @@ def _store(row, file_key):
             raise ValueError("Preview too large")
         out.write(b"PHS2" + len(header).to_bytes(4, "big") + header)
         state = sodium.crypto_secretstream_xchacha20poly1305_state()
-        out.write(sodium.crypto_secretstream_xchacha20poly1305_init_push(state, file_key))
+        out.write(sodium.crypto_secretstream_xchacha20poly1305_init_push(state, stream_key))
         with path.open("rb") as src:
             while chunk := src.read(CHUNK):
                 tag = FINAL if src.tell() == row.size else 0
@@ -110,7 +133,7 @@ def _store(row, file_key):
         if decoded != info or packet != header:
             raise ValueError("Preview verification failed")
         pull = sodium.crypto_secretstream_xchacha20poly1305_state()
-        sodium.crypto_secretstream_xchacha20poly1305_init_pull(pull, stream.read(24), file_key)
+        sodium.crypto_secretstream_xchacha20poly1305_init_pull(pull, stream.read(24), stream_key)
         digest = hashlib.sha256()
         remaining = row.size
         while remaining:
@@ -131,7 +154,7 @@ def _sources(user):
     return (media_base(shared=False, hidden=None, archived=None, companions=True)
             .where(Node.owner == user).where(Container.parent_node == Node.root)
             .where(Container.title == drive.LIBRARY_FOLDER).where(Container.state == "Active")
-            .select(Node.name, Node.owner, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
+            .select(Node.name, Node.owner, Node.root, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
                     Metadata.live_video, Metadata.live_of, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, taken.as_("taken"))
             .run(as_dict=True))
 
@@ -250,6 +273,24 @@ def _convert_album(plan, keys):
     frappe.db.set_value(drive.NODE, album.node, "title", "Album " + album.name)
 
 
+def _versions(row, secret, old):
+    converted = []
+    for version in frappe.db.get_values("Drive Node Version", {"node": row.name},
+                                        ["name", "seq", "blob", "size"], as_dict=True, for_update=True):
+        mime = frappe.db.get_value("File Blob", version.blob, "mime_type")
+        if mime not in SUPPORTED or not version.size:
+            raise Deferred("unsupported_version")
+        source = frappe._dict(row, seq=version.seq, blob=version.blob, size=version.size,
+                              mime=mime, live_video=None, motion_photo=None)
+        _, blob = _store(source, secret)
+        admit(row.root, blob.file_size - version.size)
+        frappe.db.set_value("Drive Node Version", version.name, {"blob": blob.name, "size": blob.file_size},
+                            update_modified=False)
+        old.append(version.blob)
+        converted.append(blob.name)
+    return "|" + "|".join(converted) + "|" if converted else None
+
+
 def _replace(user, row, keys, collection, sealed):
     from photos.smart.faces import recompute
 
@@ -264,6 +305,7 @@ def _replace(user, row, keys, collection, sealed):
         packet = _b64(_seal(shared, secret, "library:" + row.name))
         grants = {user: _b64(box.encrypt(shared)) + "." + packet for user, box in row.recipients.items()}
     old = [row.blob] + frappe.db.get_values("Drive Node Preview", {"node": row.name}, "blob", pluck=True, for_update=True)
+    history = _versions(row, secret, old)
     update(principals_for(user), row.name, blob=blob.name, size=blob.file_size, mime=blob.mime_type,
            _bound_parent=row.parent_node, _keep_old_head=False)
     frappe.db.set_value(drive.NODE, row.name, "title", title)
@@ -273,10 +315,10 @@ def _replace(user, row, keys, collection, sealed):
         recompute(person)
     frappe.db.delete("Photo Metadata", {"file": row.name})
     frappe.db.sql("""insert into `tabPhoto Metadata`
-        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, retired_blobs, live_video, live_of, edited_from)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, version_blobs, retired_blobs, live_video, live_of, edited_from)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (row.name, row.name, user, frappe.utils.now(), frappe.utils.now(), user, "vault:" + blob.name,
-         sealed + "." + _b64(wrapped), json.dumps(grants) if grants else None, json.dumps(old), row.live_video, row.live_of, row.edited_from))
+         sealed + "." + _b64(wrapped), json.dumps(grants) if grants else None, history, json.dumps(old), row.live_video, row.live_of, row.edited_from))
     keys[row.name] = (blob.name, secret)
 
 
@@ -298,8 +340,6 @@ def _migrate(user, files, group, owner, apply):
                 raise Deferred("incomplete_pair")
         if row.mime not in SUPPORTED:
             raise Deferred("unsupported_format")
-    if frappe.db.exists("Drive Node Version", {"node": ["in", names]}):
-        raise Deferred("version_history")
     for row in files:
         row.recipients = _recipients(row.name, row.owner)
         for principal, box in _recipients(row.parent_node, row.owner).items():

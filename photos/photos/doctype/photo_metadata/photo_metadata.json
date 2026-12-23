@@ -34,6 +34,7 @@
   "copied_blob",
   "library_keys",
   "file_grants",
+  "version_blobs",
   "retired_blobs"
  ],
  "fields": [
@@ -217,6 +218,15 @@
    "permlevel": 1
   },
   {
+   "fieldname": "version_blobs",
+   "fieldtype": "Long Text",
+   "label": "Version Blobs",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
    "fieldname": "retired_blobs",
    "fieldtype": "Small Text",
    "label": "Pending Cleanup",
@@ -227,7 +237,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-23 00:01:00.000000",
+ "modified": "2026-12-23 00:02:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",

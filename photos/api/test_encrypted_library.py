@@ -326,6 +326,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
 
         from nacl.public import PrivateKey, SealedBox
         from PIL import Image
+        from suite.drive._core.versions import read_version, restore_version, take_version
 
         from photos.api import album_keys
         from photos.patches import encrypt_library as migration
@@ -333,6 +334,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
         image = BytesIO()
         Image.new("RGB", (32, 32), "orange").save(image, "JPEG")
         source = drive.store(self.folder, "test.jpg", image.getvalue())
+        seq = take_version(principals_for(self.owner), source)
         frappe.get_doc({"doctype": "Photo Metadata", "file": source}).insert(ignore_permissions=True)
         drive.set_favourite(source, True)
         album = albums.create_album("Fixture", [source])
@@ -379,6 +381,10 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
         self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
+        with read_version(principals_for(self.owner), source, seq) as version:
+            self.assertEqual(version.read(4), b"PHS2")
+        restore_version(principals_for(self.owner), source, seq)
+        self.assertEqual(vault.preview(source).status_code, 200)
         state = album_keys.owner_state(album)
         self.assertTrue(state["public"])
         with drive.as_user(friend):

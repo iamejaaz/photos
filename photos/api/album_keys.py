@@ -152,7 +152,7 @@ def members(album):
         .on((AlbumItem.file == Node.name) & (AlbumItem.album == album))
         .join(root).on((root.name == Node.root) & (root.kind == "Personal") & (root.state == "Active"))
         .where((Node.state == "Active") & vault.encrypted_condition(Node, owner=root.user, root=root.name))
-        .where(AlbumItem.wrapped_blob == Node.blob)
+        .where((AlbumItem.wrapped_blob == Node.blob) | vault.registered_blob(Node, AlbumItem.wrapped_blob))
         .where(AlbumItem.wrapped_key.notnull())
         .where(albums._visible_to_album())
     )
