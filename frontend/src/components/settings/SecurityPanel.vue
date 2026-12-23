@@ -77,13 +77,23 @@ import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
 import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
 import { forgetDevice, remember, trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
-import { deviceId, lastActive, listDevices, renameDevice, type Device } from '../../vault/approval'
+import { deviceId, lastActive, listDevices, registerDevice, renameDevice, type Device } from '../../vault/approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const code = ref('')
 const devices = ref<Device[]>([])
 const loadDevices = () =>
-  unlocked.value && listDevices(getSessionUser()).then((rows) => (devices.value = rows.sort((a, b) => a.ago - b.ago)), () => {})
+  unlocked.value &&
+  registerDevice(getSessionUser())
+    .catch(() => {})
+    .then(() => listDevices(getSessionUser()))
+    .then(
+      (rows) =>
+        (devices.value = rows.sort(
+          (a, b) => Number(b.device === deviceId()) - Number(a.device === deviceId()) || a.ago - b.ago,
+        )),
+      () => {},
+    )
 watch(unlocked, loadDevices, { immediate: true })
 const refresh = setInterval(() => document.visibilityState === 'visible' && loadDevices(), 15000)
 const renaming = ref(false)

@@ -44,10 +44,12 @@ export function deviceId() {
 
 const nameSlot = () => 'photos.deviceName:' + siteOrigin()
 
+export const registerDevice = (user: string) => call('pending', { user, device: deviceId(), name: deviceName() })
+
 export async function renameDevice(user: string, name: string) {
   if (name.trim()) localStorage.setItem(nameSlot(), name.trim().slice(0, 60))
   else localStorage.removeItem(nameSlot())
-  await call('pending', { user, device: deviceId(), name: deviceName() })
+  await registerDevice(user)
 }
 
 export function deviceName() {
