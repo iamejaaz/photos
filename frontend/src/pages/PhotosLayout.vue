@@ -128,6 +128,7 @@ import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
 import { enrolled, unlocked, visible as vaultVisible } from '../vault/session'
+import { warmLocalGroups } from '../resources/photos'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const ApproveDevice = defineAsyncComponent(() => import('../vault/ApproveDevice.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -180,7 +181,11 @@ setupTheme()
 watch(unlocked, (ready, _, cleanup) => {
   if (!ready) return
   const controller = new AbortController()
-  cleanup(() => controller.abort())
+  const warm = setTimeout(warmLocalGroups, 1500)
+  cleanup(() => {
+    controller.abort()
+    clearTimeout(warm)
+  })
   void import('../vault/people').then(({ scheduleMatching }) => scheduleMatching(controller.signal))
 }, { flush: 'sync', immediate: true })
 

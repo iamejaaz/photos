@@ -244,11 +244,23 @@ async function readGroups() {
   return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
 }
 
+let refreshing = false
 const localGroups = () => {
-  if (!unlocked.value) return Promise.resolve(undefined)
-  if (!groups || Date.now() - groups.at > 5000) groups = { at: Date.now(), result: readGroups() }
+  if (!unlocked.value) {
+    groups = undefined
+    return Promise.resolve(undefined)
+  }
+  if (!groups) groups = { at: Date.now(), result: readGroups() }
+  else if (!refreshing && Date.now() - groups.at > 5000) {
+    refreshing = true
+    const result = readGroups()
+    result
+      .then(() => unlocked.value && (groups = { at: Date.now(), result }), () => {})
+      .finally(() => (refreshing = false))
+  }
   return groups.result.catch(() => undefined)
 }
+export const warmLocalGroups = () => void localGroups()
 
 export const getLocalPeople = async () => (await localGroups())?.people ?? []
 
