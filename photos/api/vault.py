@@ -117,6 +117,17 @@ def opened(node: str):
 
 
 @frappe.whitelist(methods=["POST"])
+def set_index(node: str, packet: str):
+    if len(packet) > 4096 or not re.fullmatch(r"[A-Za-z0-9+/]{56,}={0,2}", packet):
+        raise frappe.ValidationError
+    filters = {"file": node, "owner": _user(), "source": ["like", "vault:%"], "library_keys": ["is", "not set"]}
+    name = frappe.db.get_value("Photo Metadata", filters)
+    if not name:
+        raise frappe.PermissionError
+    frappe.db.set_value("Photo Metadata", name, "owner_index", packet, update_modified=False)
+
+
+@frappe.whitelist(methods=["POST"])
 def index():
     node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
     return (

@@ -88,15 +88,34 @@ type IndexEntry = {
   faces?: { p: string; n?: string | null; h?: number; b: number[] }[]
 }
 
-export async function readIndex(master: VaultKey, rows: [string, string, string, string][]) {
+export async function indexUpload(master: VaultKey, node: string, file: File) {
+  if (!file.type.startsWith('image/')) return
+  const { default: exifr } = await import('exifr/dist/lite.esm.mjs')
+  const tags = await exifr.parse(file, { gps: true, exif: false, ifd0: { pick: ['Make', 'Model'] } }).catch(() => undefined)
+  const words = [tags?.Make, tags?.Model].filter(Boolean).join(' ').split(/\s+/).filter(Boolean)
+  const repeat = words.findIndex((word, at) => at > 0 && word.toLowerCase() === words[0].toLowerCase())
+  const entry: IndexEntry = {}
+  if (words.length) entry.camera = words.slice(Math.max(repeat, 0)).join(' ').slice(0, 140)
+  if (Number.isFinite(tags?.latitude) && Number.isFinite(tags?.longitude)) {
+    entry.latitude = Number(tags.latitude.toFixed(6))
+    entry.longitude = Number(tags.longitude.toFixed(6))
+  }
+  if (!Object.keys(entry).length || currentKey() !== master) return
+  const s = await sodium()
+  const packet = base64(seal(s, master, new TextEncoder().encode(JSON.stringify(entry)), 'index:' + node))
+  await privateCall('photos.api.vault.set_index', { node, packet })
+}
+
+export async function readIndex(master: VaultKey, rows: [string, string, string | null, string][]) {
   const s = await sodium()
   const keys = new Map<string, Uint8Array>()
   const entries: (IndexEntry & { name: string; title: string })[] = []
   try {
     for (const [name, title, header, packet] of rows) {
-      const sealed = header.split('.')[0]
-      if (!keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
-      const raw = open(s, keys.get(sealed)!, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
+      const sealed = header?.split('.')[0]
+      if (sealed && !keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
+      const key = sealed ? keys.get(sealed)! : master
+      const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
       entries.push({ ...JSON.parse(new TextDecoder().decode(raw)), name, title })
       raw.fill(0)
     }

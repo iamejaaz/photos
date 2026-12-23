@@ -57,6 +57,19 @@ class TestEncryptedLibrary(IntegrationTestCase):
         with self.assertRaises(frappe.PermissionError):
             vault.add_passkey(self.owner, envelope, packet)
 
+    def test_upload_index_is_owner_only(self):
+        import base64
+
+        packet = base64.b64encode(bytes(60)).decode()
+        self.assertRaises(frappe.ValidationError, vault.set_index, self.file, "x")
+        vault.set_index(self.file, packet)
+        self.assertEqual(vault.index(), ((self.file, self.title, None, packet),))
+        other = f"recipient-{frappe.generate_hash(length=12).lower()}@example.com"
+        ensure_user(other)
+        with drive.as_user(other):
+            self.assertRaises(frappe.PermissionError, vault.set_index, self.file, packet)
+            self.assertFalse(vault.index())
+
     def test_encrypted_only_counts_and_cover(self):
         self.assertFalse(photos.has_media())
         self.assertEqual(photos.folders(), [])

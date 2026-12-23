@@ -147,6 +147,7 @@ export async function uploadFile(
       return verified
     })
     if (key !== currentKey()) throw new Error(__('Account changed'))
+    void import('../vault/albums').then(({ indexUpload }) => indexUpload(key, name, file)).catch(() => {})
     return name
   } catch (error) {
     if (error instanceof TypeError) throw new Error(__('Upload failed. Try again.'))
