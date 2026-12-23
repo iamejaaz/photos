@@ -4,6 +4,7 @@ import { captureOrder } from "../utils";
 import { errorText } from "../resources/drive";
 
 const PAGE_SIZE = 120;
+const FIRST_PAGE = 36;
 
 export interface Feed {
   method: string;
@@ -71,10 +72,15 @@ export function createFeed(
     if (paused) return Promise.resolve();
     if (pending) return pending;
     if (!feed.hasNext) return Promise.resolve();
-    const request = fetchMore(limit, generation).finally(
+    const first = !feed.nextStart && !limit && !feed.params.search;
+    const request = fetchMore(first ? FIRST_PAGE : limit, generation).finally(
       () => pending === request && (pending = null)
     );
     pending = request;
+    if (first)
+      void request.then(() => {
+        if (feed.hasNext && !feed.error) void loadMore();
+      });
     return request;
   }
 
