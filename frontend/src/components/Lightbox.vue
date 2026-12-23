@@ -181,7 +181,7 @@
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
-                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('Cannot verify or display this file. Reopen to retry.') }}</span>
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
                   <img
                     v-if="!loaded || broken || (photo.encrypted && photo.download === 0)"
                     :src="
