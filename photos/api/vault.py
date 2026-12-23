@@ -109,6 +109,21 @@ def _files(states=("Active",), *, root=None):
 
 
 @frappe.whitelist(methods=["POST"])
+def index():
+    node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
+    return (
+        _files()
+        .join(meta)
+        .on(meta.file == node.name)
+        .where(meta.owner_index.notnull())
+        .where(node.name.notin(frappe.qb.from_(hidden).select(hidden.file).where(hidden.user == _user())))
+        .orderby(node.content_modified, order=Order.desc)
+        .select(node.name, node.title, meta.library_keys, meta.owner_index)
+        .run()
+    )
+
+
+@frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
     account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey"], as_dict=True)

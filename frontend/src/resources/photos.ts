@@ -120,6 +120,11 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
+  const exact = args.place || args.camera || args.thing
+  if (include && exact && !args.search && target === PHOTOS + '.timeline') {
+    args.search = String(exact)
+    for (const key of ['place', 'camera', 'thing']) delete args[key]
+  }
   const query =
     target === PHOTOS + '.timeline'
       ? String(args.search || '')
@@ -167,7 +172,50 @@ export async function getPhotoRow(name: string) {
 }
 export const getMemories = () => call(`${PHOTOS}.memories`) as Promise<Memory[]>
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
-export const getPlaces = () => call(`${PHOTOS}.places`) as Promise<Place[]>
+type Group = { count: number; cover: string }
+let groups: { at: number; result: ReturnType<typeof readGroups> } | undefined
+
+async function readGroups() {
+  const empty = { places: [] as Place[], things: [] as ({ thing: string } & Group)[], cameras: [] as ({ camera: string } & Group)[], people: [] as ({ person: string } & Group)[] }
+  const { privateCall } = await import('../vault/transport')
+  const { readIndex } = await import('../vault/albums')
+  const { currentKey } = await import('../vault/session')
+  const rows = await privateCall<[string, string, string, string][]>('photos.api.vault.index')
+  if (!rows.length) return empty
+  const entries = await readIndex(currentKey(), rows)
+  const titles = new Map<string, string>()
+  const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: { name: string; title: string }) => {
+    const group = map.get(key) ?? map.set(key, make()).get(key)!
+    group.count++
+    titles.set(group.cover, entry.title)
+  }
+  const places = new Map<string, Place>(), things = new Map<string, { thing: string } & Group>()
+  const cameras = new Map<string, { camera: string } & Group>(), people = new Map<string, { person: string } & Group>()
+  for (const entry of entries) {
+    const cover = entry.name
+    if (entry.latitude || entry.longitude)
+      add(places, entry.place || `${entry.latitude!.toFixed(1)},${entry.longitude!.toFixed(1)}`, () => ({
+        place: entry.place ?? null, latitude: entry.latitude ?? 0, longitude: entry.longitude ?? 0, count: 0, cover,
+      }), entry)
+    for (const thing of entry.things?.split(', ') ?? []) add(things, thing, () => ({ thing, count: 0, cover }), entry)
+    if (entry.camera) add(cameras, entry.camera, () => ({ camera: entry.camera!, count: 0, cover }), entry)
+    for (const person of entry.people ?? []) add(people, person, () => ({ person, count: 0, cover }), entry)
+  }
+  await hydrate([...titles].map(([name, file_name]) => ({ name, file_name, encrypted: 1 })))
+  const sorted = <T extends Group>(map: Map<string, T>) => [...map.values()].sort((a, b) => b.count - a.count)
+  return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
+}
+
+const localGroups = () => {
+  if (!unlocked.value) return Promise.resolve(undefined)
+  if (!groups || Date.now() - groups.at > 5000) groups = { at: Date.now(), result: readGroups() }
+  return groups.result.catch(() => undefined)
+}
+
+export const getPlaces = async () => {
+  const [places, local] = await Promise.all([call(`${PHOTOS}.places`) as Promise<Place[]>, localGroups()])
+  return [...places, ...(local?.places ?? [])]
+}
 export const getMonths = () =>
   call(`${PHOTOS}.months`, { encrypted: Number(unlocked.value) }) as Promise<MonthCount[]>
 export const hasMedia = () =>
@@ -205,13 +253,26 @@ export const getSharedLibraries = () => call(`${PHOTOS}.shared_libraries`) as Pr
 export const showLibraryInTimeline = (folder: string, show: boolean) =>
   call(`${PHOTOS}.show_library_in_timeline`, { folder, show })
 export const leaveLibrary = (folder: string) => call(`${PHOTOS}.leave_library`, { folder })
-export const getExplore = () =>
-  call(`${PHOTOS}.explore`) as Promise<{
-    places: Place[]
-    things: { thing: string; count: number; cover: string }[]
-    cameras: { camera: string; cover: string; count: number }[]
-    videos: { count: number; cover: string | null }
-  }>
+export const getExplore = async () => {
+  const [data, local] = await Promise.all([
+    call(`${PHOTOS}.explore`) as Promise<{
+      places: Place[]
+      things: { thing: string; count: number; cover: string }[]
+      cameras: { camera: string; cover: string; count: number }[]
+      videos: { count: number; cover: string | null }
+      people?: { person: string; count: number; cover: string }[]
+    }>,
+    localGroups(),
+  ])
+  if (!local) return data
+  return {
+    ...data,
+    places: [...data.places, ...local.places].slice(0, 12),
+    things: [...data.things, ...local.things],
+    cameras: [...data.cameras, ...local.cameras],
+    people: local.people,
+  }
+}
 export const setArchived = (files: string[], archived: boolean) =>
   call(`${PHOTOS}.set_archived`, { files, archived })
 export const folderLink = (folder: string) => `${siteOrigin()}/photos/folders/${folder}`

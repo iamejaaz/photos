@@ -62,6 +62,21 @@
         </router-link>
       </div>
     </section>
+    <section v-if="data?.people?.length">
+      <h2 v-if="!people.length && !scan.enabled" class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('People') }}</h2>
+      <div class="flex flex-wrap gap-2">
+        <router-link
+          v-for="person in data.people"
+          :key="person.person"
+          :to="{ name: 'photos-search', query: { q: person.person } }"
+          class="flex items-center gap-2 rounded-full bg-surface-gray-2 py-1 pl-1 pr-3 text-sm text-ink-gray-8 hover:bg-surface-gray-3"
+        >
+          <img :src="thumbnailUrl(person.cover)" class="size-6 rounded-full object-cover" alt="" />
+          {{ person.person }}
+          <span class="text-ink-gray-5">{{ person.count }}</span>
+        </router-link>
+      </div>
+    </section>
     <section v-if="places.length">
       <h2 class="mb-3 text-lg font-semibold text-ink-gray-9">{{ __('Places') }}</h2>
       <div class="h-80 sm:h-[420px]">
@@ -167,6 +182,7 @@ import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
 import { type FaceScan, type Person, getPeople, noPeopleText } from '../resources/people'
 import { type Place, getExplore, getPlaces, getScanPending } from '../resources/photos'
+import { unlocked } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -188,6 +204,7 @@ const empty = computed(
     !places.value.length &&
     !data.value.things.length &&
     !data.value.cameras.length &&
+    !data.value.people?.length &&
     !data.value.videos.count,
 )
 const namedPlaces = computed(() => places.value.filter((place) => place.place).slice(0, 16))
@@ -240,6 +257,7 @@ async function load() {
   retrying.value = false
 }
 load()
+watch(unlocked, (ready) => ready && load())
 
 let fresh = true
 let savedScroll = 0

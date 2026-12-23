@@ -336,7 +336,8 @@ class TestEncryptedLibrary(IntegrationTestCase):
         Image.new("RGB", (32, 32), "orange").save(image, "JPEG")
         source = drive.store(self.folder, "test.jpg", image.getvalue())
         seq = take_version(principals_for(self.owner), source)
-        frappe.get_doc({"doctype": "Photo Metadata", "file": source, "taken_on": "2021-03-04 05:06:07"}).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "Photo Metadata", "file": source, "taken_on": "2021-03-04 05:06:07",
+                        "place": "Example Town", "things": "Food, Beach"}).insert(ignore_permissions=True)
         drive.set_favourite(source, True)
         album = albums.create_album("Fixture", [source])
         upload = drive.store(drive.ensure_folder(self.folder, "Fixture uploads"), "upload.jpg", image.getvalue())
@@ -392,6 +393,14 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertFalse(migration._sources(self.owner))
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
         self.assertIn((2021, 3), [(m.year, m.month) for m in photos.months(encrypted=1)])
+        from nacl.bindings import crypto_aead_xchacha20poly1305_ietf_decrypt as opened
+
+        ((name, _title, header, packet),) = vault.index()
+        packet = base64.b64decode(packet)
+        collection = SealedBox(secret).decrypt(base64.b64decode(header.split(".")[0]))
+        self.assertEqual(json.loads(opened(packet[24:], f"PHS1:index:{name}".encode(), packet[:24], collection)),
+                         {"place": "Example Town", "things": "Food, Beach"})
+        self.assertEqual(name, source)
         self.assertEqual([(row.name, row.checksum) for row in legacy.copies()], [(source, checksum)])
         self.assertEqual(legacy.retire({source: self.title, self.file: self.title}), 1)
         self.assertEqual(frappe.db.get_value(drive.NODE, self.file, "state"), "Trashed")

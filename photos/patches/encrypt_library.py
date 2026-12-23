@@ -346,11 +346,25 @@ def _owner_info(row, collection):
         return _b64(packet)
 
 
+def _owner_index(row, collection):
+    fields = ["place", "latitude", "longitude", "camera", "things"]
+    index = {key: value for key, value in (frappe.db.get_value("Photo Metadata", {"file": row.name}, fields, as_dict=True) or {}).items()
+             if value not in (None, "", 0)}
+    people = frappe.get_all("Photo Face", filters={"file": row.name, "not_a_face": 0, "person": ["is", "set"]}, pluck="person", distinct=True)
+    names = frappe.get_all("Photo Person", filters={"name": ["in", people or [""]], "owner": row.owner, "person_name": ["is", "set"]}, pluck="person_name")
+    if names:
+        index["people"] = sorted(set(names))
+    if index:
+        data = json.dumps(index, default=str, separators=(",", ":"), ensure_ascii=False).encode()
+        return _b64(_seal(collection, data, "index:" + row.name))
+
+
 def _replace(user, row, keys, collection, sealed):
     from photos.smart.faces import recompute
 
     secret = os.urandom(32)
     row.details = _owner_info(row, collection)
+    index = _owner_index(row, collection)
     if row.live_video:
         row.clip = _b64(_seal(secret, keys[row.live_video][1], "live:" + row.name))
     title, blob = _store(row, secret)
@@ -371,11 +385,11 @@ def _replace(user, row, keys, collection, sealed):
         recompute(person)
     frappe.db.delete("Photo Metadata", {"file": row.name})
     frappe.db.sql("""insert into `tabPhoto Metadata`
-        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, version_blobs, retired_blobs, live_video, live_of, edited_from, copied_blob)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (name, file, owner, creation, modified, modified_by, source, library_keys, file_grants, version_blobs, retired_blobs, live_video, live_of, edited_from, copied_blob, owner_index)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (row.name, row.name, user, frappe.utils.now(), frappe.utils.now(), user, "vault:" + blob.name,
          sealed + "." + _b64(wrapped), json.dumps(grants) if grants else None, history, json.dumps(old), row.live_video, row.live_of, row.edited_from,
-         frappe.db.get_value("File Blob", row.blob, "checksum") if row.copied_blob == row.blob else None))
+         frappe.db.get_value("File Blob", row.blob, "checksum") if row.copied_blob == row.blob else None, index))
     keys[row.name] = (blob.name, secret)
 
 

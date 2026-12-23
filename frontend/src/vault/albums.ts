@@ -83,6 +83,27 @@ export async function libraryWrap(master: VaultKey, node: string, header: string
   }
 }
 
+type IndexEntry = { place?: string; latitude?: number; longitude?: number; camera?: string; things?: string; people?: string[] }
+
+export async function readIndex(master: VaultKey, rows: [string, string, string, string][]) {
+  const s = await sodium()
+  const keys = new Map<string, Uint8Array>()
+  const entries: (IndexEntry & { name: string; title: string })[] = []
+  try {
+    for (const [name, title, header, packet] of rows) {
+      const sealed = header.split('.')[0]
+      if (!keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
+      const raw = open(s, keys.get(sealed)!, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
+      entries.push({ ...JSON.parse(new TextDecoder().decode(raw)), name, title })
+      raw.fill(0)
+    }
+    if (currentKey() !== master) throw new Error()
+    return entries
+  } finally {
+    for (const key of keys.values()) key.fill(0)
+  }
+}
+
 export async function ownerDetails(master: VaultKey, node: string, header: string, packet: string) {
   const s = await sodium()
   const key = await unseal(master, header.split('.')[0])
