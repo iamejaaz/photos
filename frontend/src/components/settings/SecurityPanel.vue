@@ -15,6 +15,19 @@
       <Button v-if="canAdd" :disabled="busy" @click="addPasskey">{{ __('Create a passkey') }}</Button>
       <p>{{ __('Link another signed-in device without sharing your recovery code.') }}</p>
       <Button :disabled="busy" @click="show('link')">{{ __('Link a device') }}</Button>
+      <Button v-if="!changing" :disabled="busy" @click="changing = true">
+        {{ hasPassword ? __('Change Photos password') : __('Set a Photos password') }}
+      </Button>
+      <form v-else class="flex w-full max-w-sm flex-col gap-2" @submit.prevent="changePhotosPassword">
+        <p>{{ __('Choose a Photos password of at least 12 characters. Your other devices will ask for it or for your passkey once.') }}</p>
+        <Password v-model="newPassword" autocomplete="off" :aria-label="__('New Photos password')" :placeholder="__('New Photos password')" />
+        <Password v-model="newPasswordAgain" autocomplete="off" :aria-label="__('Type it again')" :placeholder="__('Type it again')" />
+        <ErrorMessage :message="passwordError" />
+        <div class="flex gap-2">
+          <Button type="submit" variant="solid" :loading="busy" :disabled="!newPassword">{{ __('Save password') }}</Button>
+          <Button type="button" :disabled="busy" @click="cancelChange">{{ __('Cancel') }}</Button>
+        </div>
+      </form>
       <p v-if="!saved">{{ __('Keep a recovery code somewhere safe. If you lose all your devices, Photos cannot restore your encrypted files without it.') }}</p>
       <Button :disabled="busy" @click="show('recovery')">{{ __('Show recovery code') }}</Button>
       <template v-if="code">
@@ -53,17 +66,17 @@
 </template>
 
 <script setup lang="ts">
-import { createLink, recoveryCode } from '../../vault/crypto'
+import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
 import { ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
-import { Button, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
+import { Button, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
-import { vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
-import { trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
+import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
+import { forgetDevice, remember, trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
 import { deviceId, lastActive, listDevices, renameDevice, type Device } from '../../vault/approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -163,6 +176,49 @@ async function addPasskey() {
   }
 }
 
+const changing = ref(false)
+const hasPassword = ref(true)
+const newPassword = ref('')
+const newPasswordAgain = ref('')
+const passwordError = ref('')
+function cancelChange() {
+  changing.value = false
+  newPassword.value = newPasswordAgain.value = passwordError.value = ''
+}
+
+async function changePhotosPassword() {
+  const user = getSessionUser()
+  if (!user || busy.value || !unlocked.value) return
+  if (newPassword.value.trim().length < 12) return (passwordError.value = __('Use at least 12 characters.'))
+  if (newPassword.value !== newPasswordAgain.value) return (passwordError.value = __('The two passwords are not the same.'))
+  busy.value = true
+  passwordError.value = ''
+  hide()
+  try {
+    const key = currentKey()
+    const previous = activeEnvelope()
+    const envelope = await changePassword(key, previous, newPassword.value)
+    if (key !== currentKey() || previous !== activeEnvelope()) return
+    await privateCall('photos.api.vault.rewrap', { user, previous, envelope, keep_passkey: true })
+    const site = siteOrigin()
+    const bound = await trustScope(site, user, envelope)
+    await forgetDevice(site)
+    activate(key, user, envelope)
+    scope = bound
+    await remember(site, bound, key, () => unlocked.value && getSessionUser() === user).catch(() =>
+      toast.warning(__('Could not remember this device. It will ask for your new password next time.')),
+    )
+    if (native) await provisionBackup()
+    hasPassword.value = true
+    cancelChange()
+    toast.success(__('Photos password saved'))
+  } catch {
+    passwordError.value = __('Could not save your Photos password. Check your connection and try again.')
+  } finally {
+    busy.value = false
+  }
+}
+
 async function copy() {
   try {
     await navigator.clipboard.writeText(code.value)
@@ -218,7 +274,8 @@ watch(unlocked, async (open) => {
       const account = await vaultStatus()
       if (scope !== bound) return
       canAdd.value = account.envelope === envelope && !usedPasskey(user)
-    }
+      hasPassword.value = Boolean(account.password)
+    } else hasPassword.value = Boolean((await vaultStatus()).password)
     if (!native) return
     const status = await trustStatus(scope)
     enabled.value = status.saved && status.biometric
