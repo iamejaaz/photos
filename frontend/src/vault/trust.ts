@@ -33,7 +33,7 @@ export function confirmForget(site = siteOrigin()) {
   try {
     if (!hasDeviceKey(site)) return true
   } catch { /* Show the warning if storage is unavailable. */ }
-  return window.confirm(__('This device will forget your Photos password. Before continuing, save your recovery code in Settings → Security or link another device. Continue?'))
+  return window.confirm(__('Lock photos on this device? You will need your passkey, your Photos password or another device to open them again.'))
 }
 
 const store = createStore('photos-trust', 'keys')
