@@ -20,6 +20,7 @@
       <template v-if="code">
         <p>{{ code.startsWith('link-') ? __('Use once within five minutes. Only enter this on your own device.') : __('Save privately. Anyone with this code can unlock your library.') }}</p>
         <code class="select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
+        <Button v-if="code.startsWith('link-')" @click="copy">{{ __('Copy code') }}</Button>
         <template v-if="!code.startsWith('link-')">
           <Button @click="save">{{ native ? __('Save privately…') : __('Download recovery code') }}</Button>
           <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
@@ -159,6 +160,15 @@ async function addPasskey() {
     toast.error(__('Could not add a passkey. Your current unlock method still works.'))
   } finally {
     busy.value = false
+  }
+}
+
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(code.value)
+    toast.success(__('Code copied'))
+  } catch {
+    toast.error(__('Could not copy. Select the code and copy it.'))
   }
 }
 
