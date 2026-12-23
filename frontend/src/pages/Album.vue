@@ -77,7 +77,7 @@
         <template v-if="!phone">{{ __('Share') }}</template>
       </Button>
       <Button
-        v-if="album && !album.encrypted && !single"
+        v-if="album && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Activity')"
@@ -173,7 +173,7 @@
       </PhotoGrid>
     </div>
     <ActivityPanel
-      v-if="showActivity && !album.encrypted"
+      v-if="showActivity"
       class="sticky top-0 h-[calc(100vh-3rem)]"
       :album="album.name"
       :can-moderate="Boolean(album.access?.owner)"
@@ -538,14 +538,14 @@ const visitorDownload = computed(
     !phone.value &&
     !native &&
     !single.value &&
-    Boolean(album.value?.count && !album.value.encrypted && album.value.access?.download),
+    Boolean(album.value?.count && album.value.access?.download),
 )
 const menu = computed(() => {
   const access = album.value?.access
   if (!access) return []
   const items: SheetOption[] = []
   if (phone.value && !single.value) {
-    if (!album.value?.encrypted) items.push({
+    items.push({
       label: __('Activity'),
       icon: LucideMessageCircle,
       onClick: () => (showActivity.value = true),
@@ -553,7 +553,7 @@ const menu = computed(() => {
     if (handle.feed.rows.length)
       items.push({ label: __('Slideshow'), icon: LucidePlay, onClick: slideshow })
   }
-  if (album.value?.count && !album.value.encrypted && access.download && !visitorDownload.value)
+  if (album.value?.count && access.download && !visitorDownload.value)
     items.push({
       label: native ? __('Save album to phone') : __('Download album'),
       icon: LucideDownload,
@@ -582,7 +582,14 @@ const menu = computed(() => {
 })
 
 async function downloadAll() {
-  if (!album.value || album.value.encrypted) return
+  if (!album.value) return
+  if (album.value.encrypted) {
+    for (let seen = -1; handle.feed.hasNext && seen < handle.feed.rows.length; ) {
+      seen = handle.feed.rows.length
+      await handle.loadMore()
+    }
+    return download(handle.feed.rows)
+  }
   if (!import.meta.env.VITE_NATIVE) return startExport(() => exportAlbum(props.album))
   const files = await getAlbumFiles(props.album)
   download(files.map((name) => ({ name, album: props.album }) as Photo))
