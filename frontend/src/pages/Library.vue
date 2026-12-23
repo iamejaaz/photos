@@ -41,8 +41,8 @@
         >
           <div class="aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
-              v-if="album.cover"
-              :src="thumbnailUrl(album.cover, album.name)"
+              v-if="album.cover_thumb || (album.cover && !album.encrypted)"
+              :src="album.cover_thumb ?? thumbnailUrl(album.cover!, album.name)"
               class="size-full object-cover"
               alt=""
             />
