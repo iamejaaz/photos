@@ -3,12 +3,15 @@ from urllib.parse import parse_qs, urlparse
 import frappe
 from frappe.apps import get_default_path
 
+HOME_PAGE = "photos.utils.branding.home_page"
 AUTHORIZE_PATH = "/api/method/frappe.integrations.oauth2.authorize"
 
 
 def home_page(user: str) -> str | None:
     if get_default_path() == "/photos":
         return "photos"
+    others = [method for method in frappe.get_hooks("get_website_user_home_page") if method != HOME_PAGE]
+    return frappe.get_attr(others[-1])(user) if others else None
 
 
 def brand_login_page(context):
