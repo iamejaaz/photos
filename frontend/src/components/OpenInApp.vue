@@ -1,6 +1,6 @@
 <template>
   <div
-    v-if="show && !route.hash"
+    v-if="show && !route.hash && !(upload.open && upload.items.length)"
     class="fixed inset-x-3 bottom-24 z-30 flex items-center gap-3 rounded-8 bg-surface-base p-3 shadow-xl ring-1 ring-black/5"
     role="note"
   >
@@ -21,6 +21,7 @@ import LucideX from '~icons/lucide/x'
 
 import { readString, writeString } from '@/utils/localStorage'
 import photosLogo from '../assets/photos.svg'
+import { upload } from '../data/uploads'
 
 const KEY = 'photos-open-in-app'
 const route = useRoute()
