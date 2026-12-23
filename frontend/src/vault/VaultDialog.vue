@@ -11,11 +11,17 @@
         <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
           <template v-if="approval.state === 'number'">
             <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.number }}</p>
-            <p>{{ __('Tap Allow on your other device if it shows this number.') }}</p>
+            <p>
+              {{
+                approval.by
+                  ? __('Tap Allow on {0} if it shows this number.', [approval.by])
+                  : __('Tap Allow on your other device if it shows this number.')
+              }}
+            </p>
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
-            <p>{{ __('Open Photos on a device where your photos are already open. It will ask you to allow this one.') }}</p>
+            <p>{{ __('Open Photos on a device where you are already logged in. It will ask you to allow this one.') }}</p>
             <p v-if="approval.devices.length" class="text-ink-gray-5">{{ lastOpen }}</p>
           </template>
           <template v-else>
@@ -30,10 +36,10 @@
           {{ __('Unlock with biometrics') }}
         </Button>
         <template v-if="showField">
-          <div v-if="noPassword" class="flex flex-col gap-1 text-base text-ink-gray-6">
-            <p class="font-medium text-ink-gray-8">{{ offerPasskey ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
+          <div v-if="noPassword || linking" class="flex flex-col gap-1 text-base text-ink-gray-6">
+            <p class="font-medium text-ink-gray-8">{{ offerPasskey && !linking ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
             <ol class="list-decimal pl-5">
-              <li>{{ __('Open Photos on a device where your photos are already open.') }}</li>
+              <li>{{ __('Open Photos on a device where you are already logged in.') }}</li>
               <li>{{ __('Go to Settings, then Security, and tap Link a device.') }}</li>
               <li>{{ __('Type the code it shows here.') }}</li>
             </ol>
@@ -46,6 +52,15 @@
             :aria-label="fieldLabel"
             :placeholder="fieldLabel"
           />
+          <Password
+            v-if="creating || resetting"
+            v-model="again"
+            size="md"
+            class="w-full"
+            autocomplete="off"
+            :aria-label="__('Type it again')"
+            :placeholder="__('Type it again')"
+          />
           <ErrorMessage :message="error" />
           <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
             {{ creating || resetting ? __('Save password') : __('Unlock') }}
@@ -55,8 +70,11 @@
           <ErrorMessage :message="error" />
           <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
         </template>
-        <Button v-if="!creating && !resetting && !noPassword" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
+        <Button v-if="!creating && !resetting && !noPassword && !linking" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
           {{ recovering ? __('Use password') : __('Use recovery code') }}
+        </Button>
+        <Button v-if="!creating && !resetting && !noPassword && !recovering" type="button" variant="ghost" :disabled="busy" @click="linking = !linking; secret = ''; error = ''">
+          {{ linking ? __('Use password') : __('Use a code from another device') }}
         </Button>
       </form>
     </div>
@@ -66,6 +84,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Button, Dialog, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
 import { useBackClose } from '../composables/useBackClose'
+import { openSettings } from '../data/dialogs'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
 import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
@@ -80,6 +99,8 @@ const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
 const account = ref<Awaited<ReturnType<typeof vaultStatus>>>()
 const secret = ref('')
+const again = ref('')
+const linking = ref(false)
 const creating = ref(false)
 const recovering = ref(false)
 const resetting = ref(false)
@@ -94,18 +115,24 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; number?: number; devices: Device[] }>({ state: 'off', devices: [] })
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; number?: number; by?: string; devices: Device[] }>({ state: 'off', devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
 const lastOpen = computed(() => {
   const [device] = approval.value.devices
   return device.ago < 600
-    ? __('Your photos are open on {0}.', [device.name])
+    ? __('You are logged in on {0}.', [device.name])
     : __('Your photos were last open on {0}, {1}.', [device.name, lastActive(device.ago)])
 })
 const showField = computed(() =>
   creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
-  noPassword.value ? __('Device code or recovery code') : recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
+  noPassword.value
+    ? __('Device code or recovery code')
+    : linking.value
+      ? __('Device code')
+      : recovering.value && !resetting.value
+        ? __('Recovery code')
+        : __('Photos password'))
 const title = computed(() =>
   loading.value ? __('Photos')
     : !account.value ? __("Couldn't open your photos")
@@ -117,10 +144,10 @@ const hint = computed(() => {
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
   if (noPassword.value)
     return !approving.value
-      ? __('This device needs a code from a device where your photos are already open.')
+      ? __('This device needs a code from a device where you are already logged in.')
       : offerPasskey.value
         ? __('Approve this device from another one, or use your passkey.')
-        : __('Approve this device from one where your photos are already open.')
+        : __('Approve this device from one where you are already logged in.')
   if (!creating.value)
     return approving.value
       ? __('Allow this device from another one, or type your Photos password.')
@@ -129,7 +156,7 @@ const hint = computed(() => {
   return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })
 const focusField = () => nextTick(() => document.querySelector<HTMLInputElement>('.vault-field input')?.focus())
-watch([loading, recovering, resetting, typing], focusField)
+watch([loading, recovering, resetting, typing, linking], focusField)
 let scope = ''
 let disposed = false
 const current = () => !disposed && site === siteOrigin() && account.value?.user === getSessionUser()
@@ -252,6 +279,10 @@ async function submit() {
     error.value = __('Use at least 12 characters.')
     return
   }
+  if ((creating.value || resetting.value) && input !== again.value) {
+    error.value = __('The two passwords are not the same.')
+    return
+  }
   busy.value = true
   error.value = ''
   const saving = creating.value || resetting.value
@@ -259,6 +290,11 @@ async function submit() {
     secret.value = ''
     if (creating.value) {
       await setup(input)
+      again.value = ''
+      toast.success(__('Photos password saved. Keep a recovery code too, in case you forget it.'), {
+        duration: 10000,
+        action: { label: __('Get code'), onClick: () => openSettings('security') },
+      })
       return
     }
     if (!status.envelope) return
@@ -270,6 +306,7 @@ async function submit() {
       account.value = { ...status, envelope }
       scope = await trustScope(site, status.user, envelope)
       const key = recovered
+      again.value = ''
       recovered = undefined
       resetting.value = recovering.value = false
       await ready(key, true)

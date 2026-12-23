@@ -46,10 +46,12 @@ def _seen(user, device, name):
         frappe.throw("Invalid device")
     devices = _devices(user)
     now = frappe.utils.now_datetime()
-    last = devices.get(device, {}).get("seen")
-    if last and frappe.utils.time_diff_in_seconds(now, last) < LIFETIME:
+    known = devices.get(device, {})
+    last = known.get("seen")
+    name = (name or "")[:60]
+    if last and known.get("name") == name and frappe.utils.time_diff_in_seconds(now, last) < LIFETIME:
         return
-    devices[device] = {"name": (name or "")[:60], "seen": str(now)}
+    devices[device] = {"name": name, "seen": str(now), "first": known.get("first") or last or str(now)}
     recent = sorted(devices.items(), key=lambda item: item[1]["seen"], reverse=True)[:20]
     frappe.db.set_value("Photo Vault", {"user": user}, "devices", json.dumps(dict(recent)), update_modified=False)
 
@@ -59,7 +61,12 @@ def devices(user: str):
     _slot(user)
     now = frappe.utils.now_datetime()
     return [
-        {"device": device, "name": row["name"], "ago": max(0, int(frappe.utils.time_diff_in_seconds(now, row["seen"])))}
+        {
+            "device": device,
+            "name": row["name"],
+            "first": row.get("first"),
+            "ago": max(0, int(frappe.utils.time_diff_in_seconds(now, row["seen"]))),
+        }
         for device, row in _devices(user).items()
     ]
 
@@ -87,11 +94,11 @@ def pending(user: str, device: str, name: str):
 
 @frappe.whitelist(methods=["POST"])
 def poll(user: str, request: str):
-    return {part: _read(_stage(user, request, part)) for part in ("key", "answer")}
+    return {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by")}
 
 
 @frappe.whitelist(methods=["POST"])
-def send(user: str, request: str, part: str, packet: str):
+def send(user: str, request: str, part: str, packet: str, device: str = ""):
     if part not in SIZES:
         frappe.throw("Invalid device request")
     if not (part == "answer" and packet == "denied"):
@@ -99,4 +106,9 @@ def send(user: str, request: str, part: str, packet: str):
     record = _read(_slot(user))
     if not record or json.loads(record)["id"] != request:
         return False
-    return bool(frappe.cache.set(_stage(user, request, part), packet, nx=True, ex=LIFETIME))
+    won = bool(frappe.cache.set(_stage(user, request, part), packet, nx=True, ex=LIFETIME))
+    if won and part == "key":
+        name = _devices(user).get(device, {}).get("name")
+        if name:
+            frappe.cache.set(_stage(user, request, "by"), name.encode().hex(), ex=LIFETIME)
+    return won

@@ -244,7 +244,7 @@ def create(envelope: str, user: str, passkey: str | None = None, password: bool 
 
 
 @frappe.whitelist(methods=["POST"])
-def rewrap(user: str, previous: str, envelope: str):
+def rewrap(user: str, previous: str, envelope: str, keep_passkey: bool = False):
     if user != _user() or len(envelope) > 512 or not _valid(envelope):
         raise frappe.PermissionError
     row = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "envelope"], as_dict=True, for_update=True)
@@ -253,7 +253,10 @@ def rewrap(user: str, previous: str, envelope: str):
     if json.loads(row.envelope)["recovery"] != json.loads(envelope)["recovery"]:
         raise frappe.PermissionError
     if row.envelope != envelope:
-        frappe.db.set_value("Photo Vault", row.name, {"envelope": envelope, "passkey": None, "has_password": 1})
+        values = {"envelope": envelope, "has_password": 1}
+        if not keep_passkey:
+            values["passkey"] = None
+        frappe.db.set_value("Photo Vault", row.name, values)
     return True
 
 

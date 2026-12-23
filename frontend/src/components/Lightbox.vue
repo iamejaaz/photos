@@ -182,6 +182,12 @@
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
                   <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span
+                    v-if="photo.encrypted && photo.download === 0 && !broken"
+                    class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"
+                  >
+                    {{ __('Preview only. The owner turned off downloads.') }}
+                  </span>
                   <img
                     v-if="!loaded || broken || (photo.encrypted && photo.download === 0)"
                     :src="
@@ -342,6 +348,9 @@
             <span class="text-lg font-medium">{{ __('Info') }}</span>
           </div>
           <div v-if="details" class="flex flex-col gap-5 px-5 pb-8 text-base max-sm:pb-4">
+            <p v-if="photo.encrypted && photo.write" class="text-sm text-ink-gray-5">
+              {{ __('Captions, dates and places cannot be changed for encrypted photos yet. Edit saves a new copy.') }}
+            </p>
             <Textarea
               v-if="canWriteMetadata"
               v-model="caption"
@@ -597,7 +606,7 @@ import LucideX from '~icons/lucide/x'
 
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
-import { enrolled } from '../vault/session'
+import { enrolled, unlocked } from '../vault/session'
 import { prepareLive, prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
@@ -638,7 +647,12 @@ const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
 const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
 const canWriteMetadata = computed(() => photo.value?.write && !photo.value.encrypted)
-const canEdit = computed(() => canWriteMetadata.value && (!isVideo(photo.value!) || enrolled.value === false))
+const canEdit = computed(() => {
+  const current = photo.value
+  if (!current?.write) return false
+  if (current.encrypted) return !isVideo(current) && unlocked.value && current.download !== 0
+  return !isVideo(current) || enrolled.value === false
+})
 const loaded = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
@@ -681,7 +695,12 @@ const moreActions = computed(() => {
         onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
       })
     if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
-  }
+  } else if (photo.value?.mine && albumActions.value?.album === albumName.value)
+    items.push({
+      label: __('Remove from album'),
+      icon: LucideImageMinus,
+      onClick: () => photo.value && albumActions.value?.remove([photo.value.name]),
+    })
   return items
 })
 const livePlaying = ref(false)

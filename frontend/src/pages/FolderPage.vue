@@ -33,8 +33,12 @@
   <PhotoGrid
     :handle="handle"
     :empty-icon="LucideFolder"
-    :empty-title="__('No photos in this folder')"
-    :empty-text="__('Add photos to this folder in Drive and they show up here.')"
+    :empty-title="library ? __('Nothing to show here') : __('No photos in this folder')"
+    :empty-text="
+      library
+        ? __('Encrypted photos are not part of a shared library. Ask the owner to share an album with you.')
+        : __('Add photos to this folder in Drive and they show up here.')
+    "
   />
   <Dialog
     v-model:open="leaving"

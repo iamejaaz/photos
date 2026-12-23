@@ -2,7 +2,8 @@ import { toast } from 'frappe-ui'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
-import { saveOriginal } from '../vault/media'
+import { originalFile, saveOriginal } from '../vault/media'
+import { ZIP_LIMIT, zipFiles } from '../zip'
 import { downloadUrl } from '../resources/media'
 import { setHidden } from '../resources/hidden'
 import { undoMerge } from '../resources/people'
@@ -175,16 +176,45 @@ export async function hide(names: string[], value = true) {
     names,
     (count) =>
       tip
-        ? __('Hidden. To see it again, open Hidden and unlock it with your password or a code we email you.')
+        ? __('Hidden. To see it again, open Hidden and unlock it with the password you sign in with or a code we email you.')
         : (value ? hiddenLabel : backLabel)(count),
     (all) => setHidden(all, !value),
     value ? backLabel : hiddenLabel,
   )
 }
 export const downloadLabel = () => (import.meta.env.VITE_NATIVE ? __('Save to phone') : __('Download'))
-export const download = async (photos: Photo[]): Promise<void> => {
+async function saveZip(files: { name: string; blob: Blob }[], name: string) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(await zipFiles(files))
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+}
+
+async function downloadZip(photos: Photo[], title: string) {
+  toast.info(__('Preparing {0} items. Keep this tab open.', [photos.length]))
+  let files: { name: string; blob: Blob }[] = []
+  let size = 0
+  let part = 0
+  for (const photo of photos) {
+    const file = await originalFile(photo)
+    if (files.length && (size + file.blob.size > ZIP_LIMIT || files.length >= 60000)) {
+      await saveZip(files, `${title} ${++part}.zip`)
+      files = []
+      size = 0
+    }
+    files.push(file)
+    size += file.blob.size
+  }
+  await saveZip(files, part ? `${title} ${part + 1}.zip` : `${title}.zip`)
+  toast.success(__('{0} items saved as a zip file', [photos.length]))
+}
+
+export const download = async (photos: Photo[], title = __('Photos')): Promise<void> => {
   if (photos.some(photo => photo.encrypted)) {
     try {
+      if (!import.meta.env.VITE_NATIVE && photos.length > 1 && photos.every((photo) => photo.encrypted))
+        return await downloadZip(photos, title)
       for (const photo of photos) {
         if (photo.encrypted) await saveOriginal(photo)
         else await download([photo])

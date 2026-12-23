@@ -339,7 +339,7 @@ async function recipientPacket(key: VaultKey, principal: string, required = true
   const s = await sodium()
   const recipient = await call<string>('lookup', { user: principal })
   if (!recipient && !required) return ''
-  if (!recipient) throw new Error(__('This person has not set up Photos yet. Ask them to open Photos once, then share again.'))
+  if (!recipient) throw new Error(__('This person has not set up Photos yet. Ask them to open Photos and create a passkey or password, then share again.'))
   return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
 }
 

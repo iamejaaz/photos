@@ -173,8 +173,8 @@ import {
 import { activeFeed } from '../data/feed'
 import { lightbox } from '../data/viewer'
 import { openSettings, loadSettings, shortcutsHelp } from '../data/dialogs'
-import { loadAlbums } from '../data/albums'
-import { notifyUploaded, uploadPhotos } from '../data/uploads'
+import { albums, loadAlbums, sharedAlbums } from '../data/albums'
+import { notifyUploaded, uploadPhotos, uploadToAlbum } from '../data/uploads'
 import { updateMovie } from '../data/movies'
 
 setupTheme()
@@ -330,7 +330,13 @@ watch(
 )
 
 const albumDrop = computed(() => route.name === 'photos-album')
-const allowDrop = () => loggedIn.value && isDesktop.value && (!albumDrop.value || enrolled.value === false)
+const dropAlbum = () => {
+  const name = String(route.params.album)
+  const album = albums.value.find((row) => row.name === name) ?? sharedAlbums.value.find((row) => row.name === name)
+  return album?.encrypted && (album.access?.upload || album.access?.owner || albums.value.includes(album)) ? album : undefined
+}
+const allowDrop = () =>
+  loggedIn.value && isDesktop.value && (!albumDrop.value || enrolled.value === false || Boolean(dropAlbum()))
 const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
 
 useEventListener(window, 'dragover', (event: DragEvent) => {
@@ -350,6 +356,7 @@ function onDrop(event: DragEvent) {
   const files = [...(event.dataTransfer?.files ?? [])]
   if (!files.length) return
   const album = route.name === 'photos-album' ? String(route.params.album) : undefined
+  if (album && enrolled.value !== false) return void uploadToAlbum(files, album)
   uploadPhotos(files, album)
 }
 

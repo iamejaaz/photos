@@ -246,6 +246,12 @@ export async function prepareLive(name: string, album?: string) {
   if (clip) return entry.motion ??= URL.createObjectURL(clip)
 }
 
+export async function originalFile(photo: Photo) {
+  const entries = photo.album ? shared : personal
+  const url = await prepareOriginal(photo.name, photo.album)
+  return { name: entries.get(photo.name)!.meta!.name, blob: await (await fetch(url)).blob() }
+}
+
 export async function saveOriginal(photo: Photo) {
   const entries = photo.album ? shared : personal
   const url = await prepareOriginal(photo.name, photo.album)

@@ -14,7 +14,11 @@
     </div>
     <div class="text-lg font-medium text-ink-gray-8">{{ __('No duplicates found') }}</div>
     <div class="max-w-sm text-base text-ink-gray-5">
-      {{ __('Photos you uploaded more than once, or resized copies, show up here.') }}
+      {{
+        enrolled
+          ? __('A photo you already have is skipped when you upload it again. Resized copies are found only among photos that are not encrypted.')
+          : __('Photos you uploaded more than once, or resized copies, show up here.')
+      }}
     </div>
   </div>
   <div v-else class="flex flex-col gap-6 p-3 sm:p-5">
@@ -76,6 +80,7 @@ import { thumbnailUrl } from '../resources/media'
 import { trashNodes } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
+import { enrolled } from '../vault/session'
 
 interface Row {
   name: string

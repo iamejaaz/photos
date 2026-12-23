@@ -609,7 +609,7 @@ async function downloadAll() {
       seen = handle.feed.rows.length
       await handle.loadMore()
     }
-    return download(handle.feed.rows)
+    return download(handle.feed.rows, album.value.title)
   }
   if (!import.meta.env.VITE_NATIVE) return startExport(() => exportAlbum(props.album))
   const files = await getAlbumFiles(props.album)
@@ -758,6 +758,9 @@ async function leave() {
 }
 
 async function removeItems(files: string[]) {
+  const foreign =
+    Boolean(album.value?.encrypted) &&
+    handle.feed.rows.some((row) => files.includes(row.name) && !row.write)
   try {
     await removeFromAlbum(props.album, files)
   } catch (error) {
@@ -765,10 +768,12 @@ async function removeItems(files: string[]) {
   }
   handle.remove(files)
   clearSelection()
-  toast.success(files.length === 1 ? __('Removed from album') : __('{0} items removed from album', [files.length]), {
-    duration: 8000,
-    action: { label: __('Undo'), onClick: () => putBack(files) },
-  })
+  if (foreign) toast.success(__('Removed from album. Only the person who added it can add it back.'))
+  else
+    toast.success(files.length === 1 ? __('Removed from album') : __('{0} items removed from album', [files.length]), {
+      duration: 8000,
+      action: { label: __('Undo'), onClick: () => putBack(files) },
+    })
   refresh()
 }
 

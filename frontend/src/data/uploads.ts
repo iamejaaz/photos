@@ -100,6 +100,19 @@ export async function savePersonalCopy(file: File) {
   if (await requestUnlock()) return uploadFile(file, await getUploadFolder(), () => {})
 }
 
+export async function uploadToAlbum(files: File[], album: string) {
+  const names = await uploadPhotos(files)
+  if (!names.length) return 0
+  try {
+    await addToAlbum(album, names, true)
+  } catch {
+    toast.error(__('Uploaded to your photos, but could not add to the album. Add them from Add photos.'))
+    return 0
+  }
+  notifyUploaded(true, names)
+  return names.length
+}
+
 export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
   if (album) {
     if (enrolled.value !== false) {
