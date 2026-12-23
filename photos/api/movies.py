@@ -1,9 +1,9 @@
-import json
 
 import frappe
 from frappe.rate_limiter import rate_limit
 
 from photos.utils.movies import MAX_PHOTOS
+from photos.utils import names
 
 
 @frappe.whitelist(methods=["POST"])
@@ -13,7 +13,7 @@ def create_movie(
 ):
     from photos.api.albums import can_read, can_take
 
-    files = json.loads(files) if isinstance(files, str) else files
+    files = names(files)
     seconds = min(8.0, max(1.5, float(seconds)))
     photos = []
     for name in files:

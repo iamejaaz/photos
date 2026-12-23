@@ -16,6 +16,7 @@ from photos.api.photos import ACTIVE, PAGE_SIZE, Hidden, media_base, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
+from photos.utils import names
 
 ALBUM = "Photo Album"
 Album = frappe.qb.DocType(ALBUM)
@@ -378,7 +379,7 @@ def set_auto_people(album: str, people: list[str] | str):
 
     _require(album, "owner")
     _plain_album(album)
-    people = _as_list(people) or []
+    people = names(people) or []
     owner = frappe.db.get_value(ALBUM, album, "owner")
     own = set(frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"))
     people = [person for person in people if person in own]
@@ -395,7 +396,7 @@ def share_links():
 
 @frappe.whitelist(methods=["POST"])
 def create_share_link(files: list[str] | str):
-    files = _as_list(files)
+    files = names(files)
     if not files:
         frappe.throw("Pick at least one photo.")
     for file in files:
@@ -720,7 +721,7 @@ def album_candidates(start: int = 0, limit: int | None = None, encrypted: int = 
 def add_to_album(album: str, files: list[str] | str):
     _require(album, "write")
     _plain_album(album)
-    files = _as_list(files)
+    files = names(files)
     if files:
         # Apply the same visibility rules as album_photos before inserting any item.
         eligible = (
@@ -752,13 +753,9 @@ def add_to_album(album: str, files: list[str] | str):
 @frappe.whitelist(methods=["POST"])
 def remove_from_album(album: str, files: list[str] | str):
     _require(album, "write")
-    files = _as_list(files)
+    files = names(files)
     frappe.db.delete("Photo Album Item", {"album": album, "file": ["in", files]})
     frappe.db.delete("Photo Album Activity", {"album": album, "file": ["in", files]})
-
-
-def _as_list(value):
-    return json.loads(value) if isinstance(value, str) else value
 
 
 @frappe.whitelist(allow_guest=True)

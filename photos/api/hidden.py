@@ -1,5 +1,4 @@
 import hashlib
-import json
 import secrets
 
 import frappe
@@ -8,6 +7,7 @@ from frappe.utils.password import check_password, has_password
 
 from photos.api.photos import media_query, page
 from photos.utils.permissions import can_access
+from photos.utils import names
 
 UNLOCK_SECONDS = 10 * 60
 CODE_SECONDS = 10 * 60
@@ -17,7 +17,7 @@ UNDO_SECONDS = 60
 
 @frappe.whitelist(methods=["POST"])
 def set_hidden(files: list[str] | str, hidden: bool = True):
-    files = json.loads(files) if isinstance(files, str) else files
+    files = names(files)
     hidden = frappe.parse_json(hidden) if isinstance(hidden, str) else hidden
     user = frappe.session.user
     if hidden:

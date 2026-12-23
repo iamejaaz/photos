@@ -7,6 +7,7 @@ from frappe.rate_limiter import rate_limit
 from frappe.utils import format_datetime, now_datetime
 
 from photos.api.albums import album_access, can_read, visible_files
+from photos.utils import names
 
 QUICK_FILES = 200
 QUICK_BYTES = 500 * 1024 * 1024
@@ -16,7 +17,7 @@ QUICK_TIMEOUT = 20 * 60
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=30, seconds=60 * 60, user_based=True)
 def export_files(files: list[str] | str, album: str | None = None):
-    files = json.loads(files) if isinstance(files, str) else files
+    files = names(files)
     for name in files:
         if not can_read(name, album):
             frappe.throw("You don't have access to one of these photos.", frappe.PermissionError)
