@@ -70,9 +70,9 @@ def _preview(row, path):
         if not image or duration <= 0:
             raise ValueError("Missing video preview")
     else:
-        image = formats.open_image(path, row.title)
+        image = formats.open_image(path, row.title, 512 if row.width and row.height else None)
     with image:
-        width, height = image.size
+        width, height = (row.width, row.height) if row.width and row.height else image.size
         image.thumbnail((512, 512))
         thumb = BytesIO()
         image.convert("RGB").save(thumb, "JPEG", quality=80)
@@ -160,7 +160,7 @@ def _sources(user):
             .where(Node.owner == user).where((Container.name == library) | (Container.parent_node == library))
             .where(Container.state == "Active")
             .select(Node.name, Node.owner, Node.root, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
-                    Metadata.live_video, Metadata.live_of, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, Metadata.copied_blob, taken.as_("taken"))
+                    Metadata.live_video, Metadata.live_of, Metadata.width, Metadata.height, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, Metadata.edited_from, Metadata.copied_blob, taken.as_("taken"))
             .run(as_dict=True))
 
 
