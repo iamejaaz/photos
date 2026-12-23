@@ -174,7 +174,7 @@ async function resolveKey(album: string, hash: string, access: Access) {
   } else if (access.owner) {
     key = await ownerKey(currentKey(), access.epoch)
   } else {
-    if (!access.packet) throw new Error(__('Open the complete link from the album owner.'))
+    if (!access.packet) throw Object.assign(new Error(__('Open the complete link from the album owner.')), { incomplete: true })
     key = await unseal(currentKey(), access.packet)
   }
   return { album, key: requireKey(key), epoch: access.epoch }
