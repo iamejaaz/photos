@@ -217,9 +217,16 @@ async function run() {
   }
 }
 
+function plainError(error?: string) {
+  if (!error) return __('Upload failed. Try again.')
+  if (/could not be decoded|Invalid media/i.test(error)) return __('This file is damaged and cannot be read.')
+  if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __('No connection. Try again.')
+  return error
+}
+
 function fail(task: Task, error?: string) {
   task.item.status = 'failed'
-  task.item.error = error || __('Upload failed. Try again.')
+  task.item.error = plainError(error)
   upload.totalBytes -= task.file.size
   failedTasks.push(task)
 }
