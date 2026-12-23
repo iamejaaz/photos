@@ -112,7 +112,7 @@ def connected(nonce: str, handoff: str | None = None, error: str | None = None):
     key = CONNECT.format(nonce)
     attempt = frappe.cache.get_value(key)
     frappe.cache.delete_value(key)
-    if not attempt:
+    if not attempt or not (attempt.get("native") or frappe.session.user == attempt["user"]):
         return _back_to_app(None, "expired")
     outcome = error if error in ("cancelled", "failed") else "cancelled"
     if handoff and not error:
