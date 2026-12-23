@@ -65,6 +65,14 @@ def _from_app(request):
     return bool(request.headers.get(APP_HEADER))
 
 
+def drop_cookies(response=None, request=None):
+    scheme = (frappe.get_request_header("Authorization") or "").partition(" ")[0]
+    manager = getattr(frappe.local, "cookie_manager", None)
+    if manager and scheme.lower() == "bearer":
+        manager.cookies.clear()
+        manager.to_delete.clear()
+
+
 def from_app():
     from frappe.integrations.doctype.oauth_bearer_token.oauth_bearer_token import get_oauth_token_hash
 

@@ -42,6 +42,8 @@ before_request = [
     "photos.photos.doctype.photo_album.photo_album.open_album_node",
 ]
 
+after_request = ["photos.api.native.drop_cookies"]
+
 scheduler_events = {
     "cron": {"*/10 * * * *": ["photos.api.signups.notify_failed_emails"]},
     "hourly": ["photos.utils.cleanup.sweep_missing"],
