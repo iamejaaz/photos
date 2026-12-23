@@ -46,10 +46,12 @@ def _seen(user, device, name):
         frappe.throw("Invalid device")
     devices = _devices(user)
     now = frappe.utils.now_datetime()
-    last = devices.get(device, {}).get("seen")
-    if last and frappe.utils.time_diff_in_seconds(now, last) < LIFETIME:
+    known = devices.get(device, {})
+    last = known.get("seen")
+    name = (name or "")[:60]
+    if last and known.get("name") == name and frappe.utils.time_diff_in_seconds(now, last) < LIFETIME:
         return
-    devices[device] = {"name": (name or "")[:60], "seen": str(now)}
+    devices[device] = {"name": name, "seen": str(now), "first": known.get("first") or last or str(now)}
     recent = sorted(devices.items(), key=lambda item: item[1]["seen"], reverse=True)[:20]
     frappe.db.set_value("Photo Vault", {"user": user}, "devices", json.dumps(dict(recent)), update_modified=False)
 
@@ -59,7 +61,12 @@ def devices(user: str):
     _slot(user)
     now = frappe.utils.now_datetime()
     return [
-        {"device": device, "name": row["name"], "ago": max(0, int(frappe.utils.time_diff_in_seconds(now, row["seen"])))}
+        {
+            "device": device,
+            "name": row["name"],
+            "first": row.get("first"),
+            "ago": max(0, int(frappe.utils.time_diff_in_seconds(now, row["seen"]))),
+        }
         for device, row in _devices(user).items()
     ]
 

@@ -5,7 +5,7 @@ import { privateCall } from './transport'
 import { siteOrigin } from '../native/site'
 import { nativePlatform } from '../native/platform'
 
-export type Device = { device: string; name: string; ago: number }
+export type Device = { device: string; name: string; ago: number; first?: string | null }
 export type Request = { name: string; number: number; answer(allow: boolean): Promise<void> }
 type Sodium = Awaited<ReturnType<typeof sodium>>
 type Record = { id: string; name: string; commit: string; key: string | null; opening: string | null; answer: string | null }
@@ -42,7 +42,17 @@ export function deviceId() {
   return id
 }
 
+const nameSlot = () => 'photos.deviceName:' + siteOrigin()
+
+export async function renameDevice(user: string, name: string) {
+  if (name.trim()) localStorage.setItem(nameSlot(), name.trim().slice(0, 60))
+  else localStorage.removeItem(nameSlot())
+  await call('pending', { user, device: deviceId(), name: deviceName() })
+}
+
 export function deviceName() {
+  const custom = localStorage.getItem(nameSlot())
+  if (custom) return custom
   const agent = navigator.userAgent
   const platform = nativePlatform()
   if (platform !== 'web') return platform === 'android' ? 'Android phone' : /iPad/.test(agent) ? 'iPad' : 'iPhone'

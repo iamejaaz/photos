@@ -29,9 +29,21 @@
       <template v-if="devices.length">
         <p class="font-medium text-ink-gray-8">{{ __('Devices that opened your photos') }}</p>
         <ul class="flex w-full flex-col gap-1">
-          <li v-for="row in devices" :key="row.device" class="flex justify-between gap-3">
-            <span>{{ row.name }}</span>
-            <span class="text-ink-gray-5">{{ row.device === deviceId() ? __('this device') : lastActive(row.ago) }}</span>
+          <li v-for="row in devices" :key="row.device" class="flex items-center justify-between gap-3">
+            <form v-if="renaming && row.device === deviceId()" class="flex min-w-0 flex-1 gap-2" @submit.prevent="rename">
+              <TextInput v-model="newName" class="min-w-0 flex-1" :aria-label="__('Device name')" :placeholder="row.name" />
+              <Button type="submit" :loading="busy">{{ __('Save') }}</Button>
+            </form>
+            <span v-else class="min-w-0 truncate">
+              {{ row.name }}
+              <span v-if="row.first" class="text-ink-gray-5">{{ __('since {0}', [dayjs(row.first).format('D MMM YYYY')]) }}</span>
+            </span>
+            <span class="flex shrink-0 items-center gap-2 text-ink-gray-5">
+              {{ row.device === deviceId() ? __('this device') : lastActive(row.ago) }}
+              <Button v-if="row.device === deviceId() && !renaming" variant="ghost" @click="renaming = true; newName = row.name">
+                {{ __('Rename') }}
+              </Button>
+            </span>
           </li>
         </ul>
       </template>
@@ -43,19 +55,37 @@
 import { createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
 import { ref, watch, onBeforeUnmount } from 'vue'
-import { Button, SettingsHeader, SettingsBody, SettingsRow, Switch, toast } from 'frappe-ui'
+import dayjs from 'dayjs'
+import { Button, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
 import { vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
 import { trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
-import { deviceId, lastActive, listDevices, type Device } from '../../vault/approval'
+import { deviceId, lastActive, listDevices, renameDevice, type Device } from '../../vault/approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const code = ref('')
 const devices = ref<Device[]>([])
-watch(unlocked, (open) => open && listDevices(getSessionUser()).then((rows) => (devices.value = rows.sort((a, b) => a.ago - b.ago)), () => {}), { immediate: true })
+const loadDevices = () =>
+  unlocked.value && listDevices(getSessionUser()).then((rows) => (devices.value = rows.sort((a, b) => a.ago - b.ago)), () => {})
+watch(unlocked, loadDevices, { immediate: true })
+const refresh = setInterval(() => document.visibilityState === 'visible' && loadDevices(), 15000)
+const renaming = ref(false)
+const newName = ref('')
+async function rename() {
+  busy.value = true
+  try {
+    await renameDevice(getSessionUser(), newName.value)
+    await loadDevices()
+    renaming.value = false
+  } catch {
+    toast.error(__('Could not rename this device.'))
+  } finally {
+    busy.value = false
+  }
+}
 let epoch = 0
 let timer: ReturnType<typeof setTimeout>
 function hide() {
@@ -65,6 +95,7 @@ function hide() {
 }
 document.addEventListener('visibilitychange', hide)
 onBeforeUnmount(() => {
+  clearInterval(refresh)
   hide()
   document.removeEventListener('visibilitychange', hide)
 })
