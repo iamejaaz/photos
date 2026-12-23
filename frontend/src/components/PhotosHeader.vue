@@ -383,12 +383,13 @@ const selectionActions = computed<Action[]>(() => {
     const canDownload = props.album?.access?.download !== 0
     if (encrypted || props.album?.encrypted) {
       const actions: Action[] = canDownload ? [save] : []
-      if (props.album?.access?.owner)
-        actions.push(addToAlbum, {
-          label: __('Remove from album'),
-          icon: LucideImageMinus,
-          run: (names) => emit('remove-from-album', names),
-        })
+      const remove = {
+        label: __('Remove from album'),
+        icon: LucideImageMinus,
+        run: (names: string[]) => emit('remove-from-album', names),
+      }
+      if (props.album?.access?.owner) actions.push(addToAlbum, remove)
+      else if (selected().length === selection.size && selected().every((row) => row.mine)) actions.push(remove)
       return actions
     }
     const list: Action[] = loggedIn.value
@@ -422,7 +423,12 @@ const selectionActions = computed<Action[]>(() => {
           icon: LucideImageUp,
           run: ([name]) => emit('set-cover', name),
         })
-    }
+    } else if (loggedIn.value && selected().length === selection.size && selected().every((row) => row.mine))
+      list.push({
+        label: __('Remove from album'),
+        icon: LucideImageMinus,
+        run: (names) => emit('remove-from-album', names),
+      })
     return list
   }
   return [

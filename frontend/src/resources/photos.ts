@@ -29,6 +29,7 @@ export interface Photo {
   likes?: number
   liked?: boolean
   write?: number
+  mine?: number
   own?: number
   owner_full_name?: string | null
   owner_image?: string | null

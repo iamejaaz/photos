@@ -600,6 +600,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         fields=["file", "owner"],
     )
     for row in rows:
+        row["mine"] = int(user != "Guest" and row["added_by"] == user)
         row["added_by"] = frappe.utils.get_fullname(row["added_by"])
         row["likes"] = sum(1 for like in likes if like.file == row["name"])
         row["liked"] = any(like.file == row["name"] and like.owner == user for like in likes)
@@ -753,8 +754,13 @@ def add_to_album(album: str, files: list[str] | str):
 
 @frappe.whitelist(methods=["POST"])
 def remove_from_album(album: str, files: list[str] | str):
-    _require(album, "write")
     files = names(files)
+    if not album_access(album)["write"]:
+        _require(album, "read")
+        user = frappe.session.user
+        own = frappe.get_all("Photo Album Item", filters={"album": album, "file": ["in", files], "owner": user}, pluck="file")
+        if user == "Guest" or set(own) != set(files):
+            frappe.throw("You can only remove photos you added.", frappe.PermissionError)
     frappe.db.delete("Photo Album Item", {"album": album, "file": ["in", files]})
     frappe.db.delete("Photo Album Activity", {"album": album, "file": ["in", files]})
 
