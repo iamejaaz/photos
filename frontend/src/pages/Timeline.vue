@@ -10,11 +10,6 @@
       </Button>
     </template>
   </PhotosHeader>
-  <div v-if="unlocked && offerRecovery" class="mx-4 my-2 flex flex-wrap items-center gap-2 text-p-base">
-    <p class="flex-1">{{ __('This device unlocks Photos automatically. Save a recovery code in case you lose access.') }}</p>
-    <Button @click="openSettings('security')">{{ __('Review security') }}</Button>
-    <Button variant="ghost" @click="offerRecovery = false">{{ __('Dismiss') }}</Button>
-  </div>
   <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
     {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
   </p>
@@ -38,9 +33,8 @@
               )
         "
       >
-        <template v-if="!adding" #empty-action>
-          <Button v-if="locked" variant="solid" size="md" class="mt-2" @click="unlockBackup()">{{ __('Unlock photos') }}</Button>
-          <div v-else class="mt-2 flex flex-col items-center gap-3">
+        <template v-if="!adding && !locked" #empty-action>
+          <div class="mt-2 flex flex-col items-center gap-3">
             <div
               :class="
                 native
@@ -96,7 +90,7 @@ import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, offerRecovery, unlockBackup, unlocked, lock } from '../vault/session'
+import { enrolled, unlockBackup, unlocked, lock } from '../vault/session'
 
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
