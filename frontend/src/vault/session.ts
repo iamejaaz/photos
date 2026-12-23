@@ -22,7 +22,6 @@ export async function checkEnrollment() {
   }
 }
 
-export const offerRecovery = ref(false)
 export const visible = ref(false)
 export const unlocked = ref(false)
 export const backupFailed = ref(false)
@@ -46,7 +45,6 @@ export async function vaultStatus() {
 export function lock() {
   active?.key.fill(0)
   active = null
-  offerRecovery.value = false
   unlocked.value = false
   backupFailed.value = false
 }

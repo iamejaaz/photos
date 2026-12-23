@@ -1,6 +1,6 @@
 <template>
   <Dialog :open="true" :title="title" icon="lucide-lock" size="sm" @update:open="(value) => !value && closeVault()">
-    <div v-if="!unlocked" class="vault flex flex-col gap-3" @keydown.stop>
+    <div v-if="!unlocked" class="vault flex flex-col gap-3" @keydown="(event) => event.key !== 'Escape' && event.stopPropagation()">
       <div v-if="loading" class="flex justify-center py-6"><LoadingIndicator class="size-5 text-ink-gray-5" /></div>
       <template v-else-if="!account">
         <p class="text-base text-ink-gray-6">{{ error }}</p>
