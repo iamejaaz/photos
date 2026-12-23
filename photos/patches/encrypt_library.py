@@ -17,14 +17,16 @@ from suite.drive._core.nodes import update
 from suite.drive.framework import principals_for
 
 from photos import drive
-from photos.api import album_keys, vault
+from photos.api import album_keys, albums, vault
 from photos.utils import formats
 from photos.utils.cleanup import forget_blobs
 
 CHUNK = 4194304
 SUPPORTED = {
     "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif", "image/avif",
-    "image/tiff", "image/bmp", "video/mp4", "video/quicktime", "video/webm", "video/x-matroska",
+    "image/tiff", "image/bmp", "image/jpg", "image/heic-sequence", "image/heif-sequence", "image/x-adobe-dng",
+    "image/dng", "video/x-m4v", "video/mpeg", "video/3gpp", "video/3gpp2", "video/x-msvideo", "video/mp2t",
+    "video/mp4", "video/quicktime", "video/webm", "video/x-matroska",
 }
 FINAL = sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL
 ALBUM = "Photo Album"
@@ -70,6 +72,8 @@ def _preview(row, path):
     taken = frappe.utils.get_datetime(row.taken).replace(tzinfo=ZoneInfo(frappe.utils.get_system_timezone()))
     data = dict(name=row.title, size=row.size, mime=row.mime, width=width, height=height, duration=duration,
                 date=int(taken.timestamp() * 1000), thumb=_b64(thumb.getvalue()))
+    if row.description:
+        data["description"] = row.description
     return json.dumps(data, separators=(",", ":")).encode()
 
 
@@ -120,7 +124,7 @@ def _sources(user):
     return (media_base(shared=False, hidden=None, archived=None)
             .where(Node.owner == user).where(Container.parent_node == Node.root)
             .where(Container.title == drive.LIBRARY_FOLDER).where(Container.state == "Active")
-            .select(Node.name, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
+            .select(Node.name, Node.owner, Node.blob, Node.title, Node.mime, Node.size, Node.parent_node,
                     Metadata.live_video, Metadata.motion_photo, Metadata.modified.as_("revision"), Metadata.description, taken.as_("taken"))
             .run(as_dict=True))
 
@@ -156,41 +160,50 @@ def _albums(user, group, names):
     for name in sorted(group):
         album = frappe.db.get_value(ALBUM, name, ["name", "node", "owner", "title", "encrypted", "auto_people",
                                                   "is_link", "description"], as_dict=True, for_update=True)
-        if not album or album.owner != user or album.encrypted:
+        if not album or (user and album.owner != user) or album.encrypted:
             raise Deferred("unavailable_album")
         if album.auto_people not in ("", None, "[]"):
             raise Deferred("automatic_album")
-        if album.description:
-            raise Deferred("album_description")
         items = frappe.db.get_values(ITEM, {"album": name}, ["name", "file"], as_dict=True, for_update=True)
         if not items or any(item.file not in names for item in items):
             raise Deferred("mixed_album")
         recipients = {}
-        for grant in frappe.db.get_values(drive.GRANT, {"node": album.node}, ["principal", "role"], as_dict=True, for_update=True):
+        for grant in frappe.db.get_values(drive.GRANT, {"node": album.node}, ["principal", "role", "expires_on"], as_dict=True, for_update=True):
+            if grant.expires_on and frappe.utils.get_datetime(grant.expires_on) <= frappe.utils.now_datetime():
+                continue
+            if grant.role < drive.READ or grant.principal == album.owner:
+                continue
+            if grant.principal == albums.PUBLIC:
+                recipients[albums.PUBLIC] = None
+                continue
             if grant.principal.startswith("$"):
                 raise Deferred("general_access")
-            if grant.role != drive.READ:
-                raise Deferred("album_permissions")
             recipient = _recipient(grant.principal)
             if not recipient:
                 raise Deferred("recipient_key")
             recipients[grant.principal] = recipient
-        plans.append((album, items, recipients))
+        owner = _recipient(album.owner)
+        if not owner:
+            raise Deferred("album_owner_key")
+        plans.append((album, items, recipients, owner))
     return plans
 
 
-def _convert_album(plan, keys, owner):
-    album, items, recipients = plan
+def _convert_album(plan, keys):
+    album, items, recipients, owner = plan
     key = os.urandom(32)
     epoch = "m:" + _b64(owner.encrypt(key))
     for item in items:
         blob, secret = keys[item.file]
         wrapped = _seal(key, secret, "album-file:" + epoch + ":" + item.file)
         frappe.db.set_value(ITEM, item.name, {"wrapped_blob": blob, "wrapped_key": _b64(wrapped)})
+    title = album.title
+    if album.description:
+        title = "\0" + json.dumps([title, album.description], ensure_ascii=False)
     frappe.db.set_value(ALBUM, album.name, {
-        "encrypted": 1, "title": "Encrypted album", "key_epoch": epoch,
-        "key_title": _b64(_seal(key, album.title.encode(), "album-title:" + epoch)),
-        "key_grants": json.dumps({user: _b64(box.encrypt(key)) for user, box in recipients.items()}),
+        "encrypted": 1, "title": "Encrypted album", "key_epoch": epoch, "description": None,
+        "key_title": _b64(_seal(key, title.encode(), "album-title:" + epoch)),
+        "key_grants": json.dumps({user: _b64(box.encrypt(key)) if box else "" for user, box in recipients.items()}),
     })
     frappe.db.set_value(drive.NODE, album.node, "title", "Album " + album.name)
 
@@ -220,13 +233,14 @@ def _replace(user, row, keys, collection, sealed):
 
 def _migrate(user, files, group, owner, apply):
     names = sorted(r.name for r in files)
+    owners = {user: owner} if user else {name: _recipient(name) for name in {r.owner for r in files}}
+    if any(not owners.get(r.owner) for r in files):
+        return "missing_key"
     for row in files:
         if not row.blob or not row.size:
             raise Deferred("missing_content")
         if row.live_video or row.motion_photo:
             raise Deferred("live_or_motion")
-        if row.description:
-            raise Deferred("caption")
         if row.mime not in SUPPORTED:
             raise Deferred("unsupported_format")
     if frappe.db.exists("Drive Node Version", {"node": ["in", names]}):
@@ -239,7 +253,7 @@ def _migrate(user, files, group, owner, apply):
     current = frappe.db.get_values(drive.NODE, {"name": ["in", names]}, ["name", "blob", "owner", "state", "title"],
                                    as_dict=True, for_update=True)
     if {(r.name, r.blob, r.owner, r.state, r.title) for r in current} != {
-        (r.name, r.blob, user, "Active", r.title) for r in files
+        (r.name, r.blob, r.owner, "Active", r.title) for r in files
     }:
         raise ValueError("Source changed")
     revisions = dict(frappe.db.get_values("Photo Metadata", {"file": ["in", names]}, ["file", "modified"], for_update=True))
@@ -249,12 +263,15 @@ def _migrate(user, files, group, owner, apply):
     if set(memberships) != group:
         raise ValueError("Album membership changed")
     keys = {}
-    library = os.urandom(32)
-    sealed = _b64(owner.encrypt(library))
-    for row in files:
-        _replace(user, row, keys, library, sealed)
+    for account, recipient in owners.items():
+        library = os.urandom(32)
+        sealed = _b64(recipient.encrypt(library))
+        with drive.as_user(account):
+            for row in files:
+                if row.owner == account:
+                    _replace(account, row, keys, library, sealed)
     for plan in plans:
-        _convert_album(plan, keys, owner)
+        _convert_album(plan, keys)
     return "verified"
 
 
@@ -292,28 +309,28 @@ def execute(user=None, apply=False):
     owners = [user] if user else frappe.get_all("Drive Root", filters={"kind": "Personal", "state": "Active"}, pluck="user")
     totals = Counter(verified=0, eligible=0, missing_key=0, deferred=0, failed=0, cleaned=0, cleanup_pending=0)
     reasons = Counter()
-    for account in set(filter(None, owners)):
+    accounts = set(filter(None, owners))
+    rows = []
+    for account in accounts:
         with drive.as_user(account):
-            rows = _sources(account)
-            owner = _recipient(account)
-            if not owner:
-                totals["missing_key"] += len(rows)
-                continue
-            for files, group in _groups(rows):
-                try:
-                    result = _migrate(account, files, group, owner, apply)
-                    if apply:
-                        frappe.db.commit()
-                    else:
-                        frappe.db.rollback()
-                    totals[result] += len(files)
-                except Deferred as reason:
-                    frappe.db.rollback()
-                    totals["deferred"] += len(files)
-                    reasons[str(reason)] += len(files)
-                except Exception:
-                    frappe.db.rollback()
-                    totals["failed"] += len(files)
-                    frappe.logger("photos").exception("Could not convert library files")
+            rows.extend(_sources(account))
+    for files, group in _groups(rows):
+        try:
+            result = _migrate(user, files, group, _recipient(user) if user else None, apply)
+            if apply:
+                frappe.db.commit()
+            else:
+                frappe.db.rollback()
+            totals[result] += len(files)
+        except Deferred as reason:
+            frappe.db.rollback()
+            totals["deferred"] += len(files)
+            reasons[str(reason)] += len(files)
+        except Exception:
+            frappe.db.rollback()
+            totals["failed"] += len(files)
+            frappe.logger("photos").exception("Could not convert library files")
+    for account in accounts:
+        with drive.as_user(account):
             _cleanup(apply, totals)
     return {**totals, "deferred_by_reason": dict(reasons)}

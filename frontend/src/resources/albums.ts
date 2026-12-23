@@ -14,6 +14,7 @@ export interface Album {
   node?: string | null
   name: string
   title: string
+  description?: string
   cover: string | null
   count: number
   owner: string

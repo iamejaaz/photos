@@ -349,17 +349,12 @@ class TestEncryptedLibrary(IntegrationTestCase):
         for field, value, reason in (
             ("size", 0, "missing_content"),
             ("motion_photo", 1, "live_or_motion"),
-            ("description", "Fixture", "caption"),
             ("mime", "video/unknown", "unsupported_format"),
         ):
             with patch.dict(files[0], {field: value}), self.assertRaisesRegex(migration.Deferred, reason):
                 migration._migrate(self.owner, files, group, owner, False)
-        with patch.object(migration, "_store") as store:
-            frappe.db.set_value("Photo Album", album, "description", "Fixture")
-            with self.assertRaisesRegex(migration.Deferred, "album_description"):
-                migration._migrate(self.owner, files, group, owner, True)
-            store.assert_not_called()
-            frappe.db.set_value("Photo Album", album, "description", "")
+        frappe.db.set_value("Photo Album", album, "description", "Fixture notes")
+        drive.grant(albums.album_node(album), albums.PUBLIC, drive.READ)
         self.assertEqual(migration._migrate(self.owner, files, group, owner, False), "eligible")
         with patch.object(migration, "_store", side_effect=OSError()):
             self.assertRaises(OSError, migration._migrate, self.owner, files, group, owner, True)
@@ -369,4 +364,11 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
         self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
+        state = album_keys.owner_state(album)
+        self.assertTrue(state["public"])
+        self.assertFalse(frappe.db.get_value("Photo Album", album, "description"))
+        with drive.as_user("Guest"):
+            self.assertTrue(album_keys.open_album(album)["public"])
+            self.assertEqual(album_keys.content(album, source, "original").get_data()[:4], b"PHS2")
+        album_keys.share(album, state["epoch"], albums.PUBLIC, "")
         self.assertRaises(ValueError, migration._migrate, self.owner, files, set(), owner, True)

@@ -27,7 +27,7 @@
     </template>
     <template #actions>
       <Button
-        v-if="album?.access?.write && (handle.feed.rows.length || !handle.feed.loaded)"
+        v-if="(album?.access?.write || (album?.encrypted && album.access?.upload)) && (handle.feed.rows.length || !handle.feed.loaded)"
         :variant="phone ? 'ghost' : found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
@@ -125,6 +125,7 @@
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
+      <p v-if="album.description" class="whitespace-pre-line px-4 pt-3 text-base text-ink-gray-7 sm:px-5">{{ album.description }}</p>
       <div v-if="titleClipped" class="px-4 pt-3 text-lg font-semibold text-ink-gray-9 sm:px-5">
         {{ album.title }}
       </div>
@@ -318,7 +319,7 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { openAlbum, readTitle, renameEncryptedAlbum } from '../vault/albums'
+import { openAlbum, readAlbumDetails, renameEncryptedAlbum } from '../vault/albums'
 import { useAlbumKey } from '../vault/media'
 import { enrolled, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
@@ -473,7 +474,7 @@ async function refresh() {
       const access = await openAlbum(props.album, router.currentRoute.value.hash)
       if (next.key_title) {
         try {
-          next.title = await readTitle(access, next.key_title)
+          Object.assign(next, await readAlbumDetails(access, next.key_title))
         } catch {
           access.key.fill(0)
           if (request !== revision) return
@@ -681,7 +682,7 @@ async function saveTitle() {
   if (!title.value.trim() || saving.value) return
   saving.value = true
   try {
-    if (album.value?.encrypted) await renameEncryptedAlbum(props.album, title.value)
+    if (album.value?.encrypted) await renameEncryptedAlbum(props.album, title.value, album.value.description)
     else await renameAlbum(props.album, title.value)
   } catch (error) {
     return toast.error(errorText(error) || __('Could not rename the album. Try again.'))

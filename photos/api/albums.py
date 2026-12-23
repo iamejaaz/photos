@@ -340,7 +340,7 @@ def _summaries(names):
     }
     for row in rows:
         items = (
-            members(row.name, row.owner).select(Node.name).run()
+            members(row.name).select(Node.name).run()
             if row.encrypted else visible_files(row.name, Order.desc)
         )
         row.count = len(items)
@@ -551,7 +551,7 @@ def album_files(album: str):
     _require(album, "read")
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
     if doc.encrypted:
-        return members(album, doc.owner).select(Node.name).orderby(AlbumItem.creation).run(pluck=True)
+        return members(album).select(Node.name).orderby(AlbumItem.creation).run(pluck=True)
     return visible_files(album)
 
 
@@ -568,7 +568,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     start, limit = int(start or 0), int(limit or PAGE_SIZE)
     user = frappe.session.user
     if doc.encrypted:
-        query = members(album, doc.owner).select(AlbumItem.wrapped_key.as_("album_key"))
+        query = members(album).select(AlbumItem.wrapped_key.as_("album_key"))
     else:
         query = (
             media_query(check_permission=False, archived=None)

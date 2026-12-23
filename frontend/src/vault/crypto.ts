@@ -1,6 +1,7 @@
 export type VaultKey = Uint8Array
 export type Preview = {
   name: string
+  description?: string
   mime: string
   date: number
   thumb: string
@@ -284,6 +285,7 @@ function validate(data: Preview): Preview {
     !data ||
     typeof data.name !== 'string' ||
     !data.name ||
+    (data.description !== undefined && typeof data.description !== 'string') ||
     /[\x00/\\]/.test(data.name) ||
     typeof data.thumb !== 'string' ||
     data.thumb.length > maxPreview ||

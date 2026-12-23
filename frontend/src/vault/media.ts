@@ -124,6 +124,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         const m = entry.meta
         Object.assign(row, {
           file_name: m.name,
+          description: m.description,
           mime_type: m.mime,
           file_size: m.size,
           width: m.width,

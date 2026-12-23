@@ -111,22 +111,35 @@ async function resolveKey(album: string, hash: string, access: Access) {
 
 export type OpenAlbum = Awaited<ReturnType<typeof openAlbum>>
 
-async function sealTitle(master: VaultKey, epoch: string, title: string) {
+function titleText(title: string, description?: string) {
+  return description ? '\0' + JSON.stringify([title, description]) : title
+}
+
+async function sealTitle(master: VaultKey, epoch: string, title: string, description?: string) {
   const s = await sodium()
   const key = await ownerKey(master, epoch)
   try {
-    return base64(seal(s, key, new TextEncoder().encode(title.trim()), 'album-title:' + epoch))
+    return base64(seal(s, key, new TextEncoder().encode(titleText(title.trim(), description)), 'album-title:' + epoch))
   } finally {
     key.fill(0)
   }
 }
 
-export async function readTitle(access: OpenAlbum, packet: string) {
+export async function readAlbumDetails(access: OpenAlbum, packet: string) {
   const s = await sodium()
   const bytes = s.from_base64(packet, s.base64_variants.ORIGINAL)
-  return new TextDecoder('utf-8', { fatal: true }).decode(
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(
     open(s, requireKey(access.key), bytes, 'album-title:' + access.epoch)
   )
+  if (!text.startsWith('\0')) return { title: text }
+  const parts = JSON.parse(text.slice(1))
+  if (!Array.isArray(parts) || parts.length !== 2 || parts.some(part => typeof part !== 'string'))
+    throw new Error('Invalid album details')
+  return { title: parts[0] as string, description: parts[1] as string }
+}
+
+export async function readTitle(access: OpenAlbum, packet: string) {
+  return (await readAlbumDetails(access, packet)).title
 }
 
 type AlbumRow = {
@@ -153,17 +166,20 @@ export async function readTitles<T extends AlbumRow>(rows: T[]) {
   return rows
 }
 
-export async function renameEncryptedAlbum(album: string, name: string) {
+export async function renameEncryptedAlbum(album: string, name: string, description?: string) {
   const master = currentKey()
-  const { epoch } = await call<State>('owner_state', { album })
-  const title = await sealTitle(master, epoch, name)
-  if (master !== currentKey()) throw new Error()
-  await call('rename', { album, epoch, title })
+  const { epoch, key } = await openAlbum(album, '')
+  try {
+    const title = base64(seal(await sodium(), key, new TextEncoder().encode(titleText(name.trim(), description)), 'album-title:' + epoch))
+    if (master !== currentKey()) throw new Error()
+    await call('rename', { album, epoch, title })
+  } finally {
+    key.fill(0)
+  }
 }
 
-async function wrapFiles(master: VaultKey, epoch: string, files: string[]) {
+async function wrapFiles(master: VaultKey, epoch: string, files: string[], key: VaultKey) {
   const s = await sodium()
-  const key = await ownerKey(master, epoch)
   const items: Packets = Object.create(null)
   try {
     for (const node of new Set(files)) {
@@ -190,7 +206,7 @@ async function wrapFiles(master: VaultKey, epoch: string, files: string[]) {
 export async function createEncryptedAlbum(title: string, files: string[], isLink = false) {
   const master = currentKey()
   const epoch = epochId()
-  const items = await wrapFiles(master, epoch, files)
+  const items = await wrapFiles(master, epoch, files, await ownerKey(master, epoch))
   if (currentKey() !== master) throw new Error()
   const packet = await sealTitle(master, epoch, title)
   if (currentKey() !== master) throw new Error()
@@ -201,8 +217,8 @@ export async function createEncryptedAlbum(title: string, files: string[], isLin
 
 export async function addEncryptedFiles(album: string, files: string[]) {
   const master = currentKey()
-  const { epoch } = await call<State>('owner_state', { album })
-  const items = await wrapFiles(master, epoch, files)
+  const { epoch, key } = await openAlbum(album, '')
+  const items = await wrapFiles(master, epoch, files, key)
   if (currentKey() !== master) throw new Error()
   return call<number>('add', { album, epoch, items })
 }
@@ -264,8 +280,8 @@ export async function revokeAlbumKey(album: string, principal: string) {
       if (user !== principal) recipients[user] = await recipientPacket(key, user)
     }
     if (currentKey() !== master) throw new Error()
-    const name = await readTitle({ album, key: previous, epoch: state.epoch }, state.title)
-    const title = await sealTitle(master, epoch, name)
+    const details = await readAlbumDetails({ album, key: previous, epoch: state.epoch }, state.title)
+    const title = await sealTitle(master, epoch, details.title, details.description)
     if (currentKey() !== master) throw new Error()
     await call('revoke', { album, epoch: state.epoch, principal, new_epoch: epoch, items, recipients, title })
   } finally {
