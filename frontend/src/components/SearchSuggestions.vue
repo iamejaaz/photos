@@ -81,7 +81,11 @@
     >
       <div class="text-lg font-medium text-ink-gray-8">{{ __('Search your photos') }}</div>
       <div class="max-w-sm text-base text-ink-gray-5">
-        {{ __('Try a person, a place like Paris, a year, or describe the photo, like dog on the beach.') }}
+        {{
+          enrolled === false
+            ? __('Try a person, a place like Paris, a year, or describe the photo, like dog on the beach.')
+            : __('Try a file name, a month like August 2022, or a type like video.')
+        }}
       </div>
     </div>
   </div>
