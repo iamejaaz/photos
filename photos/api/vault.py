@@ -145,7 +145,7 @@ def index():
 @frappe.whitelist(methods=["POST"])
 def status():
     user = _user()
-    account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey", "has_password"], as_dict=True)
+    account = frappe.db.get_value("Photo Vault", {"user": user}, ["envelope", "passkey", "has_password", "recovery_saved"], as_dict=True)
     envelope = account.envelope if account else None
     if envelope is not None and not _valid(envelope):
         frappe.throw("Invalid wrapped keys")
@@ -160,6 +160,7 @@ def status():
         "envelope": envelope,
         "passkeys": json.loads(account.passkey or "[]") if account else [],
         "password": bool(account and account.has_password),
+        "second_way": bool(account and second_way(account)),
     }
 
 

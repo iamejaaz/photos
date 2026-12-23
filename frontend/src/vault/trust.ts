@@ -11,6 +11,24 @@ export function hasDeviceKey(site: string) {
   return !!value && !value.startsWith(saving)
 }
 
+export async function maySignOut() {
+  try {
+    if (!hasDeviceKey(siteOrigin())) return true
+  } catch { /* Check the account if storage is unavailable. */ }
+  const { vaultStatus } = await import('./session')
+  const account = await vaultStatus().catch(() => null)
+  if (!account || (account.envelope && !account.second_way)) {
+    const { toast } = await import('frappe-ui')
+    toast.error(
+      account
+        ? __('This device holds the only key to your photos. Create a passkey or a Photos password in Settings, then Security, before you lock Photos or sign out.')
+        : __('Could not check your photo key. Connect to the internet and try again.'),
+    )
+    return false
+  }
+  return confirmForget()
+}
+
 export function confirmForget(site = siteOrigin()) {
   try {
     if (!hasDeviceKey(site)) return true

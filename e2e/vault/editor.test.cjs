@@ -96,7 +96,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
       links.delete(link_id)
       return msg(packet ?? null)
     }
-    if (p.endsWith('vault.status')) return msg({ user, envelope, password: Boolean(envelope) })
+    if (p.endsWith('vault.status')) return msg({ user, envelope, password: Boolean(envelope), second_way: Boolean(envelope) })
     if (p.endsWith('album_keys.register')) return msg(req.postDataJSON())
     if (p.endsWith('vault.rewrap')) {
       assert.equal(req.postDataJSON().previous, envelope)

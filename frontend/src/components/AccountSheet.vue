@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { confirmForget, forgetDevice } from '../vault/trust'
+import { confirmForget, forgetDevice, maySignOut } from '../vault/trust'
 import { computed, ref, watch } from 'vue'
 import { Avatar, BottomSheet, Button, Dialog } from 'frappe-ui'
 import LucideLogOut from '~icons/lucide/log-out'
@@ -203,7 +203,7 @@ function openPhotoSettings() {
 }
 
 async function signOut() {
-  if (!confirmForget()) return
+  if (!(await maySignOut())) return
   signingOut.value = true
   clearRecentSearches()
   if (native) {
