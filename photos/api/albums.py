@@ -619,6 +619,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
 
 
 SELFIE_MAX_SIZE = 15 * 1024 * 1024
+SELFIE_MAX_PIXELS = 50_000_000
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -647,6 +648,8 @@ def find_me(album: str):
         frappe.throw("That photo is too large.")
     try:
         with Image.open(BytesIO(content)) as image:
+            if image.width * image.height > SELFIE_MAX_PIXELS:
+                raise ValueError
             selfie = upright(image).convert("RGB")
     except Exception:
         frappe.throw("That photo could not be read. Try again.")
