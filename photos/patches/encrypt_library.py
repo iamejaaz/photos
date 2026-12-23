@@ -23,7 +23,7 @@ from suite.drive.framework import principals_for
 
 from photos import drive
 from photos.api import album_keys, albums, vault
-from photos.utils import auto_albums, formats
+from photos.utils import formats
 from photos.utils.cleanup import forget_blobs
 
 CHUNK = 4194304
@@ -176,6 +176,17 @@ def _groups(rows):
             if peer:
                 pairs.setdefault(row.name, set()).add(peer)
                 pairs.setdefault(peer, set()).add(row.name)
+    rules = {}
+    for album in frappe.get_all(ALBUM, filters={"owner": ["in", list({r.owner for r in rows})], "auto_people": ["is", "set"]},
+                                fields=["name", "auto_people"]):
+        for person in json.loads(album.auto_people):
+            rules.setdefault(person, set()).add(album.name)
+    if rules:
+        for face in frappe.get_all("Photo Face", filters={"file": ["in", list(by_file)], "person": ["in", list(rules)]},
+                                   fields=["file", "person"]):
+            for album in rules[face.person]:
+                albums.setdefault(face.file, set()).add(album)
+                members.setdefault(album, set()).add(face.file)
     while by_file:
         first, row = by_file.popitem()
         files, group, todo = [row], set(), [first]
@@ -237,8 +248,6 @@ def _albums(user, group, names):
                                                   "is_link", "description"], as_dict=True, for_update=True)
         if not album or (user and album.owner != user) or album.encrypted:
             raise Deferred("unavailable_album")
-        if album.auto_people not in ("", None, "[]"):
-            raise Deferred("automatic_album")
         items = frappe.db.get_values(ITEM, {"album": name}, ["name", "file"], as_dict=True, for_update=True)
         if not items or any(item.file not in names for item in items):
             raise Deferred("mixed_album")
@@ -246,6 +255,17 @@ def _albums(user, group, names):
         owner = _recipient(album.owner)
         if not owner:
             raise Deferred("album_owner_key")
+        people = []
+        for person in json.loads(album.auto_people or "[]"):
+            profile = frappe.db.get_value("Photo Person", {"name": person, "owner": album.owner},
+                                          ["person_name", "centroid"], as_dict=True, for_update=True)
+            if (not profile or not profile.centroid or len(base64.b64decode(profile.centroid, validate=True)) != 2048
+                    or not frappe.db.exists("Photo Face", {"person": person, "embedder": "auraface-v1"})):
+                raise Deferred("missing_profile")
+            people.append(profile)
+        if people:
+            rule = json.dumps({"album": name, "people": people}, separators=(",", ":")).encode()
+            album.people_rule = _b64(owner.encrypt(rule))
         plans.append((album, items, recipients, owner))
     return plans
 
@@ -270,7 +290,7 @@ def _convert_album(plan, keys):
     frappe.db.set_value(ALBUM, album.name, {
         "encrypted": 1, "title": "Encrypted album", "key_epoch": epoch, "description": None,
         "key_title": _b64(_seal(key, title.encode(), "album-title:" + epoch)),
-        "key_grants": json.dumps(grants),
+        "key_grants": json.dumps(grants), "people_rule": album.people_rule, "auto_people": None,
     })
     frappe.db.set_value(drive.NODE, album.node, "title", "Album " + album.name)
 
@@ -380,9 +400,6 @@ def _migrate(user, files, group, owner, apply):
                 if drive.can(row.name):
                     row.recipients[principal] = box
     plans = _albums(user, group, set(names))
-    people = frappe.get_all("Photo Face", filters={"file": ["in", names]}, distinct=True, pluck="person")
-    if any(auto_albums.albums_for(person) for person in people if person):
-        raise Deferred("automatic_album")
     if not apply:
         for row in files:
             _history(row)

@@ -35,7 +35,8 @@
   "library_keys",
   "file_grants",
   "version_blobs",
-  "retired_blobs"
+  "retired_blobs",
+  "people_checked"
  ],
  "fields": [
   {
@@ -234,10 +235,19 @@
    "no_copy": 1,
    "read_only": 1,
    "permlevel": 1
+  },
+  {
+   "fieldname": "people_checked",
+   "fieldtype": "Data",
+   "label": "People Checked",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
   }
  ],
  "links": [],
- "modified": "2026-12-23 00:02:00.000000",
+ "modified": "2026-12-23 10:35:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",

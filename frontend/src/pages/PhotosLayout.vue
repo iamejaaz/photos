@@ -175,6 +175,13 @@ import { notifyUploaded, uploadPhotos } from '../data/uploads'
 import { updateMovie } from '../data/movies'
 
 setupTheme()
+watch(unlocked, (ready, _, cleanup) => {
+  if (!ready) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  void import('../vault/people').then(({ scheduleMatching }) => scheduleMatching(controller.signal))
+}, { flush: 'sync', immediate: true })
+
 watch(unlocked, () => {
   clearSelection()
   lightbox.open = false

@@ -319,9 +319,9 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { openAlbum, readAlbumDetails, renameEncryptedAlbum } from '../vault/albums'
+import { openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum } from '../vault/albums'
 import { useAlbumKey } from '../vault/media'
-import { enrolled, unlocked } from '../vault/session'
+import { currentKey, enrolled, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -483,6 +483,10 @@ async function refresh() {
           error.value = __('Cannot verify this album. Ask the owner for a current link.')
           return
         }
+      }
+      if (next.people_rule && next.access?.owner && unlocked.value) {
+        const profiles = await peopleRule(currentKey(), next.name, next.people_rule).catch(() => [])
+        next.auto_people_names = profiles.map(profile => profile.name)
       }
       if (request !== revision) {
         access.key.fill(0)

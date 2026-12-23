@@ -54,11 +54,11 @@ async function identity(master: VaultKey) {
   }
 }
 
-async function unseal(master: VaultKey, packet: string) {
+async function unseal(master: VaultKey, packet: string, length = 80) {
   const s = await sodium()
   const pair = await identity(master)
   try {
-    return s.crypto_box_seal_open(decode(packet, 80), pair.publicKey, pair.privateKey)
+    return s.crypto_box_seal_open(decode(packet, length), pair.publicKey, pair.privateKey)
   } finally {
     pair.privateKey.fill(0)
   }
@@ -206,16 +206,39 @@ export async function renameEncryptedAlbum(album: string, name: string, descript
   }
 }
 
-async function wrapFiles(master: VaultKey, epoch: string, files: string[], key: VaultKey) {
+export async function peopleRule(master: VaultKey, album: string, packet: string) {
+  const raw = await unseal(master, packet, atob(packet).length)
+  try {
+    const rule = JSON.parse(new TextDecoder().decode(raw))
+    if (rule.album !== album || currentKey() !== master) throw new Error('Invalid rule')
+    return (rule.people as { centroid: string; person_name: string | null }[]).map(person => ({
+      name: person.person_name || __('Unnamed'),
+      vector: new Float32Array(decode(person.centroid, 2048).buffer),
+    }))
+  } finally {
+    raw.fill(0)
+  }
+}
+
+export async function wrapMatch(master: VaultKey, epoch: string, node: string, preview: Uint8Array) {
+  return (await wrapFiles(master, epoch, [node], await ownerKey(master, epoch), preview))[node]
+}
+
+async function wrapFiles(master: VaultKey, epoch: string, files: string[], key: VaultKey, preview?: Uint8Array) {
   const s = await sodium()
   const items: Packets = Object.create(null)
   try {
     for (const node of new Set(files)) {
-      const response = await privateFetch('/api/method/photos.api.vault.preview?node=' + encodeURIComponent(node))
-      if (!response.ok || currentKey() !== master) throw new Error(__('Cannot share this photo.'))
-      const bytes = new Uint8Array(await response.arrayBuffer())
+      let bytes = preview
+      let header = null
+      if (!bytes) {
+        const response = await privateFetch('/api/method/photos.api.vault.preview?node=' + encodeURIComponent(node))
+        if (!response.ok || currentKey() !== master) throw new Error(__('Cannot share this photo.'))
+        bytes = new Uint8Array(await response.arrayBuffer())
+        header = response.headers.get('X-Photos-Keys')
+      }
       const id = new TextDecoder().decode(bytes.subarray(0, 64))
-      const wrap = await libraryWrap(master, node, response.headers.get('X-Photos-Keys'))
+      const wrap = await libraryWrap(master, node, header)
       const fileKey = wrap
         ? open(s, requireKey(master), decode(wrap.packet, 72), wrap.context)
         : open(s, requireKey(master), bytes.subarray(64, 136), 'key:' + id)

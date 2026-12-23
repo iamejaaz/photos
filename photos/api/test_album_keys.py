@@ -36,6 +36,25 @@ class TestAlbumKeys(IntegrationTestCase):
         self.epoch = "a" * 32
         self.album = keys.create(packet(50), self.items, self.epoch)
 
+    def test_automatic_album_checks_visibility_and_revision(self):
+        from photos.api import people_albums as people
+
+        candidate = library.TestEncryptedLibrary.node(self, "b" * 64 + ".penc", vault.BINARY)
+        frappe.db.set_value("Photo Album", self.album, "people_rule", packet(96))
+        with patch.object(people.settings, "enabled", return_value=True):
+            with drive.as_user(self.friend):
+                self.assertFalse(people.pending()["rules"])
+            batch = people.pending()
+            blob = next(row.blob for row in batch["files"] if row.name == candidate)
+            matches = {self.album: packet(72)}
+            self.assertRaises(frappe.PermissionError, people.complete, candidate, blob, matches, "stale")
+            hidden.set_hidden([candidate])
+            self.assertFalse(people.complete(candidate, blob, matches, batch["revision"]))
+            hidden.set_hidden([candidate], False)
+            self.assertTrue(people.complete(candidate, blob, matches, batch["revision"]))
+            self.assertFalse(people.complete(candidate, blob, matches, batch["revision"]))
+            self.assertIn(candidate, keys.owner_state(self.album)["items"])
+
     def test_direct_grant_and_rotation(self):
         self.assertEqual(keys.lookup(self.friend), packet(32))
         self.assertRaises(frappe.PermissionError, albums.rename_album, self.album, "plaintext")

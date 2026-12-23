@@ -30,6 +30,7 @@ export interface Album {
   modified?: string
   latest?: string | null
   earliest?: string | null
+  people_rule?: string
   auto_people?: string[]
   auto_people_names?: string[]
   allow_plaintext_upload?: boolean

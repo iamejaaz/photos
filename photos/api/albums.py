@@ -530,6 +530,8 @@ def get_album(album: str):
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
     summary = _summaries([album])[0]
     summary.access = access
+    if summary.encrypted and access["owner"]:
+        summary.people_rule = frappe.db.get_value(ALBUM, album, "people_rule")
     summary.allow_plaintext_upload = _allow_plaintext_upload(summary.owner)
     summary.find_me = int(not summary.encrypted and faces_available() and _has_faces(album))
     summary.me = int(bool(summary.find_me and my_person()))

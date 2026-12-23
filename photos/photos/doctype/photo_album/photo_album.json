@@ -18,7 +18,8 @@
   "encrypted",
   "key_epoch",
   "key_grants",
-  "key_title"
+  "key_title",
+  "people_rule"
  ],
  "fields": [
   {
@@ -116,10 +117,19 @@
    "read_only": 1,
    "no_copy": 1,
    "permlevel": 1
+  },
+  {
+   "fieldname": "people_rule",
+   "fieldtype": "Long Text",
+   "label": "People Rule",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
   }
  ],
  "links": [],
- "modified": "2026-12-22 22:40:00.000000",
+ "modified": "2026-12-23 10:35:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Album",
