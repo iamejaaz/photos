@@ -27,12 +27,32 @@ def sweep_missing():
         )
     missing = sorted(missing | _purge_companions(sorted(missing)))
     forget_rows(missing)
+    restore_album_folders()
     frappe.db.commit()
     folder = derived_path("x", "").parent
     copies = {path.name.split(".", 1)[0] for path in folder.iterdir()}
     gone = set(missing) | (copies - _existing(copies))
     forget_blobs(sorted(gone))
     return {"rows": len(missing), "copies": len(gone)}
+
+
+def restore_album_folders():
+    from photos.photos.doctype.photo_album.photo_album import create_node
+
+    album, node = frappe.qb.DocType("Photo Album"), frappe.qb.DocType("Drive Node")
+    rows = (
+        frappe.qb.from_(album)
+        .left_join(node)
+        .on(node.name == album.node)
+        .where(album.node.isnotnull() & node.name.isnull())
+        .select(album.name, album.owner, album.title)
+        .run()
+    )
+    for name, owner, title in rows:
+        try:
+            frappe.db.set_value("Photo Album", name, "node", create_node(owner, title), update_modified=False)
+        except Exception:
+            frappe.log_error(f"Photos could not restore the folder of album {name}")
 
 
 def _existing(names):
