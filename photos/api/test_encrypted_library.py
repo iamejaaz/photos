@@ -385,6 +385,11 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertFalse(migration._sources(self.owner))
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))
         self.assertIn((2021, 3), [(m.year, m.month) for m in photos.months(encrypted=1)])
+        frappe.db.set_value("File Blob", files[0].blob, "modified", "2023-01-01 12:00:00", update_modified=False)
+        with drive.as_user("Administrator"):
+            self.assertRaises(frappe.ValidationError, migration.execute, self.owner, True, True)
+            self.assertEqual(migration.execute(self.owner, True)["cleanup_pending"], 1)
+        self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
         self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
         with read_version(principals_for(self.owner), source, seq) as version:

@@ -1,4 +1,6 @@
-"""Run with bench execute photos.patches.encrypt_library.execute. Dry run by default."""
+"""Run with bench execute photos.patches.encrypt_library.execute. Dry run by default.
+
+apply=True converts. cleanup=True, in a later run, deletes the readable originals."""
 
 import base64
 import hashlib
@@ -457,9 +459,11 @@ def _cleanup(apply, totals):
             frappe.logger("photos").exception("Could not complete media cleanup")
 
 
-def execute(user=None, apply=False):
-    if not isinstance(apply, bool) or frappe.session.user != "Administrator":
+def execute(user=None, apply=False, cleanup=False):
+    if not isinstance(apply, bool) or not isinstance(cleanup, bool) or frappe.session.user != "Administrator":
         raise frappe.PermissionError
+    if apply and cleanup:
+        frappe.throw("Convert first. Run cleanup separately after checking the converted photos.")
     owners = [user] if user else frappe.get_all("Drive Root", filters={"kind": "Personal", "state": "Active"}, pluck="user")
     totals = Counter(verified=0, eligible=0, missing_key=0, deferred=0, failed=0, cleaned=0, cleanup_pending=0)
     reasons = Counter()
@@ -486,5 +490,5 @@ def execute(user=None, apply=False):
             frappe.logger("photos").exception("Could not convert library files")
     for account in accounts:
         with drive.as_user(account):
-            _cleanup(apply, totals)
+            _cleanup(cleanup, totals)
     return {**totals, "deferred_by_reason": dict(reasons)}
