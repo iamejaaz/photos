@@ -21,7 +21,7 @@
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
-            <p>{{ __('Open Photos on a device where your photos are already open. It will ask you to allow this one.') }}</p>
+            <p>{{ __('Open Photos on a device where you are already logged in. It will ask you to allow this one.') }}</p>
             <p v-if="approval.devices.length" class="text-ink-gray-5">{{ lastOpen }}</p>
           </template>
           <template v-else>
@@ -39,7 +39,7 @@
           <div v-if="noPassword || linking" class="flex flex-col gap-1 text-base text-ink-gray-6">
             <p class="font-medium text-ink-gray-8">{{ offerPasskey && !linking ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
             <ol class="list-decimal pl-5">
-              <li>{{ __('Open Photos on a device where your photos are already open.') }}</li>
+              <li>{{ __('Open Photos on a device where you are already logged in.') }}</li>
               <li>{{ __('Go to Settings, then Security, and tap Link a device.') }}</li>
               <li>{{ __('Type the code it shows here.') }}</li>
             </ol>
@@ -120,7 +120,7 @@ const approving = computed(() => approval.value.state !== 'off' && !creating.val
 const lastOpen = computed(() => {
   const [device] = approval.value.devices
   return device.ago < 600
-    ? __('Your photos are open on {0}.', [device.name])
+    ? __('You are logged in on {0}.', [device.name])
     : __('Your photos were last open on {0}, {1}.', [device.name, lastActive(device.ago)])
 })
 const showField = computed(() =>
@@ -144,10 +144,10 @@ const hint = computed(() => {
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
   if (noPassword.value)
     return !approving.value
-      ? __('This device needs a code from a device where your photos are already open.')
+      ? __('This device needs a code from a device where you are already logged in.')
       : offerPasskey.value
         ? __('Approve this device from another one, or use your passkey.')
-        : __('Approve this device from one where your photos are already open.')
+        : __('Approve this device from one where you are already logged in.')
   if (!creating.value)
     return approving.value
       ? __('Allow this device from another one, or type your Photos password.')
