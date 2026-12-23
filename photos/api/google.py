@@ -195,7 +195,7 @@ def import_picked(session_id: str):
 def run_import(session_id, user):
     import tempfile
 
-    from photos.utils.library import add_file
+    from photos.utils.library import add_file, claim_import, release_import
 
     frappe.set_user(user)
     if vault.enrolled(user):
@@ -207,7 +207,7 @@ def run_import(session_id, user):
     imported = skipped = failed = 0
     for index, item in enumerate(items, 1):
         source = SOURCE.format(item["id"])
-        if frappe.db.exists("Photo Metadata", {"source": source, "owner": user}):
+        if frappe.db.exists("Photo Metadata", {"source": source, "owner": user}) or not claim_import(user, source):
             skipped += 1
         else:
             try:
@@ -229,10 +229,12 @@ def run_import(session_id, user):
                 imported += 1
             except vault.PlaintextBlocked:
                 frappe.db.rollback()
+                release_import(user, source)
                 failed += len(items) - index + 1
                 break
             except Exception:
                 frappe.db.rollback()
+                release_import(user, source)
                 frappe.log_error("Photos Google import item failed")
                 failed += 1
         if index % 5 == 0 or index == len(items):

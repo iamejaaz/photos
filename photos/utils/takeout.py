@@ -173,6 +173,8 @@ def selected(item, options):
 
 
 def _import(doc, export, options, user):
+    from photos.utils.library import claim_import, release_import
+
     items = [item for item in export.items if selected(item, options)]
     chosen_albums = None if options.get("mode", "all") == "all" else set(options.get("albums") or [])
     doc.db_set({"total": len(items), "done": 0})
@@ -180,15 +182,19 @@ def _import(doc, export, options, user):
     albums = defaultdict(list)
     for done, item in enumerate(items, 1):
         name = _existing([item["source"]], user).get(item["source"])
-        if name:
+        if name or not claim_import(user, item["source"]):
             skipped += 1
         else:
-            name = _add(item, options.get("favourites", True), user)
+            try:
+                name = _add(item, options.get("favourites", True), user)
+            except Exception:
+                release_import(user, item["source"])
+                raise
             imported += 1
-        for index in item["albums"]:
+        for index in item["albums"] if name else []:
             if chosen_albums is None or index in chosen_albums:
                 albums[export.albums[index]].append(name)
-        if item["archived"]:
+        if name and item["archived"]:
             _archive(name, user)
         if done % 10 == 0 or done == len(items):
             doc.db_set("done", done)
