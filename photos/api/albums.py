@@ -571,7 +571,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     start, limit = int(start or 0), int(limit or PAGE_SIZE)
     user = frappe.session.user
     if doc.encrypted:
-        query = members(album).select(AlbumItem.wrapped_key.as_("album_key"))
+        query = members(album).select(AlbumItem.wrapped_key.as_("album_key")).orderby(Node.content_modified, order=Order.desc)
     else:
         query = (
             media_query(check_permission=False, archived=None)
