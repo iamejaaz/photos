@@ -15,7 +15,9 @@
   "passkey",
   "opened_converted",
   "app_seen",
-  "old_app_seen"
+  "old_app_seen",
+  "has_password",
+  "recovery_saved"
  ],
  "fields": [
   {
@@ -88,6 +90,18 @@
    "label": "Old App Seen",
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "has_password",
+   "fieldtype": "Check",
+   "label": "Has Password",
+   "default": "0"
+  },
+  {
+   "fieldname": "recovery_saved",
+   "fieldtype": "Check",
+   "label": "Recovery Saved",
+   "default": "0"
   }
  ],
  "permissions": []

@@ -433,6 +433,10 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
         self.assertTrue(vault.opened(source))
         migration.run()
+        self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
+        with drive.as_user(self.owner):
+            self.assertTrue(vault.saved_recovery())
+        migration.run()
         self.assertFalse(frappe.db.exists("File Blob", files[0].blob))
         self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
