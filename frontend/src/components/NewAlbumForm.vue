@@ -22,7 +22,7 @@ import { Button, TextInput } from 'frappe-ui'
 import { type Album } from '../resources/albums'
 import { albums } from '../data/albums'
 
-const props = defineProps<{ encrypted?: boolean; busy?: boolean; placeholder?: string; autofocus?: boolean; existingLabel?: string }>()
+const props = withDefaults(defineProps<{ encrypted?: boolean; busy?: boolean; placeholder?: string; autofocus?: boolean; existingLabel?: string }>(), { encrypted: undefined })
 const title = defineModel<string>({ default: '' })
 const emit = defineEmits<{ create: [title: string]; existing: [album: Album] }>()
 
