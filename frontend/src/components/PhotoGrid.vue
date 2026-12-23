@@ -183,11 +183,16 @@
       class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center"
     >
       <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
-        <component :is="emptyIcon" class="size-6 text-ink-gray-6" />
+        <component :is="locked ? LucideLock : emptyIcon" class="size-6 text-ink-gray-6" />
       </div>
-      <div class="text-lg font-medium text-ink-gray-8">{{ emptyTitle }}</div>
-      <div class="max-w-sm text-base text-ink-gray-5">{{ emptyText }}</div>
-      <slot name="empty-action" />
+      <div class="text-lg font-medium text-ink-gray-8">
+        {{ locked ? __('Your photos are locked on this device') : emptyTitle }}
+      </div>
+      <div class="max-w-sm text-base text-ink-gray-5">{{ locked ? __('Unlock Photos to see them.') : emptyText }}</div>
+      <Button v-if="locked" class="mt-2" variant="solid" size="md" @click="requestUnlock()">
+        {{ __('Unlock photos') }}
+      </Button>
+      <slot v-else name="empty-action" />
     </div>
   </div>
 </template>
@@ -214,6 +219,8 @@ import LucideStar from '~icons/lucide/star'
 import { type Photo, isVideo } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import SelectCheck from './SelectCheck.vue'
+import LucideLock from '~icons/lucide/lock'
+import { enrolled, requestUnlock, unlocked } from '../vault/session'
 import { UNREAD, dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
@@ -222,6 +229,7 @@ import { changeZoom, zoom } from '../data/prefs'
 import { lightbox, openLightbox } from '../data/viewer'
 import { selection } from '../data/selection'
 
+const locked = computed(() => enrolled.value === true && !unlocked.value)
 const props = defineProps<{
   handle: FeedHandle
   emptyTitle: string
