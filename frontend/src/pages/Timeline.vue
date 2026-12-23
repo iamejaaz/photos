@@ -15,7 +15,6 @@
     <Button @click="openSettings('security')">{{ __('Review security') }}</Button>
     <Button variant="ghost" @click="offerRecovery = false">{{ __('Dismiss') }}</Button>
   </div>
-  <UnlockBar />
   <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
     {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
   </p>
@@ -27,18 +26,21 @@
       <PhotoGrid
         :handle="handle"
         month-headers
-        :empty-icon="adding ? LucideUpload : LucideImages"
-        :empty-title="adding ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
+        :empty-icon="adding ? LucideUpload : locked ? LucideLock : LucideImages"
+        :empty-title="adding ? addingTitle : locked ? __('Your photos are locked on this device') : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
         :empty-text="
           adding
             ? __('They show up here as each one finishes.')
+            : locked
+            ? __('Unlock Photos to see them.')
             : __(
                 'Your device encrypts photos and videos before uploading them.',
               )
         "
       >
         <template v-if="!adding" #empty-action>
-          <div class="mt-2 flex flex-col items-center gap-3">
+          <Button v-if="locked" variant="solid" size="md" class="mt-2" @click="unlockBackup()">{{ __('Unlock photos') }}</Button>
+          <div v-else class="mt-2 flex flex-col items-center gap-3">
             <div
               :class="
                 native
@@ -95,7 +97,7 @@ import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
 import { enrolled, offerRecovery, unlockBackup, unlocked, lock } from '../vault/session'
-import UnlockBar from '../vault/UnlockBar.vue'
+
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 
@@ -113,6 +115,8 @@ import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
 import { isUnread } from '../utils'
 import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '../native/backup'
+
+const locked = computed(() => enrolled.value === true && !unlocked.value)
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null
