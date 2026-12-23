@@ -15,9 +15,7 @@
     <Button @click="openSettings('security')">{{ __('Review security') }}</Button>
     <Button variant="ghost" @click="offerRecovery = false">{{ __('Dismiss') }}</Button>
   </div>
-  <button v-if="!unlocked || backupFailed" class="m-3 rounded-8 bg-surface-gray-2 p-3 text-base" @click="unlockBackup()">
-    {{ backupFailed ? __('Reconnect encrypted backup') : __('Unlock photos') }}
-  </button>
+  <UnlockBar />
   <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
     {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
   </p>
@@ -96,7 +94,8 @@ import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, offerRecovery, unlockBackup, backupFailed, unlocked, lock } from '../vault/session'
+import { enrolled, offerRecovery, unlockBackup, unlocked, lock } from '../vault/session'
+import UnlockBar from '../vault/UnlockBar.vue'
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
 

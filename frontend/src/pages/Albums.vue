@@ -13,6 +13,7 @@
       </Button>
     </template>
   </PhotosHeader>
+  <div v-if="list.some(album => album.encrypted)" class="flex"><UnlockBar hint class="flex-1" /></div>
   <section v-if="shared && allLinks.length" class="px-3 pt-4 sm:px-5">
     <h2 class="mb-2 text-base font-semibold text-ink-gray-8">{{ __('Links you shared') }}</h2>
     <div class="flex flex-col divide-y divide-outline-gray-1">
@@ -198,6 +199,7 @@ import { appPageMeta } from '@/platform/page-meta'
 import { readString, writeString } from '@/utils/localStorage'
 import { revokeAlbumKey } from '../vault/albums'
 import { checkEnrollment, enrolled, requestUnlock } from '../vault/session'
+import UnlockBar from '../vault/UnlockBar.vue'
 import { type Album, shareUrl, createAlbum, deleteAlbum, getShareLinks } from '../resources/albums'
 import { thumbnailUrl } from '../resources/media'
 import { errorText } from '../resources/drive'
