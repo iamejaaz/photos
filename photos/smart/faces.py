@@ -251,8 +251,9 @@ def _assign(face, owner):
         if score > best_score:
             best, best_score = person, score
 
-    if best:
-        stored, count = frappe.db.get_value("Photo Person", best.name, ["centroid", "face_count"], for_update=True)
+    current = best and frappe.db.get_value("Photo Person", best.name, ["centroid", "face_count"], for_update=True)
+    if current:
+        stored, count = current
         count = count or 1
         centroid = _decode(stored) * count + vector
         centroid /= np.linalg.norm(centroid) or 1
