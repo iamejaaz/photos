@@ -2,6 +2,8 @@ import json
 
 import frappe
 
+from photos.utils import saved_default
+
 DEFAULTS = {
     "memories": True,
     "memory_hidden_people": [],
@@ -13,8 +15,8 @@ REMOVED_LIMIT = 2000
 
 
 @frappe.whitelist()
-def get_preferences():
-    saved = frappe.defaults.get_user_default("photos_preferences")
+def get_preferences(fresh: bool = False):
+    saved = saved_default("photos_preferences") if fresh else frappe.defaults.get_user_default("photos_preferences")
     return DEFAULTS | (json.loads(saved) if saved else {})
 
 
@@ -24,7 +26,7 @@ def save_preferences(memories: bool = True, memory_hidden_people: list[str] | st
         json.loads(memory_hidden_people) if isinstance(memory_hidden_people, str) else memory_hidden_people
     )
     own = set(frappe.get_all("Photo Person", filters={"owner": frappe.session.user}, pluck="name"))
-    values = get_preferences() | {
+    values = get_preferences(fresh=True) | {
         "memories": bool(memories),
         "memory_hidden_people": [p for p in hidden or [] if p in own],
     }
@@ -33,7 +35,7 @@ def save_preferences(memories: bool = True, memory_hidden_people: list[str] | st
 
 @frappe.whitelist(methods=["POST"])
 def remove_from_memories(file: str):
-    values = get_preferences()
+    values = get_preferences(fresh=True)
     removed = [name for name in values["memory_removed"] if name != file] + [file]
     return _save(values | {"memory_removed": removed[-REMOVED_LIMIT:]})
 
@@ -44,7 +46,7 @@ def set_me(person: str | None = None):
         from photos.api.people import _own
 
         _own(person)
-    values = get_preferences() | {"me": person or None}
+    values = get_preferences(fresh=True) | {"me": person or None}
     frappe.defaults.set_user_default("photos_preferences", json.dumps(values))
     return values
 

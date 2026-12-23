@@ -5,7 +5,7 @@ import frappe
 
 from photos.smart import assets
 from photos.smart.settings import enabled
-from photos.utils import auto_albums, formats
+from photos.utils import auto_albums, formats, lock_user, saved_default
 
 DETECT_SIDE = 1280
 MIN_FACE = 48
@@ -315,8 +315,10 @@ def share_photo(first, second):
     )
 
 
-def dismissed_pairs(owner=None):
-    return set(json.loads(frappe.defaults.get_user_default(NOT_SAME, owner or frappe.session.user) or "[]"))
+def dismissed_pairs(owner=None, *, fresh=False):
+    owner = owner or frappe.session.user
+    saved = saved_default(NOT_SAME, owner) if fresh else frappe.defaults.get_user_default(NOT_SAME, owner)
+    return set(json.loads(saved or "[]"))
 
 
 def _maybe_update_cover(person, face):
@@ -540,7 +542,7 @@ def merge_person(source, target):
     auto_albums.replace_person(source, target)
     _carry_preferences(source, target, owner)
     frappe.delete_doc("Photo Person", source, ignore_permissions=True, force=True)
-    dismissed = dismissed_pairs(owner)
+    dismissed = dismissed_pairs(owner, fresh=True)
     carried = {
         "|".join(sorted(people))
         for pair in dismissed
@@ -551,7 +553,7 @@ def merge_person(source, target):
 
 
 def _carry_preferences(source, target, owner):
-    saved = frappe.defaults.get_user_default("photos_preferences", owner)
+    saved = saved_default("photos_preferences", owner)
     preferences = json.loads(saved) if saved else {}
     hidden = preferences.get("memory_hidden_people") or []
     if source not in hidden and preferences.get("me") != source:
