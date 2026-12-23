@@ -34,20 +34,26 @@ import { readJSON, writeJSON } from '@/utils/localStorage'
 import { type Memory, getMemories, isVideo } from '../resources/photos'
 import { contentUrl, thumbnailUrl } from '../resources/media'
 import { memoriesVersion, playMemories } from '../data/viewer'
+import { hydrate } from '../vault/media'
+import { unlocked } from '../vault/session'
 import { itemCount } from '../utils'
 
 const KEY = `photos-memories:${getSessionUser() ?? ''}`
 const today = () => new Date().toDateString()
 const saved = readJSON(KEY) as { day: string; memories: Memory[] } | null
 const memories = ref<Memory[]>(saved?.day === today() ? saved.memories : [])
+let request = 0
 watch(
-  () => memoriesVersion.value,
-  () =>
-    getMemories().then((data) => {
-      memories.value = data
-      writeJSON(KEY, { day: today(), memories: data })
-      warmUp(data)
-    }),
+  [() => memoriesVersion.value, unlocked],
+  async () => {
+    const current = ++request
+    const data = await getMemories()
+    await hydrate(data.flatMap((memory) => memory.photos))
+    if (current !== request) return
+    memories.value = data
+    writeJSON(KEY, { day: today(), memories: data.filter((memory) => !memory.photos.some((photo) => photo.encrypted)) })
+    warmUp(data)
+  },
   { immediate: true },
 )
 
@@ -56,7 +62,7 @@ function warmUp(list: Memory[]) {
     list
       .slice(0, 3)
       .map((memory) => memory.photos[0])
-      .filter((photo) => photo && !isVideo(photo))
+      .filter((photo) => photo && !isVideo(photo) && !photo.encrypted)
       .forEach((photo) => (new Image().src = contentUrl(photo.name)))
   if ('requestIdleCallback' in window) requestIdleCallback(start)
   else setTimeout(start, 1000)

@@ -177,7 +177,7 @@ export async function getPhotoRow(name: string) {
   if (row) await hydrate([row])
   return row
 }
-export const getMemories = () => call(`${PHOTOS}.memories`) as Promise<Memory[]>
+export const getMemories = () => call(`${PHOTOS}.memories`, { encrypted: Number(unlocked.value) }) as Promise<Memory[]>
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
 type Group = { count: number; cover: string; files: string[] }
 type LocalPerson = Group & { person: string; person_name: string | null; hidden: number; box: number[]; cover_thumb?: string }
