@@ -247,7 +247,7 @@ export async function readTitles<T extends AlbumRow>(rows: T[]) {
       const cover = await readCover(access, row).catch(() => undefined)
       if (master === currentKey()) Object.assign(row, { title, cover_thumb: cover })
     } catch {
-      row.title = __('Encrypted album')
+      row.title = __('Locked album')
     } finally {
       access?.key.fill(0)
     }
