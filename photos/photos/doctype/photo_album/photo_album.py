@@ -14,6 +14,9 @@ ALBUMS_FOLDER = "Albums"
 
 
 class PhotoAlbum(Document):
+    def autoname(self):
+        self.name = frappe.generate_hash(length=20)
+
     def after_insert(self):
         if not self.get("node"):
             self.db_set("node", create_node(self.owner, self.title), update_modified=False)
