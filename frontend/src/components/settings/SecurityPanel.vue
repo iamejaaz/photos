@@ -38,7 +38,7 @@ import { Button, SettingsHeader, SettingsBody, SettingsRow, Switch, toast } from
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
-import { createPasskey, supportsPasskeys } from '../../vault/passkey'
+import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
 import { offerRecovery, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
 import { trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
 
@@ -164,7 +164,7 @@ watch(unlocked, async (open) => {
     if (supportsPasskeys()) {
       const account = await vaultStatus()
       if (scope !== bound) return
-      canAdd.value = account.envelope === envelope && !account.passkey
+      canAdd.value = account.envelope === envelope && !usedPasskey(user)
     }
     if (!native) return
     const status = await trustStatus(scope)

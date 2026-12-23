@@ -31,12 +31,25 @@ test('passkey wraps on web and unlocks through both native encodings', async () 
       return { id: id.toString(encoding), output: Buffer.from(output).toString(encoding) }
     } }
     const app = load('vault/passkey', { ...imports, '../native/shell': { photosShell: () => ({ plugin }) } }, {}, true)
-    assert.deepEqual(await app.unlockPasskey(user, packet), master)
+    assert.deepEqual(await app.unlockPasskey(user, [packet]), master)
   }
-  await assert.rejects(web.unlockPasskey('other@example.com', packet))
-  await assert.rejects(web.unlockPasskey(user, JSON.stringify({ ...JSON.parse(packet), wrapped: 'A'.repeat(96) })))
+  const id2 = Buffer.from([1, 2, 3])
+  const prf = { prf: { results: { first: crypto.getRandomValues(new Uint8Array(32)).buffer } } }
+  const other = load('vault/passkey', imports, { PublicKeyCredential: {}, navigator: { credentials: {
+    create: () => ({ rawId: id2, getClientExtensionResults: () => prf }),
+    get: ({ publicKey }) => {
+      const ids = [id, id2].map((value) => value.toString('base64url'))
+      assert.deepEqual(publicKey.allowCredentials.map((entry) => Buffer.from(entry.id).toString('base64url')), ids)
+      assert.deepEqual(Object.keys(publicKey.extensions.prf.evalByCredential), ids)
+      return { rawId: id2, getClientExtensionResults: () => prf }
+    },
+  } } })
+  const added = await (await other.createPasskey(user)).wrap(master)
+  assert.deepEqual(await other.unlockPasskey(user, [packet, added]), master)
+  await assert.rejects(web.unlockPasskey('other@example.com', [packet]))
+  await assert.rejects(web.unlockPasskey(user, [JSON.stringify({ ...JSON.parse(packet), wrapped: 'A'.repeat(96) })]))
   origin = 'https://another.example.com'
-  await assert.rejects(web.unlockPasskey(user, packet))
+  await assert.rejects(web.unlockPasskey(user, [packet]))
   enabled = false
   await assert.rejects(web.createPasskey(user), /PRF unavailable/)
 })

@@ -47,12 +47,13 @@ class TestEncryptedLibrary(IntegrationTestCase):
             vault.add_passkey(self.owner, envelope, "{}")
         for _ in range(2):
             self.assertTrue(vault.add_passkey(self.owner, envelope, packet))
-        self.assertEqual(vault.status()["passkey"], packet)
-        with self.assertRaises(frappe.PermissionError):
-            vault.add_passkey(self.owner, envelope, packet.replace("fixture", "other"))
+        self.assertEqual(vault.status()["passkeys"], [packet])
+        other = packet.replace("fixture", "other")
+        self.assertTrue(vault.add_passkey(self.owner, envelope, other))
+        self.assertEqual(vault.status()["passkeys"], [packet, other])
         updated = json.dumps({**json.loads(envelope), "pass": "C" * 96})
         vault.rewrap(self.owner, envelope, updated)
-        self.assertFalse(vault.status()["passkey"])
+        self.assertFalse(vault.status()["passkeys"])
         with self.assertRaises(frappe.PermissionError):
             vault.add_passkey(self.owner, envelope, packet)
 

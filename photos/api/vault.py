@@ -117,7 +117,7 @@ def status():
         frappe.throw("Invalid wrapped keys")
     if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
-    return {"user": user, "envelope": envelope, "passkey": account.passkey if account else None}
+    return {"user": user, "envelope": envelope, "passkeys": json.loads(account.passkey or "[]") if account else []}
 
 
 def _valid(envelope):
@@ -134,6 +134,9 @@ def _valid(envelope):
         )
     except (ValueError, TypeError):
         return False
+
+
+MAX_PASSKEYS = 8
 
 
 def _passkey(packet):
@@ -159,9 +162,13 @@ def add_passkey(user: str, envelope: str, passkey: str):
     if user != _user():
         raise frappe.PermissionError
     account = frappe.db.get_value("Photo Vault", {"user": user}, ["name", "envelope", "passkey"], as_dict=True, for_update=True)
-    if not account or account.envelope != envelope or account.passkey not in (None, "", passkey):
+    if not account or account.envelope != envelope:
         raise frappe.PermissionError
-    frappe.db.set_value("Photo Vault", account.name, "passkey", _passkey(passkey))
+    saved = json.loads(account.passkey or "[]")
+    if _passkey(passkey) not in saved:
+        if len(saved) >= MAX_PASSKEYS:
+            frappe.throw("Remove a passkey before adding another.")
+        frappe.db.set_value("Photo Vault", account.name, "passkey", json.dumps([*saved, passkey]))
     return True
 
 
@@ -181,7 +188,7 @@ def create(envelope: str, user: str, passkey: str | None = None):
     if current["envelope"]:
         frappe.throw("Encryption is already set up. Reload and unlock your photos.")
     frappe.get_doc(
-        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope, "passkey": _passkey(passkey) if passkey else None}
+        {"doctype": "Photo Vault", "user": current["user"], "envelope": envelope, "passkey": json.dumps([_passkey(passkey)]) if passkey else None}
     ).insert(ignore_permissions=True)
     return current["user"]
 

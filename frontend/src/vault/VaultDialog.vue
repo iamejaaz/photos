@@ -21,7 +21,7 @@
       <Button v-else-if="!account" @click="load">{{ __('Retry') }}</Button>
       <form v-else class="flex flex-col gap-4" @submit.prevent="submit">
         <h2 class="text-xl font-semibold">{{ creating ? __('Set up Photos') : resetting ? __('Set a new password') : __('Unlock your photos') }}</h2>
-        <template v-if="!recovering && canPasskey && (creating || account.passkey)">
+        <template v-if="!recovering && canPasskey && (creating || account.passkeys?.length)">
           <Button type="button" variant="solid" :disabled="busy" @click="usePasskey">
             {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
           </Button>
@@ -52,7 +52,7 @@ import { useBackClose } from '../composables/useBackClose'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
 import { activate, offerRecovery, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
-import { createPasskey, supportsPasskeys, unlockPasskey } from './passkey'
+import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
@@ -95,7 +95,7 @@ async function load() {
     biometric.value = device.biometric
     saved.value = device.saved
     if (saved.value && current()) await resume()
-    else if (status.passkey && canPasskey && current()) await usePasskey()
+    else if (status.passkeys?.length && usedPasskey(status.user) && canPasskey && current()) await usePasskey()
   } catch {
     account.value = undefined
     error.value = __('Could not confirm encryption. Check your connection and device storage, then retry.')
@@ -128,6 +128,8 @@ async function setup(password: string | undefined, passkey?: Awaited<ReturnType<
   await ready(await restore(site, scope))
 }
 
+let tried = 0
+
 async function usePasskey() {
   const status = account.value
   if (!status || !current() || busy.value) return
@@ -146,11 +148,12 @@ async function usePasskey() {
       } finally {
         passkey.clear()
       }
-    } else if (status.passkey) {
-      const key = await unlockPasskey(status.user, status.passkey)
+    } else if (status.passkeys?.length) {
+      const key = await unlockPasskey(status.user, status.passkeys, tried)
       await ready(key, !saved.value)
     }
   } catch {
+    tried++
     error.value = __('Passkey unavailable. Use your password or recovery key.')
   } finally {
     busy.value = false
