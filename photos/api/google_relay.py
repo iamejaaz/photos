@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from urllib.parse import urlencode, urlparse
 
@@ -36,7 +37,7 @@ def challenge_for(verifier):
 @rate_limit(limit=30, seconds=60 * 10)
 def begin(challenge: str, return_to: str):
     target = urlparse(return_to)
-    if target.scheme not in ("https", "http") or not target.netloc or not available():
+    if target.scheme not in ("https", "http") or not target.netloc or not available() or re.search(r"[\\\s]", return_to):
         return _stop()
     state = create_google_oauth_state({"challenge": challenge, "return_to": return_to})
     query = {
