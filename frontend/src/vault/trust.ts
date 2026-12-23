@@ -81,6 +81,7 @@ export async function forgetDevice(site = siteOrigin()) {
     const scope = localStorage.getItem(marker(site))
     localStorage.removeItem(marker(site))
     if (scope) await remove(scope.replace(/^saving:/, ''))
+    await (await import('./packets')).forgetPackets()
   } catch {
     // Storage failures must not prevent logout.
   }

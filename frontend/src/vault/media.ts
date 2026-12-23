@@ -5,6 +5,7 @@ import { base64, decryptBlob, decryptLive, decryptPreview, type Preview } from '
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
+import { savePacket, savedPacket } from './packets'
 
 let confirmed = false
 
@@ -120,21 +121,31 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       }
       try {
         if (!entry.meta) {
-          const response = await readEncrypted('preview', row.name, signal, album)
-          const packet = await response.arrayBuffer()
-          const header = response.headers.get('X-Photos-Keys')
-          if (!album && header) entry.wrap = await libraryWrap(key, row.name, header)
-          const meta = await decryptPreview(key, entry.title, packet, entry.wrap)
-          if (!album && row.own && header && meta.ownerInfo)
-            entry.details = await ownerDetails(key, row.name, header, meta.ownerInfo)
-          if (key !== mediaKey(album)) throw new Error()
-          if (!album && header && row.own && !confirmed) {
-            confirmed = true
-            privateCall('photos.api.vault.opened', { node: row.name }).catch(() => (confirmed = false))
+          const target = entry
+          const read = async (packet: ArrayBuffer, header: string | null) => {
+            if (!album && header) target.wrap = await libraryWrap(key, row.name, header)
+            const meta = await decryptPreview(key, target.title, packet, target.wrap)
+            if (!album && row.own && header && meta.ownerInfo)
+              target.details = await ownerDetails(key, row.name, header, meta.ownerInfo)
+            if (key !== mediaKey(album)) throw new Error()
+            if (!album && header && row.own && !confirmed) {
+              confirmed = true
+              privateCall('photos.api.vault.opened', { node: row.name }).catch(() => (confirmed = false))
+            }
+            target.digest = await fingerprint(packet)
+            target.packetSize = packet.byteLength
+            target.meta = meta
           }
-          entry.digest = await fingerprint(packet)
-          entry.packetSize = packet.byteLength
-          entry.meta = meta
+          const stamp = [entry.title, entry.revision ?? '', album ? row.album_key : ''].join('|')
+          const saved = await savedPacket(row.name, stamp, album)
+          if (!saved || !(await read(saved.packet, saved.keys).then(() => true, () => false))) {
+            if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+            const response = await readEncrypted('preview', row.name, signal, album)
+            const packet = await response.arrayBuffer()
+            const header = response.headers.get('X-Photos-Keys')
+            await read(packet, header)
+            savePacket(row.name, stamp, packet, header, album)
+          }
         }
         const m = entry.meta
         Object.assign(row, {
