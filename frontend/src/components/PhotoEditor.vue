@@ -396,7 +396,7 @@ function endDrag() {
   window.removeEventListener('pointermove', onDrag)
 }
 
-function load() {
+async function load() {
   const name = props.photo?.name
   status.value = 'loading'
   if (!name) return
