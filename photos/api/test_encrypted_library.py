@@ -63,7 +63,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
         packet = base64.b64encode(bytes(60)).decode()
         self.assertRaises(frappe.ValidationError, vault.set_index, self.file, "x")
         vault.set_index(self.file, packet)
-        self.assertEqual(vault.index(), ((self.file, self.title, None, packet),))
+        self.assertEqual(vault.index(), ((self.file, self.title, None, packet, None),))
         other = f"recipient-{frappe.generate_hash(length=12).lower()}@example.com"
         ensure_user(other)
         with drive.as_user(other):
@@ -412,7 +412,7 @@ class TestEncryptedLibrary(IntegrationTestCase):
         self.assertIn((2021, 3), [(m.year, m.month) for m in photos.months(encrypted=1)])
         from nacl.bindings import crypto_aead_xchacha20poly1305_ietf_decrypt as opened
 
-        ((name, _title, header, packet),) = vault.index()
+        ((name, _title, header, packet, _edits),) = vault.index()
         packet = base64.b64decode(packet)
         collection = SealedBox(secret).decrypt(base64.b64decode(header.split(".")[0]))
         self.assertEqual(json.loads(opened(packet[24:], f"PHS1:index:{name}".encode(), packet[:24], collection)),
