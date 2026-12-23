@@ -13,7 +13,9 @@
   "private_key",
   "confirmed_key",
   "passkey",
-  "opened_converted"
+  "opened_converted",
+  "app_seen",
+  "old_app_seen"
  ],
  "fields": [
   {
@@ -70,6 +72,20 @@
    "fieldname": "opened_converted",
    "fieldtype": "Check",
    "label": "Opened Converted",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "app_seen",
+   "fieldtype": "Datetime",
+   "label": "App Seen",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "old_app_seen",
+   "fieldtype": "Datetime",
+   "label": "Old App Seen",
    "read_only": 1,
    "no_copy": 1
   }

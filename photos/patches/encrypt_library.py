@@ -481,9 +481,17 @@ def _cleanup(apply, totals):
             frappe.logger("photos").exception("Could not complete media cleanup")
 
 
+def _held():
+    client = frappe.db.get_single_value("Photos Settings", "oauth_client")
+    phones = set(frappe.get_all("OAuth Bearer Token", filters={"client": client, "status": "Active"}, pluck="user")) if client else set()
+    recent = frappe.utils.add_days(frappe.utils.now_datetime(), -14)
+    return {row.user for row in frappe.get_all("Photo Vault", fields=["user", "app_seen", "old_app_seen"])
+            if (row.old_app_seen and row.old_app_seen > recent) or (row.user in phones and not row.app_seen)}
+
+
 def run():
     with drive.as_user("Administrator"):
-        totals = execute(apply=True)
+        totals = execute(apply=True, hold=_held())
     cleaned = Counter()
     for account in frappe.get_all("Photo Vault", filters={"opened_converted": 1}, pluck="user"):
         with drive.as_user(account):
@@ -491,7 +499,7 @@ def run():
     return {**totals, "cleaned": cleaned["cleaned"], "cleanup_pending": totals["cleanup_pending"] - cleaned["cleaned"]}
 
 
-def execute(user=None, apply=False, cleanup=False):
+def execute(user=None, apply=False, cleanup=False, hold=()):
     if not isinstance(apply, bool) or not isinstance(cleanup, bool) or frappe.session.user != "Administrator":
         raise frappe.PermissionError
     if apply and cleanup:
@@ -499,7 +507,7 @@ def execute(user=None, apply=False, cleanup=False):
     owners = [user] if user else frappe.get_all("Drive Root", filters={"kind": "Personal", "state": "Active"}, pluck="user")
     totals = Counter(verified=0, eligible=0, missing_key=0, deferred=0, failed=0, cleaned=0, cleanup_pending=0)
     reasons = Counter()
-    accounts = set(filter(None, owners))
+    accounts = set(filter(None, owners)) - set(hold)
     rows = []
     for account in accounts:
         with drive.as_user(account):

@@ -402,6 +402,10 @@ class TestEncryptedLibrary(IntegrationTestCase):
         with patch.object(migration, "_store", side_effect=OSError()):
             self.assertRaises(OSError, migration._migrate, self.owner, files, group, owner, True)
         self.assertEqual(frappe.db.get_value(drive.NODE, source, "blob"), files[0].blob)
+        frappe.db.set_value("Photo Vault", {"user": self.owner}, "old_app_seen", frappe.utils.now_datetime())
+        migration.run()
+        self.assertTrue(migration._sources(self.owner))
+        frappe.db.set_value("Photo Vault", {"user": self.owner}, "old_app_seen", None)
         self.assertEqual(migration._migrate(self.owner, files, group, owner, True), "verified")
         self.assertFalse(migration._sources(self.owner))
         self.assertTrue(frappe.db.exists(drive.FAVOURITE, {"node": source, "user": self.owner}))

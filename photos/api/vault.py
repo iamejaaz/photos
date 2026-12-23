@@ -151,6 +151,10 @@ def status():
         frappe.throw("Invalid wrapped keys")
     if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
+    level = cint(frappe.get_request_header("X-Photos-App")) if getattr(frappe.local, "request", None) else 0
+    if account and level:
+        frappe.db.set_value("Photo Vault", {"user": user}, "app_seen" if level >= 2 else "old_app_seen",
+                            frappe.utils.now_datetime(), update_modified=False)
     return {"user": user, "envelope": envelope, "passkeys": json.loads(account.passkey or "[]") if account else []}
 
 
