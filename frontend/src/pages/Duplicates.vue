@@ -80,6 +80,7 @@ import { thumbnailUrl } from '../resources/media'
 import { trashNodes } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
+import { enrolled } from '../vault/session'
 
 interface Row {
   name: string
