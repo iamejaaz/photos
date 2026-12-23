@@ -34,7 +34,7 @@ export const vaultCall = <T>(method: string, data?: object) =>
 
 export async function vaultStatus() {
   const site = siteOrigin()
-  const account = await vaultCall<{ user: string; envelope: string | null; passkeys?: string[] }>('status')
+  const account = await vaultCall<{ user: string; envelope: string | null; passkeys?: string[]; password?: boolean }>('status')
   if (!account?.user || account.user !== getSessionUser() || site !== siteOrigin() ||
       (account.envelope !== null && !account.envelope)) throw new Error(__('Invalid encryption status'))
   // Never downgrade an enrolled session based on a stale response.

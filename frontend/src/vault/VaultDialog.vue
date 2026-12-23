@@ -1,61 +1,51 @@
 <template>
-  <dialog
-    @keydown.stop
-    ref="dialog"
-    :aria-label="__('Unlock photos')"
-    class="vault bg-surface-modal text-ink-gray-9"
-    @cancel.prevent="closeVault"
-  >
-    <Button variant="ghost" class="!absolute right-3 top-3" :aria-label="__('Close')" @click="closeVault">
-      <template #icon><LucideX class="size-4" /></template>
-    </Button>
-    <div v-if="!unlocked" class="flex flex-col items-center gap-3 px-6 pb-6 pt-10 text-center">
-      <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
-        <LucideLock class="size-6 text-ink-gray-6" />
-      </div>
-      <LoadingIndicator v-if="loading" class="my-6 size-5 text-ink-gray-5" />
+  <Dialog :open="true" :title="title" icon="lucide-lock" size="sm" @update:open="(value) => !value && closeVault()">
+    <div v-if="!unlocked" class="vault flex flex-col gap-3" @keydown.stop>
+      <div v-if="loading" class="flex justify-center py-6"><LoadingIndicator class="size-5 text-ink-gray-5" /></div>
       <template v-else-if="!account">
-        <h2 class="text-lg font-medium text-ink-gray-8">{{ __("Couldn't open your photos") }}</h2>
-        <p class="text-base text-ink-gray-5">{{ error }}</p>
-        <Button variant="solid" size="md" class="mt-2 w-full" @click="load">{{ __('Try again') }}</Button>
+        <p class="text-base text-ink-gray-6">{{ error }}</p>
+        <Button variant="solid" size="md" @click="load">{{ __('Try again') }}</Button>
       </template>
-      <form v-else class="flex w-full flex-col gap-3" @submit.prevent="submit">
-        <h2 class="text-lg font-medium text-ink-gray-8">{{ creating ? __('Set up Photos') : resetting ? __('Set a new password') : __('Unlock your photos') }}</h2>
-        <p class="text-base text-ink-gray-5">{{ hint }}</p>
-        <Button v-if="offerPasskey" type="button" variant="solid" size="md" :disabled="busy" @click="usePasskey">
+      <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
+        <p class="text-base text-ink-gray-6">{{ hint }}</p>
+        <Button v-if="offerPasskey && !(creating && typing)" type="button" variant="solid" size="md" :disabled="busy" @click="usePasskey">
           {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
         </Button>
         <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
           {{ __('Unlock with biometrics') }}
         </Button>
-        <Password
-          v-model="secret"
-          size="md"
-          class="vault-field w-full text-left"
-          autocomplete="off"
-          :aria-label="fieldLabel"
-          :placeholder="fieldLabel"
-        />
-        <ErrorMessage class="text-left" :message="error" />
-        <Button type="submit" size="md" :variant="offerPasskey ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
-          {{ creating || resetting ? __('Save password') : __('Unlock') }}
-        </Button>
-        <Button v-if="!creating && !resetting" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
+        <template v-if="showField">
+          <Password
+            v-model="secret"
+            size="md"
+            class="vault-field w-full"
+            autocomplete="off"
+            :aria-label="fieldLabel"
+            :placeholder="fieldLabel"
+          />
+          <ErrorMessage :message="error" />
+          <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
+            {{ creating || resetting ? __('Save password') : __('Unlock') }}
+          </Button>
+        </template>
+        <template v-else>
+          <ErrorMessage :message="error" />
+          <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ __('Use a password instead') }}</Button>
+        </template>
+        <Button v-if="!creating && !resetting && !noPassword" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
           {{ recovering ? __('Use password') : __('Use recovery code') }}
         </Button>
       </form>
     </div>
-  </dialog>
+  </Dialog>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { Button, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
-import LucideLock from '~icons/lucide/lock'
-import LucideX from '~icons/lucide/x'
+import { Button, Dialog, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
 import { useBackClose } from '../composables/useBackClose'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
-import { activate, offerRecovery, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
+import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
@@ -64,7 +54,6 @@ import { remember, restore, trustScope, trustStatus } from './trust'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
-const dialog = ref<HTMLDialogElement>()
 const account = ref<Awaited<ReturnType<typeof vaultStatus>>>()
 const secret = ref('')
 const creating = ref(false)
@@ -77,19 +66,32 @@ const canPasskey = supportsPasskeys()
 const busy = ref(false)
 const error = ref('')
 const loading = ref(true)
+const typing = ref(false)
+const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const fieldLabel = computed(() => recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
+const showField = computed(() => !(creating.value && offerPasskey.value && !typing.value))
+const fieldLabel = computed(() =>
+  noPassword.value ? __('Recovery code or device code') : recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
+const title = computed(() =>
+  loading.value ? __('Photos')
+    : !account.value ? __("Couldn't open your photos")
+    : creating.value ? __('Protect your photos')
+    : resetting.value ? __('Set a new password')
+    : __('Unlock your photos'))
 const hint = computed(() => {
   if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
+  if (noPassword.value)
+    return offerPasskey.value
+      ? __('Use your passkey. If this device has none, open Photos on a device that is already unlocked, go to Settings, then Security, and enter the recovery code or device code from there.')
+      : __('This account has no Photos password. Open Photos on a device that is already unlocked, go to Settings, then Security, and enter the recovery code or device code from there.')
   if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
-  return offerPasskey.value
-    ? __('Your photos are encrypted on this device before they are uploaded. Create a passkey, or choose a Photos password of at least 12 characters. It is separate from your login.')
-    : __('Your photos are encrypted on this device before they are uploaded. Choose a Photos password of at least 12 characters. It is separate from your login.')
+  if (!showField.value) return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. A passkey unlocks them with your fingerprint or face.')
+  return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })
-const focusField = () => nextTick(() => dialog.value?.querySelector<HTMLInputElement>('.vault-field input')?.focus())
-watch([loading, recovering, resetting], focusField)
+const focusField = () => nextTick(() => document.querySelector<HTMLInputElement>('.vault-field input')?.focus())
+watch([loading, recovering, resetting, typing], focusField)
 let scope = ''
 let disposed = false
 const current = () => !disposed && site === siteOrigin() && account.value?.user === getSessionUser()
@@ -140,7 +142,6 @@ async function setup(password: string | undefined, passkey?: Awaited<ReturnType<
   if (!created.envelope || !current()) throw new Error()
   account.value = created
   creating.value = false
-  offerRecovery.value = true
   scope = await trustScope(site, created.user, created.envelope)
   await ready(await restore(site, scope))
 }
@@ -210,14 +211,21 @@ async function submit() {
       await ready(key, true)
       return
     }
-    if (recovering.value) {
-      recovered = await unlockVault(status.envelope, input, true)
-      if (!current()) return recovered.fill(0)
-      resetting.value = true
-      return
+    const link = /^link-[a-zA-Z0-9_-]{22}$/.test(input.trim())
+    if (recovering.value || (!status.password && !link)) {
+      try {
+        recovered = await unlockVault(status.envelope, input, true)
+      } catch (e) {
+        if (recovering.value || status.password) throw e
+      }
+      if (recovered) {
+        if (!current()) return recovered.fill(0)
+        resetting.value = true
+        return
+      }
     }
     const pass = () => unlockVault(status.envelope!, input)
-    const key = /^link-[a-zA-Z0-9_-]{22}$/.test(input.trim())
+    const key = link
       ? await openLink(scope, input.trim().slice(5), (link_id) =>
           privateCall<string>('photos.api.device_link.claim', { link_id, user: status.user })).catch(pass)
       : await pass()
@@ -255,28 +263,9 @@ async function ready(key: VaultKey, save = false) {
 }
 
 useBackClose(() => true, closeVault)
-onMounted(() => {
-  dialog.value?.showModal()
-  load()
-})
+onMounted(load)
 onBeforeUnmount(() => {
   disposed = true
   recovered?.fill(0)
-  dialog.value?.close()
 })
 </script>
-
-<style scoped>
-.vault {
-  width: min(calc(100% - 2rem), 24rem);
-  max-width: 100%;
-  border-radius: 1rem;
-  max-height: 100dvh;
-  padding: var(--inset-top, 0px) 0 var(--inset-bottom, 0px);
-  margin: auto;
-  overscroll-behavior: contain;
-}
-.vault::backdrop {
-  background: rgb(0 0 0 / 55%);
-}
-</style>
