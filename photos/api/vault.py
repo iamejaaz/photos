@@ -109,6 +109,14 @@ def _files(states=("Active",), *, root=None):
 
 
 @frappe.whitelist(methods=["POST"])
+def opened(node: str):
+    if not frappe.db.get_value("Photo Metadata", {"file": node, "owner": _user()}, "library_keys"):
+        return False
+    frappe.db.set_value("Photo Vault", {"user": _user()}, "opened_converted", 1)
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
 def index():
     node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
     return (

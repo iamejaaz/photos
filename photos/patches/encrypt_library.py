@@ -350,10 +350,16 @@ def _owner_index(row, collection):
     fields = ["place", "latitude", "longitude", "camera", "things"]
     index = {key: value for key, value in (frappe.db.get_value("Photo Metadata", {"file": row.name}, fields, as_dict=True) or {}).items()
              if value not in (None, "", 0)}
-    people = frappe.get_all("Photo Face", filters={"file": row.name, "not_a_face": 0, "person": ["is", "set"]}, pluck="person", distinct=True)
-    names = frappe.get_all("Photo Person", filters={"name": ["in", people or [""]], "owner": row.owner, "person_name": ["is", "set"]}, pluck="person_name")
-    if names:
-        index["people"] = sorted(set(names))
+    faces = frappe.get_all("Photo Face", filters={"file": row.name, "not_a_face": 0, "person": ["is", "set"]},
+                           fields=["person", "x", "y", "width", "height"])
+    people = {person.name: person for person in frappe.get_all(
+        "Photo Person", filters={"name": ["in", [face.person for face in faces] or [""]], "owner": row.owner},
+        fields=["name", "person_name", "hidden"])}
+    faces = [{"p": face.person, "n": people[face.person].person_name, "h": people[face.person].hidden,
+              "b": [round(face[key], 4) for key in ("x", "y", "width", "height")]}
+             for face in faces if face.person in people]
+    if faces:
+        index["faces"] = faces
     if index:
         data = json.dumps(index, default=str, separators=(",", ":"), ensure_ascii=False).encode()
         return _b64(_seal(collection, data, "index:" + row.name))
@@ -473,6 +479,16 @@ def _cleanup(apply, totals):
             frappe.db.rollback()
             totals["cleanup_pending"] += 1
             frappe.logger("photos").exception("Could not complete media cleanup")
+
+
+def run():
+    with drive.as_user("Administrator"):
+        totals = execute(apply=True)
+    cleaned = Counter()
+    for account in frappe.get_all("Photo Vault", filters={"opened_converted": 1}, pluck="user"):
+        with drive.as_user(account):
+            _cleanup(True, cleaned)
+    return {**totals, "cleaned": cleaned["cleaned"], "cleanup_pending": totals["cleanup_pending"] - cleaned["cleaned"]}
 
 
 def execute(user=None, apply=False, cleanup=False):

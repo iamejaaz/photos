@@ -411,6 +411,12 @@ class TestEncryptedLibrary(IntegrationTestCase):
             self.assertRaises(frappe.ValidationError, migration.execute, self.owner, True, True)
             self.assertEqual(migration.execute(self.owner, True)["cleanup_pending"], 1)
         self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
+        self.assertFalse(vault.opened(self.file))
+        migration.run()
+        self.assertTrue(frappe.db.exists("File Blob", files[0].blob))
+        self.assertTrue(vault.opened(source))
+        migration.run()
+        self.assertFalse(frappe.db.exists("File Blob", files[0].blob))
         self.assertEqual(albums.album_photos(album)["rows"][0].name, source)
         self.assertIn("X-Photos-Keys", vault.preview(source).headers)
         with read_version(principals_for(self.owner), source, seq) as version:

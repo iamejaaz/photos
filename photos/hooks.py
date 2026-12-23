@@ -45,6 +45,7 @@ before_request = [
 scheduler_events = {
     "cron": {"*/10 * * * *": ["photos.api.signups.notify_failed_emails"]},
     "hourly": ["photos.utils.cleanup.sweep_missing"],
+    "hourly_long": ["photos.patches.encrypt_library.run"],
     "daily_long": ["photos.smart.faces.regroup_recent"],
 }
 after_install = ["photos.api.native.ensure_oauth_client", "photos.utils.managers.ensure_role"]

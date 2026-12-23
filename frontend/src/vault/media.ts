@@ -4,7 +4,9 @@ import { currentKey, unlocked } from './session'
 import { base64, decryptBlob, decryptLive, decryptPreview, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
-import { privateFetch } from './transport'
+import { privateCall, privateFetch } from './transport'
+
+let confirmed = false
 
 type Entry = {
   wrap?: FileWrap
@@ -126,6 +128,10 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           if (!album && row.own && header && meta.ownerInfo)
             entry.details = await ownerDetails(key, row.name, header, meta.ownerInfo)
           if (key !== mediaKey(album)) throw new Error()
+          if (!album && header && row.own && !confirmed) {
+            confirmed = true
+            privateCall('photos.api.vault.opened', { node: row.name }).catch(() => (confirmed = false))
+          }
           entry.digest = await fingerprint(packet)
           entry.packetSize = packet.byteLength
           entry.meta = meta

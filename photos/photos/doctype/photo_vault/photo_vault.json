@@ -12,7 +12,8 @@
   "sharing_key",
   "private_key",
   "confirmed_key",
-  "passkey"
+  "passkey",
+  "opened_converted"
  ],
  "fields": [
   {
@@ -64,6 +65,13 @@
    "no_copy": 1,
    "read_only": 1,
    "permlevel": 1
+  },
+  {
+   "fieldname": "opened_converted",
+   "fieldtype": "Check",
+   "label": "Opened Converted",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "permissions": []
