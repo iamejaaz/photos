@@ -389,7 +389,7 @@
                   :subtitle="__('Through the album link')"
                 />
                 <InfoRow
-                  v-if="meta?.latitude != null && meta?.longitude != null"
+                  v-if="meta?.latitude != null && meta?.longitude != null && (meta.latitude || meta.longitude)"
                   :icon="LucideMapPin"
                   :title="meta.place || `${meta.latitude.toFixed(4)}, ${meta.longitude.toFixed(4)}`"
                   :subtitle="
@@ -674,11 +674,12 @@ const moreActions = computed(() => {
       })
   }
   if (albumEdit.value) {
-    items.push({
-      label: __('Use as album cover'),
-      icon: LucideImageUp,
-      onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
-    })
+    if (!photo.value?.encrypted)
+      items.push({
+        label: __('Use as album cover'),
+        icon: LucideImageUp,
+        onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
+      })
     if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
   }
   return items

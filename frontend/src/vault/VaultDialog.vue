@@ -2,52 +2,56 @@
   <dialog
     @keydown.stop
     ref="dialog"
-    aria-labelledby="vault-heading"
-    class="vault bg-surface-base text-ink-gray-9"
+    :aria-label="__('Unlock photos')"
+    class="vault bg-surface-modal text-ink-gray-9"
     @cancel.prevent="closeVault"
   >
-    <header class="sticky top-0 z-10 flex items-center gap-2 border-b bg-surface-base p-3">
-      <Button variant="ghost" :aria-label="__('Back')" @click="closeVault">
-        <template #icon><LucideArrowLeft class="size-5" /></template>
-      </Button>
-      <h1 id="vault-heading" class="min-w-0 flex-1 truncate text-lg font-semibold">
-        {{ __('Photos') }}
-      </h1>
-    </header>
-    <div v-if="error" role="alert" class="p-4 text-base text-ink-red-4">{{ error }}</div>
-    <div v-if="!unlocked" class="mx-auto max-w-md px-6 py-12">
-      <LucideLock class="mb-5 size-7" />
-      <p v-if="loading">{{ __('Loading…') }}</p>
-      <Button v-else-if="!account" @click="load">{{ __('Retry') }}</Button>
-      <form v-else class="flex flex-col gap-4" @submit.prevent="submit">
-        <h2 class="text-xl font-semibold">{{ creating ? __('Set up Photos') : resetting ? __('Set a new password') : __('Unlock your photos') }}</h2>
-        <template v-if="!recovering && canPasskey && (creating || account.passkeys?.length)">
-          <Button type="button" variant="solid" :disabled="busy" @click="usePasskey">
-            {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
-          </Button>
-          <p class="text-p-base">{{ creating ? __('For a backup password, enter it below before creating your passkey. You can also use just a password.') : __('Or use your Photos password if you set one.') }}</p>
-        </template>
-        <p v-if="creating || resetting" class="text-p-base">{{ __('Use at least 12 characters. Photos remembers this device.') }}</p>
-        <Button v-if="native && saved && biometric" type="button" :disabled="busy" @click="resume">
+    <Button variant="ghost" class="!absolute right-3 top-3" :aria-label="__('Close')" @click="closeVault">
+      <template #icon><LucideX class="size-4" /></template>
+    </Button>
+    <div v-if="!unlocked" class="flex flex-col items-center gap-3 px-6 pb-6 pt-10 text-center">
+      <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
+        <LucideLock class="size-6 text-ink-gray-6" />
+      </div>
+      <LoadingIndicator v-if="loading" class="my-6 size-5 text-ink-gray-5" />
+      <template v-else-if="!account">
+        <h2 class="text-lg font-medium text-ink-gray-8">{{ __("Couldn't open your photos") }}</h2>
+        <p class="text-base text-ink-gray-5">{{ error }}</p>
+        <Button variant="solid" size="md" class="mt-2 w-full" @click="load">{{ __('Try again') }}</Button>
+      </template>
+      <form v-else class="flex w-full flex-col gap-3" @submit.prevent="submit">
+        <h2 class="text-lg font-medium text-ink-gray-8">{{ creating ? __('Set up Photos') : resetting ? __('Set a new password') : __('Unlock your photos') }}</h2>
+        <p class="text-base text-ink-gray-5">{{ hint }}</p>
+        <Button v-if="offerPasskey" type="button" variant="solid" size="md" :disabled="busy" @click="usePasskey">
+          {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
+        </Button>
+        <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
           {{ __('Unlock with biometrics') }}
         </Button>
-        <label class="text-base">
-          {{ recovering && !resetting ? __('Recovery key') : __('Photos password') }}
-          <input v-model="secret" type="password" autocomplete="off" required minlength="12" />
-        </label>
-        <Button type="submit" variant="solid" :loading="busy">{{ creating || resetting ? __('Save password') : __('Unlock') }}</Button>
+        <Password
+          v-model="secret"
+          size="md"
+          class="vault-field w-full text-left"
+          autocomplete="off"
+          :aria-label="fieldLabel"
+          :placeholder="fieldLabel"
+        />
+        <ErrorMessage class="text-left" :message="error" />
+        <Button type="submit" size="md" :variant="offerPasskey ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
+          {{ creating || resetting ? __('Save password') : __('Unlock') }}
+        </Button>
         <Button v-if="!creating && !resetting" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
-          {{ recovering ? __('Use password') : __('Use recovery key') }}
+          {{ recovering ? __('Use password') : __('Use recovery code') }}
         </Button>
       </form>
     </div>
   </dialog>
 </template>
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
-import { Button, toast } from 'frappe-ui'
-import LucideArrowLeft from '~icons/lucide/arrow-left'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { Button, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
 import LucideLock from '~icons/lucide/lock'
+import LucideX from '~icons/lucide/x'
 import { useBackClose } from '../composables/useBackClose'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
@@ -73,6 +77,19 @@ const canPasskey = supportsPasskeys()
 const busy = ref(false)
 const error = ref('')
 const loading = ref(true)
+const offerPasskey = computed(() =>
+  !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
+const fieldLabel = computed(() => recovering.value && !resetting.value ? __('Recovery code') : __('Photos password'))
+const hint = computed(() => {
+  if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
+  if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
+  if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
+  return offerPasskey.value
+    ? __('Your photos are encrypted on this device before they are uploaded. Create a passkey, or choose a Photos password of at least 12 characters. It is separate from your login.')
+    : __('Your photos are encrypted on this device before they are uploaded. Choose a Photos password of at least 12 characters. It is separate from your login.')
+})
+const focusField = () => nextTick(() => dialog.value?.querySelector<HTMLInputElement>('.vault-field input')?.focus())
+watch([loading, recovering, resetting], focusField)
 let scope = ''
 let disposed = false
 const current = () => !disposed && site === siteOrigin() && account.value?.user === getSessionUser()
@@ -98,7 +115,7 @@ async function load() {
     else if (status.passkeys?.length && usedPasskey(status.user) && canPasskey && current()) await usePasskey()
   } catch {
     account.value = undefined
-    error.value = __('Could not confirm encryption. Check your connection and device storage, then retry.')
+    error.value = __('Check your connection and try again.')
   } finally {
     loading.value = false
   }
@@ -112,7 +129,7 @@ async function resume() {
     await ready(await restore(site, scope))
   } catch {
     saved.value = native && (await trustStatus(scope)).saved
-    error.value = __('Could not unlock automatically. Use your recovery code or Photos passphrase.')
+    error.value = __('Could not unlock automatically. Use your Photos password or recovery code.')
   } finally {
     busy.value = false
   }
@@ -154,7 +171,9 @@ async function usePasskey() {
     }
   } catch {
     tried++
-    error.value = __('Passkey unavailable. Use your password or recovery key.')
+    error.value = creating.value
+      ? __('Passkey was not created. Try again or use a password.')
+      : __('Passkey unavailable. Use your Photos password or recovery code.')
   } finally {
     busy.value = false
   }
@@ -163,10 +182,15 @@ async function usePasskey() {
 async function submit() {
   const status = account.value
   if (!status || busy.value || !current()) return
+  const input = secret.value
+  if ((creating.value || resetting.value) && input.trim().length < 12) {
+    error.value = __('Use at least 12 characters.')
+    return
+  }
   busy.value = true
   error.value = ''
+  const saving = creating.value || resetting.value
   try {
-    const input = secret.value
     secret.value = ''
     if (creating.value) {
       await setup(input)
@@ -199,7 +223,11 @@ async function submit() {
       : await pass()
     await ready(key, !saved.value)
   } catch {
-    error.value = __('Could not unlock Photos. Check your password or recovery key.')
+    secret.value = input
+    error.value = saving
+      ? __('Could not save your Photos password. Check your connection and try again.')
+      : __('Could not unlock Photos. Check your Photos password or recovery code.')
+    focusField()
   } finally {
     busy.value = false
   }
@@ -240,7 +268,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .vault {
-  width: min(100%, 32rem);
+  width: min(calc(100% - 2rem), 24rem);
   max-width: 100%;
   border-radius: 1rem;
   max-height: 100dvh;
@@ -250,8 +278,5 @@ onBeforeUnmount(() => {
 }
 .vault::backdrop {
   background: rgb(0 0 0 / 55%);
-}
-input[type='password'] {
-  @apply mt-2 block w-full rounded-8 border bg-surface-base p-3 text-lg;
 }
 </style>

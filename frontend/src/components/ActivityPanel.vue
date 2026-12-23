@@ -10,7 +10,7 @@
     </div>
     <div ref="list" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
       <p v-if="loaded && !items.length" class="py-10 text-center text-base text-ink-gray-5">
-        {{ __('No comments yet. Say something about these photos.') }}
+        {{ loggedIn ? __('No comments yet. Say something about these photos.') : __('No comments yet.') }}
       </p>
       <div v-for="item in items" :key="item.name" class="group flex gap-2.5">
         <Avatar

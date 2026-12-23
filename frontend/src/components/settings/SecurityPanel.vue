@@ -21,8 +21,8 @@
         <p>{{ code.startsWith('link-') ? __('Use once within five minutes. Only enter this on your own device.') : __('Save privately. Anyone with this code can unlock your library.') }}</p>
         <code class="select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
         <template v-if="!code.startsWith('link-')">
-          <Button @click="save">{{ native ? __('Save privately…') : __('Download recovery key') }}</Button>
-          <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery key') }}</Button>
+          <Button @click="save">{{ native ? __('Save privately…') : __('Download recovery code') }}</Button>
+          <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
         </template>
         <Button @click="hide">{{ __('Hide') }}</Button>
       </template>
@@ -130,11 +130,11 @@ async function save() {
     }
     const link = document.createElement('a')
     link.href = URL.createObjectURL(new Blob([code.value], { type: 'text/plain' }))
-    link.download = 'Photos recovery key.txt'
+    link.download = 'Photos recovery code.txt'
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   } catch {
-    toast.error(__('Could not save your recovery key.'))
+    toast.error(__('Could not save your recovery code.'))
   }
 }
 

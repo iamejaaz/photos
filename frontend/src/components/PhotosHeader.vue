@@ -160,9 +160,11 @@
       { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected },
     ]"
   />
+  <div v-if="account && loggedIn" class="flex flex-col"><UnlockBar /></div>
 </template>
 
 <script setup lang="ts">
+import UnlockBar from '../vault/UnlockBar.vue'
 import { type Component, computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'

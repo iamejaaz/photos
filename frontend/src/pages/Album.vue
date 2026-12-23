@@ -117,6 +117,9 @@
       <ErrorMessage :message="passwordError" />
       <Button variant="solid" class="w-full" type="submit" :loading="unlocking">{{ __('Open album') }}</Button>
     </form>
+    <Button v-else-if="gate === 'vault'" variant="solid" size="md" class="mt-2" @click="requestUnlock()">
+      {{ __('Unlock photos') }}
+    </Button>
     <Button v-else-if="loggedIn && wall.route" variant="subtle" size="md" class="mt-2" :route="{ name: wall.route }">
       {{ wall.action }}
     </Button>
@@ -321,7 +324,7 @@ import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
 import { openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum } from '../vault/albums'
 import { useAlbumKey } from '../vault/media'
-import { currentKey, enrolled, unlocked } from '../vault/session'
+import { currentKey, enrolled, requestUnlock, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
 import { albumActions, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
@@ -471,7 +474,25 @@ async function refresh() {
     const next = await getAlbum(props.album)
     if (request !== revision) return
     if (next.encrypted) {
-      const access = await openAlbum(props.album, router.currentRoute.value.hash)
+      const hash = router.currentRoute.value.hash
+      if (loggedIn.value && !unlocked.value && !hash.startsWith('#key=')) {
+        album.value = null
+        failed.value = false
+        gate.value = 'vault'
+        return
+      }
+      const access = await openAlbum(props.album, hash).catch((e) => {
+        if (!(e as { incomplete?: boolean }).incomplete) throw e
+        return null
+      })
+      if (request !== revision) return
+      if (!access) {
+        album.value = null
+        failed.value = false
+        if (loggedIn.value) error.value = __('It was deleted, or the owner has not shared it with you. Ask them to share it again.')
+        else gate.value = 'incomplete'
+        return
+      }
       if (next.key_title) {
         try {
           Object.assign(next, await readAlbumDetails(access, next.key_title))
@@ -517,7 +538,7 @@ async function refresh() {
     }
     error.value = loggedIn.value
       ? __('It was deleted, or the owner has not shared it with you. Ask them to share it again.')
-      : __('Sign in to see this album.')
+      : __('This link no longer works. If the album was shared with you by name, sign in to open it.')
   }
 }
 refresh()
@@ -595,7 +616,7 @@ async function downloadAll() {
   download(files.map((name) => ({ name, album: props.album }) as Photo))
 }
 
-const gate = ref<'locked' | 'expired' | 'missing' | null>(null)
+const gate = ref<'locked' | 'expired' | 'missing' | 'vault' | 'incomplete' | null>(null)
 const gateInfo = ref<AlbumGate | null>(null)
 const wall = computed<{ icon: Component; title: string; text: string; route?: string; action?: string } | null>(() => {
   if (gate.value === 'locked')
@@ -611,6 +632,18 @@ const wall = computed<{ icon: Component; title: string; text: string; route?: st
       icon: LucideLink2Off,
       title: __('This link has expired'),
       text: __('Ask the person who shared it for a new one.'),
+    }
+  if (gate.value === 'vault')
+    return {
+      icon: LucideLock,
+      title: __('This album is encrypted'),
+      text: __('Unlock Photos to open it.'),
+    }
+  if (gate.value === 'incomplete')
+    return {
+      icon: LucideLink2Off,
+      title: __('This link is incomplete'),
+      text: __('Ask the person who shared it to copy the full link again.'),
     }
   if (gate.value === 'missing')
     return {

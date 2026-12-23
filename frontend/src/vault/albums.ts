@@ -174,7 +174,7 @@ async function resolveKey(album: string, hash: string, access: Access) {
   } else if (access.owner) {
     key = await ownerKey(currentKey(), access.epoch)
   } else {
-    if (!access.packet) throw new Error(__('Open the complete link from the album owner.'))
+    if (!access.packet) throw Object.assign(new Error(__('Open the complete link from the album owner.')), { incomplete: true })
     key = await unseal(currentKey(), access.packet)
   }
   return { album, key: requireKey(key), epoch: access.epoch }
@@ -339,7 +339,7 @@ async function recipientPacket(key: VaultKey, principal: string, required = true
   const s = await sodium()
   const recipient = await call<string>('lookup', { user: principal })
   if (!recipient && !required) return ''
-  if (!recipient) throw new Error(__('Ask this person to open the updated Photos app first.'))
+  if (!recipient) throw new Error(__('This person has not set up Photos yet. Ask them to open Photos once, then share again.'))
   return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
 }
 

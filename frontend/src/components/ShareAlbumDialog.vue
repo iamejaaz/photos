@@ -9,7 +9,7 @@
         {{ __('People you add can see every photo in your library, and the ones you add later.') }}
       </div>
       <div v-if="album.encrypted" class="text-base text-ink-gray-6">
-        {{ __('Invite people who have opened the latest Photos app. They can view and download these items. Removing access will also replace any public link.') }}
+        {{ __('Invite people who have set up Photos. They can view and download these items. Removing access will also replace any public link.') }}
       </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
@@ -97,7 +97,7 @@
             :tooltip="__('Remove access')"
             :disabled="Boolean(busy)"
             :loading="busy === person.principal"
-            @click="remove(person.principal)"
+            @click="album.encrypted && role(PUBLIC) ? (removing = person) : remove(person.principal)"
           >
             <template #icon><LucideX class="size-4" /></template>
           </Button>
@@ -139,6 +139,21 @@
           </template>
         </li>
       </ul>
+    </div>
+  </Dialog>
+  <Dialog
+    :open="Boolean(removing)"
+    :title="__('Remove {0}?', [removing?.name])"
+    theme="red"
+    size="sm"
+    :actions="[
+      { label: __('Cancel'), onClick: () => (removing = null) },
+      { label: __('Remove'), variant: 'solid', theme: 'red', onClick: confirmRemove },
+    ]"
+    @update:open="(value) => !value && (removing = null)"
+  >
+    <div class="text-base text-ink-gray-6">
+      {{ __('The current public link will stop working. You get a new link to send again.') }}
     </div>
   </Dialog>
 </template>
@@ -282,6 +297,12 @@ async function write(principal: string, run: () => Promise<unknown>, removing = 
 
 const setRole = (principal: string, next: number) => write(principal, () => grants.value.put(principal, { role: next }))
 const remove = (principal: string) => write(principal, () => grants.value.remove(principal), true)
+const removing = ref<{ principal: string; name: string } | null>(null)
+function confirmRemove() {
+  const person = removing.value
+  removing.value = null
+  if (person) remove(person.principal)
+}
 const setGeneral = (principal: string, on: boolean) =>
   write(
     principal,
