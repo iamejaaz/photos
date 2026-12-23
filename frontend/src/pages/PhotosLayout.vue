@@ -85,6 +85,7 @@
       </div>
     </div>
     <VaultDialog v-if="loggedIn && vaultVisible" />
+    <ApproveDevice v-if="loggedIn && unlocked" />
     <UploadPanel v-if="loggedIn" ref="uploadPanel" />
     <MovieProgress v-if="loggedIn" :upload-panel="uploadPanel" />
     <Lightbox />
@@ -128,6 +129,7 @@ import LucideUpload from '~icons/lucide/upload'
 
 import { enrolled, unlocked, visible as vaultVisible } from '../vault/session'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
+const ApproveDevice = defineAsyncComponent(() => import('../vault/ApproveDevice.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const UpdateBanner = defineAsyncComponent(() => import('../components/UpdateBanner.vue'))
 const OfflineNotice = defineAsyncComponent(() => import('../components/OfflineNotice.vue'))

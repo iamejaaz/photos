@@ -5,7 +5,7 @@
  "autoname": "hash",
  "engine": "InnoDB",
  "creation": "2026-12-20 00:00:00.000000",
- "modified": "2026-12-22 23:10:00.000000",
+ "modified": "2026-12-23 19:40:00.000000",
  "field_order": [
   "user",
   "envelope",
@@ -17,7 +17,8 @@
   "app_seen",
   "old_app_seen",
   "has_password",
-  "recovery_saved"
+  "recovery_saved",
+  "devices"
  ],
  "fields": [
   {
@@ -102,6 +103,15 @@
    "fieldtype": "Check",
    "label": "Recovery Saved",
    "default": "0"
+  },
+  {
+   "fieldname": "devices",
+   "fieldtype": "Small Text",
+   "label": "Devices",
+   "hidden": 1,
+   "no_copy": 1,
+   "read_only": 1,
+   "permlevel": 1
   }
  ],
  "permissions": []
