@@ -609,7 +609,7 @@ async function downloadAll() {
       seen = handle.feed.rows.length
       await handle.loadMore()
     }
-    return download(handle.feed.rows)
+    return download(handle.feed.rows, album.value.title)
   }
   if (!import.meta.env.VITE_NATIVE) return startExport(() => exportAlbum(props.album))
   const files = await getAlbumFiles(props.album)
