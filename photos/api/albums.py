@@ -141,10 +141,14 @@ def album_gate(album: str):
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=10, seconds=10 * 60)
-@rate_limit(key="album", ip_based=False, limit=30, seconds=10 * 60)
 def unlock_album(album: str, password: str):
+    failed = frappe.cache.make_key(f"photos-unlock-failed:{album}")
+    if frappe.utils.cint(frappe.safe_decode(frappe.cache.get(failed))) >= UNLOCK_FAILURES:
+        frappe.throw("Too many wrong passwords. Try again in a few minutes.", frappe.RateLimitExceededError)
     saved = get_decrypted_password(ALBUM, album, "link_password", raise_exception=False)
     if not saved or not _has_public_link(album) or not hmac.compare_digest(saved, password or ""):
+        if frappe.cache.incr(failed) == 1:
+            frappe.cache.expire(failed, 10 * 60)
         frappe.throw("That password is not right.", frappe.AuthenticationError)
     frappe.local.cookie_manager.set_cookie(
         f"photos_album_{album}", _token(album, saved), max_age=30 * 24 * 60 * 60, httponly=True
@@ -621,6 +625,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     return {"rows": rows[:limit], "has_next": len(rows) > limit, "next_start": start + min(len(rows), limit)}
 
 
+UNLOCK_FAILURES = 60
 SELFIE_MAX_SIZE = 15 * 1024 * 1024
 SELFIE_MAX_PIXELS = 50_000_000
 
