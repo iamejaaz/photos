@@ -6,6 +6,9 @@
           <template #icon><LucideX :class="phone ? 'size-5' : 'size-4'" /></template>
         </Button>
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
+        <span v-if="!actions.length && mode === 'album'" class="text-sm text-ink-gray-5">
+          {{ __('Downloads are turned off for this album.') }}
+        </span>
       </div>
       <div v-if="!phone" class="flex items-center gap-1">
         <Tooltip v-for="action in inlineActions" :key="action.label" :text="action.label">
