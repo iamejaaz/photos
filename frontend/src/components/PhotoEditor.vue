@@ -410,6 +410,16 @@ function load() {
   image.onerror = () => {
     if (props.photo?.name === name) status.value = 'failed'
   }
+  if (props.photo.encrypted) {
+    try {
+      const { prepareOriginal } = await import('../vault/media')
+      const url = await prepareOriginal(name, props.photo.album)
+      if (props.photo?.name === name) image.src = url
+    } catch {
+      if (props.photo?.name === name) status.value = 'failed'
+    }
+    return
+  }
   image.crossOrigin = 'anonymous'
   image.src = originalUrl(name)
 }

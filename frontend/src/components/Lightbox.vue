@@ -342,6 +342,9 @@
             <span class="text-lg font-medium">{{ __('Info') }}</span>
           </div>
           <div v-if="details" class="flex flex-col gap-5 px-5 pb-8 text-base max-sm:pb-4">
+            <p v-if="photo.encrypted && photo.write" class="text-sm text-ink-gray-5">
+              {{ __('Captions, dates and places cannot be changed for encrypted photos yet. Edit saves a new copy.') }}
+            </p>
             <Textarea
               v-if="canWriteMetadata"
               v-model="caption"
@@ -597,7 +600,7 @@ import LucideX from '~icons/lucide/x'
 
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
-import { enrolled } from '../vault/session'
+import { enrolled, unlocked } from '../vault/session'
 import { prepareLive, prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
@@ -638,7 +641,12 @@ const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
 const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
 const canWriteMetadata = computed(() => photo.value?.write && !photo.value.encrypted)
-const canEdit = computed(() => canWriteMetadata.value && (!isVideo(photo.value!) || enrolled.value === false))
+const canEdit = computed(() => {
+  const current = photo.value
+  if (!current?.write) return false
+  if (current.encrypted) return !isVideo(current) && unlocked.value && current.download !== 0
+  return !isVideo(current) || enrolled.value === false
+})
 const loaded = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
