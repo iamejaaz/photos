@@ -103,6 +103,7 @@ export async function requestApproval(
     return 'expired'
   } finally {
     pair.privateKey.fill(0)
+    void call('send', { user, request, part: 'answer', packet: 'denied' }).catch(() => {})
   }
 }
 
@@ -152,8 +153,9 @@ export function watchApprovals(
           const nonce = random(24)
           packet = base64(join(nonce, s.crypto_box_easy(requireKey(key()), nonce, opening.subarray(0, 32), current.secret)))
         }
-        await call('send', { user, request: current.id, part: 'answer', packet })
+        const sent = await call<boolean>('send', { user, request: current.id, part: 'answer', packet })
         if (mine === current) drop()
+        if (!sent && allow) throw new Error('over')
       },
     })
   }
