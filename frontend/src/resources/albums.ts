@@ -16,6 +16,9 @@ export interface Album {
   title: string
   description?: string
   cover: string | null
+  cover_title?: string
+  cover_key?: string
+  cover_thumb?: string
   count: number
   owner: string
   owner_name: string

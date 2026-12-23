@@ -1,5 +1,5 @@
 import { siteOrigin } from '../native/site'
-import { base64, decode, open, requireKey, seal, sodium, type VaultKey } from './crypto'
+import { base64, decode, decryptPreview, open, requireKey, seal, sodium, type VaultKey } from './crypto'
 import { currentKey } from './session'
 import { privateCall, privateFetch } from './transport'
 
@@ -172,6 +172,23 @@ export async function readTitle(access: OpenAlbum, packet: string) {
 
 type AlbumRow = {
   name: string; title: string; encrypted?: number; key_title?: string; key_epoch?: string; key_packet?: string
+  cover?: string | null; cover_title?: string; cover_key?: string; cover_thumb?: string
+}
+
+const covers = new Map<string, string>()
+
+async function readCover(access: OpenAlbum, row: AlbumRow) {
+  if (!row.cover || !row.cover_title || !row.cover_key) return
+  const id = [row.name, access.epoch, row.cover, row.cover_key].join(':')
+  if (!covers.has(id)) {
+    const path = '/api/method/photos.api.album_keys.content?kind=preview&album=' + encodeURIComponent(row.name) + '&node='
+    const response = await privateFetch(path + encodeURIComponent(row.cover))
+    if (!response.ok) return
+    const wrap = { packet: row.cover_key, context: albumContext(access.epoch, row.cover) }
+    const { thumb } = await decryptPreview(access.key, row.cover_title, await response.arrayBuffer(), wrap)
+    covers.set(id, 'data:image/jpeg;base64,' + thumb)
+  }
+  return covers.get(id)
 }
 
 export async function readTitles<T extends AlbumRow>(rows: T[]) {
@@ -184,7 +201,8 @@ export async function readTitles<T extends AlbumRow>(rows: T[]) {
         epoch: row.key_epoch, public: false, owner: !row.key_packet, packet: row.key_packet || null,
       })
       const title = await readTitle(access, row.key_title)
-      if (master === currentKey()) row.title = title
+      const cover = await readCover(access, row).catch(() => undefined)
+      if (master === currentKey()) Object.assign(row, { title, cover_thumb: cover })
     } catch {
       row.title = __('Encrypted album')
     } finally {

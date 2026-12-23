@@ -62,6 +62,9 @@ class TestAlbumKeys(IntegrationTestCase):
         self.assertEqual(albums.get_album(self.album).key_title, packet(55))
         keys.share(self.album, self.epoch, self.friend, packet(80))
         self.assertEqual(keys.owner_state(self.album)["recipients"], {self.friend: packet(80)})
+        summary = albums.albums()[0]
+        self.assertEqual((summary.cover, summary.cover_title, summary.cover_key), (self.file, "a" * 64 + ".penc", packet(72)))
+        self.assertTrue(summary.latest)
         frappe.set_user(self.friend)
         self.assertEqual(keys.register(packet(32, 2), packet(72, 2))["public_key"], packet(32))
         self.assertRaises(frappe.PermissionError, keys.confirm, "0" * 64)

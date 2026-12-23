@@ -22,8 +22,8 @@
           class="flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0"
         >
           <img
-            v-if="link.cover && !link.encrypted"
-            :src="thumbnailUrl(link.cover, link.name)"
+            v-if="link.cover_thumb || (link.cover && !link.encrypted)"
+            :src="link.cover_thumb ?? thumbnailUrl(link.cover!, link.name)"
             class="size-10 shrink-0 rounded-4 object-cover"
             alt=""
           />
@@ -126,8 +126,8 @@
         >
           <div class="relative aspect-square overflow-hidden rounded-7 bg-surface-gray-2">
             <img
-              v-if="album.cover && !album.encrypted"
-              :src="thumbnailUrl(album.cover, album.name)"
+              v-if="album.cover_thumb || (album.cover && !album.encrypted)"
+              :src="album.cover_thumb ?? thumbnailUrl(album.cover!, album.name)"
               class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
               alt=""
             />

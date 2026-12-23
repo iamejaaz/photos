@@ -340,7 +340,7 @@ def _summaries(names):
     }
     for row in rows:
         items = (
-            members(row.name).select(Node.name).run()
+            members(row.name).select(Node.name, Node.title, AlbumItem.wrapped_key).run()
             if row.encrypted else visible_files(row.name, Order.desc)
         )
         row.count = len(items)
@@ -350,7 +350,7 @@ def _summaries(names):
             row.key_packet = packet_for(
                 {key: value for key, value in grants.items() if (row.name, key) in direct}, frappe.session.user
             )
-            row.cover = row.earliest = row.latest = None
+            row.cover, row.cover_title, row.cover_key = items[0] if items else (None, None, None)
         elif not row.cover or row.cover not in items:
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")
