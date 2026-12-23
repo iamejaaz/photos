@@ -1,16 +1,22 @@
 import json
 
 import frappe
+from frappe.rate_limiter import rate_limit
 
 from photos import drive
+from photos.utils import names
 from photos.utils.permissions import can_access
 
 IMPORT = "Photo Import"
+MAX_FILES = 100
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=10, seconds=60 * 60, user_based=True)
 def create_import(files: list[str] | str):
-    files = json.loads(files) if isinstance(files, str) else files
+    files = list(dict.fromkeys(names(files)))
+    if not files or len(files) > MAX_FILES:
+        frappe.throw("Pick up to {0} .zip files from Google Takeout.".format(MAX_FILES))
     for name in files:
         file = frappe.db.get_value(drive.NODE, name, ["root", "title"], as_dict=True)
         root = drive.personal_root(create=False)
