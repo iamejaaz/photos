@@ -681,7 +681,12 @@ const moreActions = computed(() => {
         onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
       })
     if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
-  }
+  } else if (photo.value?.mine && albumActions.value?.album === albumName.value)
+    items.push({
+      label: __('Remove from album'),
+      icon: LucideImageMinus,
+      onClick: () => photo.value && albumActions.value?.remove([photo.value.name]),
+    })
   return items
 })
 const livePlaying = ref(false)
