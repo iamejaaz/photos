@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 import frappe
 import requests
+from frappe.rate_limiter import rate_limit
 from frappe.utils import get_url
 from frappe.utils.password import get_decrypted_password, remove_encrypted_password, set_encrypted_password
 
@@ -182,11 +183,14 @@ def picking_done(session_id: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=20, seconds=60 * 60, user_based=True)
 def import_picked(session_id: str):
     frappe.enqueue(
         "photos.api.google.run_import",
         queue="long",
         timeout=4 * 60 * 60,
+        job_id=f"photos-google-import:{frappe.session.user}:{session_id}",
+        deduplicate=True,
         session_id=session_id,
         user=frappe.session.user,
     )
