@@ -5,9 +5,9 @@
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
-        :description="enrolled ? __('Your photos are encrypted, so the server cannot pack them. To download them, select photos in Photos and press Download.') : __('Get one zip file with all your photos and videos.')"
+        :description="enrolled ? __('Encrypted photos are not in the export. To download them, select photos in Photos and press Download.') : __('Get one zip file with all your photos and videos.')"
       >
-        <Button v-if="!enrolled" @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
+        <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
       </SettingsRow>
       <SettingsRow
         :title="__('Delete unencrypted photos')"
@@ -93,6 +93,7 @@ import {
 import { errorText } from '../../resources/drive'
 import { exportLibrary } from '../../resources/export'
 import { startExport } from '../../data/imports'
+import { enrolled } from '../../vault/session'
 
 const confirm = ref<'library' | 'account' | null>(null)
 const typed = ref('')
