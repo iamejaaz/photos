@@ -389,7 +389,7 @@
                   :subtitle="__('Through the album link')"
                 />
                 <InfoRow
-                  v-if="meta?.latitude != null && meta?.longitude != null"
+                  v-if="meta?.latitude != null && meta?.longitude != null && (meta.latitude || meta.longitude)"
                   :icon="LucideMapPin"
                   :title="meta.place || `${meta.latitude.toFixed(4)}, ${meta.longitude.toFixed(4)}`"
                   :subtitle="
