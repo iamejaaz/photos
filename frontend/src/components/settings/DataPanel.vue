@@ -5,7 +5,7 @@
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
         :title="__('Download your photos')"
-        :description="__('Exports exclude encrypted photos. Download those individually from Photos.')"
+        :description="enrolled ? __('Encrypted photos are not in the export. To download them, select photos in Photos and press Download.') : __('Get one zip file with all your photos and videos.')"
       >
         <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
       </SettingsRow>
@@ -93,6 +93,7 @@ import {
 import { errorText } from '../../resources/drive'
 import { exportLibrary } from '../../resources/export'
 import { startExport } from '../../data/imports'
+import { enrolled } from '../../vault/session'
 
 const confirm = ref<'library' | 'account' | null>(null)
 const typed = ref('')

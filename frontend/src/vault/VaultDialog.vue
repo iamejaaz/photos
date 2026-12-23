@@ -121,7 +121,10 @@ const hint = computed(() => {
       : offerPasskey.value
         ? __('Approve this device from another one, or use your passkey.')
         : __('Approve this device from one where your photos are already open.')
-  if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
+  if (!creating.value)
+    return approving.value
+      ? __('Allow this device from another one, or type your Photos password.')
+      : __('Enter your Photos password to see your photos on this device.')
   if (!showField.value) return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. A passkey unlocks them with your fingerprint or face.')
   return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })

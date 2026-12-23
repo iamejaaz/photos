@@ -31,7 +31,7 @@ export async function loadAlbums() {
 watch(unlocked, (ready) => {
   if (ready) void loadAlbums().catch(() => {})
   else for (const album of [...albums.value, ...sharedAlbums.value]) {
-    if (album.encrypted) album.title = __('Encrypted album')
+    if (album.encrypted) album.title = __('Locked album')
   }
 })
 
