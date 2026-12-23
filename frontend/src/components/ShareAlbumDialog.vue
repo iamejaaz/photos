@@ -83,9 +83,7 @@
             <div class="truncate text-base font-medium text-ink-gray-8">{{ person.name }}</div>
             <div class="truncate text-sm text-ink-gray-5">{{ person.user ? person.principal : __('Group') }}</div>
           </div>
-          <span v-if="album.encrypted" class="text-base text-ink-gray-6">{{ __('Can view') }}</span>
           <Select
-            v-else
             class="w-36 shrink-0 sm:w-40"
             :model-value="person.role"
             :options="rolesFor(person.role)"
@@ -180,7 +178,8 @@ const ROLES = [
 ]
 const MANAGE = { value: DRIVE_ROLES.manage, label: __('Can manage'), description: __('Also share the album') }
 const roles = computed(() => {
-  if (props.library || props.album.encrypted) return ROLES.slice(0, 1)
+  if (props.library) return ROLES.slice(0, 1)
+  if (props.album.encrypted) return ROLES.slice(0, 2)
   if (enrolled.value !== false || props.album.allow_plaintext_upload === false)
     return ROLES.filter((entry) => entry.value !== DRIVE_ROLES.upload)
   return ROLES
@@ -264,7 +263,10 @@ async function write(principal: string, run: () => Promise<unknown>, removing = 
         await revokeAlbumKey(props.album.name, principal)
         if (principal !== PUBLIC && role(PUBLIC))
           toast.info(__('The previous link has stopped working. Share the new link with anyone who needs it.'))
-      } else await shareAlbumKey(props.album.name, principal)
+      } else {
+        if (!role(principal)) await shareAlbumKey(props.album.name, principal)
+        if (!principal.startsWith('$')) await run()
+      }
     } else await run()
     changed.value = true
   } catch (error) {

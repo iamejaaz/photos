@@ -84,6 +84,17 @@ class TestAlbumKeys(IntegrationTestCase):
         frappe.set_user(self.friend)
         self.assertRaises(frappe.PermissionError, keys.content, self.album, self.file, "original")
 
+    def test_member_with_edit_role_adds_own_photo(self):
+        keys.share(self.album, self.epoch, self.friend, packet(80))
+        drive.grant(albums.album_node(self.album), self.friend, drive.EDIT)
+        frappe.set_user(self.friend)
+        title = "b" * 64 + ".penc"
+        own = drive.store(drive.library_folder(), title, b"PHS1" + (176).to_bytes(4, "big") + title[:64].encode() + bytes(154))
+        self.assertEqual(keys.add(self.album, self.epoch, {own: packet(72, 3)}), 1)
+        frappe.set_user(self.owner)
+        self.assertEqual(keys.owner_state(self.album)["items"][own], packet(72, 3))
+        self.assertEqual(albums.albums()[0].count, 2)
+
     def test_revoke_drops_disabled_members(self):
         keys.share(self.album, self.epoch, self.friend, packet(80))
         keys.share(self.album, self.epoch, albums.PUBLIC, "")
