@@ -15,6 +15,7 @@ dayjs.extend(relativeTime)
 const call = <T>(method: string, data: object) => privateCall<T>('photos.api.device_approval.' + method, data)
 const random = (size: number) => crypto.getRandomValues(new Uint8Array(size))
 const hex = (bytes: Uint8Array) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('')
+const GATHER = 5000
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function join(...parts: Uint8Array[]) {
@@ -83,7 +84,7 @@ export const listDevices = (user: string) => call<Device[]>('devices', { user })
 export async function requestApproval(
   user: string,
   scope: string,
-  update: (state: { devices?: Device[]; number?: number; by?: string }) => void,
+  update: (state: { devices?: Device[]; numbers?: { name: string; number: number }[] }) => void,
   alive: () => boolean,
 ): Promise<VaultKey | 'denied' | 'expired'> {
   const s = await sodium()
@@ -92,25 +93,35 @@ export async function requestApproval(
   const request = hex(random(16))
   try {
     const devices = await call<Device[]>('ask', {
-      user, request, commit: base64(hash(s, 'commit', scope, opening)), name: deviceName(),
+      user, request, commit: base64(hash(s, 'commit', scope, opening)), name: deviceName(), multi: 1,
     })
     update({ devices: devices.filter((row) => row.device !== deviceId()).sort((a, b) => a.ago - b.ago) })
-    let peer: Uint8Array | undefined
+    let peers: Uint8Array[] | undefined
+    let first = 0
     const end = Date.now() + 280000
     while (alive() && Date.now() < end) {
-      await sleep(peer ? 1500 : 2500)
-      const state = await call<{ key: string | null; answer: string | null; by?: string | null }>('poll', { user, request }).catch(() => null)
+      await sleep(peers ? 1500 : 2500)
+      const state = await call<{ answer: string | null; keys: { name: string; key: string }[] }>('poll', { user, request }).catch(() => null)
       if (!state || !alive()) continue
-      if (!peer && state.key) {
-        peer = decode(state.key, 32)
+      if (!peers && state.keys.length) {
+        first ||= Date.now()
+        if (Date.now() - first < GATHER) continue
+        const found = state.keys.map((row) => ({ name: row.name, key: decode(row.key, 32) }))
+        peers = found.map((row) => row.key)
         await call('send', { user, request, part: 'opening', packet: base64(opening) })
-        const by = state.by ? new TextDecoder().decode(Uint8Array.from(state.by.match(/../g) ?? [], (x) => parseInt(x, 16))) : undefined
-        update({ number: number(s, scope, opening, peer), by })
+        update({ numbers: found.map((row) => ({ name: row.name, number: number(s, scope, opening, row.key) })) })
       }
-      if (peer && state.answer) {
+      if (peers && state.answer) {
         if (state.answer === 'denied') return 'denied'
         const packet = decode(state.answer, 72)
-        return s.crypto_box_open_easy(packet.subarray(24), packet.subarray(0, 24), peer, pair.privateKey)
+        for (const peer of peers) {
+          try {
+            return s.crypto_box_open_easy(packet.subarray(24), packet.subarray(0, 24), peer, pair.privateKey)
+          } catch {
+            continue
+          }
+        }
+        return 'expired'
       }
     }
     return 'expired'
