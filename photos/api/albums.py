@@ -341,7 +341,10 @@ def _summaries(names):
     }
     for row in rows:
         items = (
-            members(row.name).select(Node.name, Node.title, AlbumItem.wrapped_key).run()
+            members(row.name)
+            .select(Node.name, Node.title, AlbumItem.wrapped_key)
+            .orderby(AlbumItem.creation, order=Order.desc)
+            .run()
             if row.encrypted else visible_files(row.name, Order.desc)
         )
         row.count = len(items)
