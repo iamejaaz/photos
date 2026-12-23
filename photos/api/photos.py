@@ -13,6 +13,7 @@ from photos import drive
 from photos.smart import clip
 from photos.utils.metadata import HASH_SIZE, enqueue_missing, file_hash
 from photos.utils.permissions import can_access, photo_access
+from photos.utils import names
 
 Node = frappe.qb.DocType(drive.NODE)
 Container = frappe.qb.DocType(drive.NODE).as_("container")
@@ -576,7 +577,7 @@ def delete_trashed(names, user, encrypted=0, include_hidden=False):
 
 @frappe.whitelist(methods=["POST"])
 def set_archived(files: list[str] | str, archived: bool = True):
-    files = _as_list(files)
+    files = names(files)
     archived = frappe.parse_json(archived) if isinstance(archived, str) else archived
     user = frappe.session.user
     frappe.db.delete("Photo Archive", {"user": user, "file": ["in", files]})
@@ -814,7 +815,7 @@ def save_to_library(files: list[str] | str, album: str | None = None):
     from photos.api.albums import can_read, can_take
     from photos.utils.library import add_file
 
-    files = _as_list(files)
+    files = names(files)
     root = drive.personal_root()
     saved = []
     for name in files:

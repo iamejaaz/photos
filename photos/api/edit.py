@@ -1,4 +1,3 @@
-import json
 from datetime import timedelta
 
 import frappe
@@ -8,6 +7,7 @@ from frappe.utils import get_datetime
 from photos import drive
 from photos.api.albums import can_take
 from photos.smart import places
+from photos.utils import names as name_list
 
 METADATA = "Photo Metadata"
 
@@ -66,7 +66,7 @@ def search_places(query: str):
 def _writable(files):
     from photos.utils.metadata import extract
 
-    names = json.loads(files) if isinstance(files, str) else files
+    names = name_list(files)
     for name in names:
         if not drive.can(name, drive.EDIT) or frappe.db.get_value(drive.NODE, name, "mime") == "application/octet-stream":
             frappe.throw("You can only edit your own photos.", frappe.PermissionError)
@@ -185,7 +185,7 @@ def create_animation(files: list[str] | str, album: str | None = None):
     from photos.utils import formats
     from photos.utils.library import add_file
 
-    names = json.loads(files) if isinstance(files, str) else files
+    names = name_list(files)
     rows = frappe.get_all(
         drive.NODE,
         filters={"name": ["in", names], "kind": "file", "mime": ["like", "image/%"]},
