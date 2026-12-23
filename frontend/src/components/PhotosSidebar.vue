@@ -75,6 +75,7 @@ import { albums } from '../data/albums'
 import { clearRecentSearches } from '../data/search'
 import { getStorage, spaceText } from '../resources/account'
 import { upload } from '../data/uploads'
+import { enrolled } from '../vault/session'
 import { libraryShare, openSettings, settings, shortcutsHelp } from '../data/dialogs'
 import { themeOptions } from '../data/theme'
 import { hasNewShares } from '../data/prefs'
@@ -129,11 +130,9 @@ const menuItems = computed(() => [
         icon: 'lucide-users',
         onClick: () => (libraryShare.open = true),
       },
-      {
-        label: __('Import from Google Photos'),
-        icon: 'lucide-hard-drive-download',
-        onClick: () => openSettings('import'),
-      },
+      ...(enrolled.value === false
+        ? [{ label: __('Import from Google Photos'), icon: 'lucide-hard-drive-download', onClick: () => openSettings('import') }]
+        : []),
       { label: __('Settings'), icon: 'lucide-settings', onClick: () => openSettings() },
       {
         label: __('Keyboard shortcuts'),
