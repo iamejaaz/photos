@@ -9,7 +9,7 @@
         {{ __('People you add can see every photo in your library, and the ones you add later.') }}
       </div>
       <div v-if="album.encrypted" class="text-base text-ink-gray-6">
-        {{ __('Invite people who have set up Photos. They can view and download these items. Removing access will also replace any public link.') }}
+        {{ __('People need to have set up Photos first.') }}
       </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
