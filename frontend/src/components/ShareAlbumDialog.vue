@@ -6,7 +6,11 @@
   >
     <div class="flex flex-col gap-4">
       <div v-if="library" class="text-base text-ink-gray-6">
-        {{ __('People you add can see every photo in your library, and the ones you add later.') }}
+        {{
+          enrolled
+            ? __('People you add see only photos that are not encrypted. Photos you add now are encrypted on your device, so share an album to show those.')
+            : __('People you add can see every photo in your library, and the ones you add later.')
+        }}
       </div>
       <div v-if="album.encrypted" class="text-base text-ink-gray-6">
         {{ __('People need to have set up Photos first.') }}
