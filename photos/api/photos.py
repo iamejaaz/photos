@@ -307,6 +307,9 @@ def page(query, start, limit, favourites_only=False):
         for row in protected:
             row["encrypted"] = 1
             row["archived"] = row["name"] in archived
+        from photos.api.vault import attach_edits
+
+        attach_edits(protected)
     missing = [row["name"] for row in rows if not row.get("metadata") and not row.get("encrypted")]
     if missing:
         enqueue_missing(missing)

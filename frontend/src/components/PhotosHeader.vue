@@ -355,6 +355,11 @@ const selectionActions = computed<Action[]>(() => {
       { label: __('Hide'), icon: LucideEyeOff, more: true, run: () => hide(writable()) },
       { label: __('Archive'), icon: LucideArchive, more: true, run: (names) => archive(names) },
     ]
+    if (unlocked.value)
+      tidy.unshift(
+        { label: __('Edit date'), icon: LucideCalendarClock, keepSelection: true, more: true, run: () => editMetadata('date', writable()) },
+        { label: __('Edit location'), icon: LucideMapPin, keepSelection: true, more: true, run: () => editMetadata('location', writable()) },
+      )
     return allEncrypted ? [share, favourite, addToAlbum, save, ...tidy, toTrash] : [save, favourite, ...tidy, toTrash]
   }
   if (props.mode === 'person')

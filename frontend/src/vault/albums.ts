@@ -106,18 +106,27 @@ export async function indexUpload(master: VaultKey, node: string, file: File) {
   await privateCall('photos.api.vault.set_index', { node, packet })
 }
 
-export async function readIndex(master: VaultKey, rows: [string, string, string | null, string][]) {
+export async function readIndex(master: VaultKey, rows: [string, string, string | null, string | null, string | null][]) {
+  const { readEdits, shown } = await import('./edits')
   const s = await sodium()
   const keys = new Map<string, Uint8Array>()
   const entries: (IndexEntry & { name: string; title: string })[] = []
   try {
-    for (const [name, title, header, packet] of rows) {
-      const sealed = header?.split('.')[0]
-      if (sealed && !keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
-      const key = sealed ? keys.get(sealed)! : master
-      const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
-      entries.push({ ...JSON.parse(new TextDecoder().decode(raw)), name, title })
-      raw.fill(0)
+    for (const [name, title, header, packet, edits] of rows) {
+      const entry: IndexEntry = {}
+      if (packet) {
+        const sealed = header?.split('.')[0]
+        if (sealed && !keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
+        const key = sealed ? keys.get(sealed)! : master
+        const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
+        Object.assign(entry, JSON.parse(new TextDecoder().decode(raw)))
+        raw.fill(0)
+      }
+      if (edits) {
+        const { latitude, longitude, place } = shown(await readEdits(name, edits).catch(() => ({})))
+        if (latitude !== undefined) Object.assign(entry, { latitude, longitude, place: place ?? undefined })
+      }
+      entries.push({ ...entry, name, title })
     }
     if (currentKey() !== master) throw new Error()
     return entries
