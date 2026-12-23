@@ -149,7 +149,7 @@ def status():
     envelope = account.envelope if account else None
     if envelope is not None and not _valid(envelope):
         frappe.throw("Invalid wrapped keys")
-    if not envelope and _files(("Active", "Trashed")).select("name").limit(1).run():
+    if not envelope and _files().select("name").limit(1).run():
         frappe.throw("Encrypted files exist but their key record is missing. Restore the key record first.")
     level = cint(frappe.get_request_header("X-Photos-App")) if getattr(frappe.local, "request", None) else 0
     if account and level:
