@@ -177,7 +177,7 @@
     </div>
     <ActivityPanel
       v-if="showActivity"
-      class="sticky top-0 h-[calc(100vh-3rem)]"
+      class="md:sticky md:top-0 md:h-[calc(100vh-3rem)]"
       :album="album.name"
       :can-moderate="Boolean(album.access?.owner)"
       @close="showActivity = false"
