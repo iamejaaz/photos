@@ -12,9 +12,6 @@
             : __('People you add can see every photo in your library, and the ones you add later.')
         }}
       </div>
-      <div v-if="album.encrypted" class="text-base text-ink-gray-6">
-        {{ __('People need to have set up Photos first.') }}
-      </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Combobox
           v-model:query="query"
@@ -106,6 +103,22 @@
             <template #icon><LucideX class="size-4" /></template>
           </Button>
         </li>
+        <li v-for="person in waiting" :key="'w' + person.principal" class="flex items-center gap-3 py-2">
+          <Avatar size="xl" :image="person.image ?? undefined" :label="person.name" />
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-base font-medium text-ink-gray-8">{{ person.name }}</div>
+            <div class="text-sm text-ink-gray-5">{{ __('Gets the album once they set up Photos') }}</div>
+          </div>
+          <Button
+            variant="ghost"
+            :aria-label="__('Cancel sharing with {0}', [person.name])"
+            :tooltip="__('Cancel')"
+            :disabled="Boolean(busy)"
+            @click="cancelWaiting(person.principal)"
+          >
+            <template #icon><LucideX class="size-4" /></template>
+          </Button>
+        </li>
         <li v-if="!library && !album.encrypted" class="flex items-center gap-3 py-2">
           <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-6">
             <LucideBuilding2 class="size-4" />
@@ -174,11 +187,11 @@ import LucideX from '~icons/lucide/x'
 import { api, client } from '@/api'
 import { GENERAL, PUBLIC, type GrantList, groupName, groupPrincipal, nodeGrants } from '@/apps/drive/client/grants'
 import { DRIVE_ROLES } from '@/apps/drive/client/types'
-import { shareAlbumKey, revokeAlbumKey } from '../vault/albums'
+import { albumInvites, cancelInvite, shareAlbumKey, revokeAlbumKey, type Invite } from '../vault/albums'
 import { type Album, shareUrl } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { errorText } from '../resources/drive'
-import { loadAlbums } from '../data/albums'
+import { finishInvites, loadAlbums } from '../data/albums'
 import AlbumLinkSettings from './AlbumLinkSettings.vue'
 import ShareLink from './ShareLink.vue'
 
@@ -233,15 +246,29 @@ const people = computed(() =>
     }),
 )
 
+const waiting = ref<Invite[]>([])
+async function cancelWaiting(principal: string) {
+  try {
+    await cancelInvite(props.album.name, principal)
+    waiting.value = waiting.value.filter((row) => row.principal !== principal)
+  } catch (error) {
+    toast.error(errorText(error) || __('Could not save. Try again.'))
+  }
+}
 const url = ref('')
 let generation = 0
 async function load() {
   const current = ++generation
   url.value = ''
   try {
-    const listResult = await grants.value.list()
+    if (props.album.encrypted && props.album.access?.owner) await finishInvites()
+    const [listResult, invited] = await Promise.all([
+      grants.value.list(),
+      props.album.encrypted && props.album.access?.owner ? albumInvites(props.album.name).catch(() => []) : [],
+    ])
     if (!open.value || current !== generation) return
     list.value = listResult
+    waiting.value = invited
     if (role(PUBLIC) && !props.library) {
       const link = await shareUrl(props.album.name, Boolean(props.album.encrypted))
       if (open.value && current === generation) url.value = link
@@ -271,7 +298,7 @@ watch(open, (value) => {
   }
 })
 
-async function write(principal: string, run: () => Promise<unknown>, removing = false) {
+async function write(principal: string, run: () => Promise<unknown>, removing = false, waitRole?: number) {
   if (busy.value) return
   const current = generation
   busy.value = principal
@@ -283,8 +310,9 @@ async function write(principal: string, run: () => Promise<unknown>, removing = 
         if (principal !== PUBLIC && role(PUBLIC))
           toast.info(__('The previous link has stopped working. Share the new link with anyone who needs it.'))
       } else {
-        if (!role(principal)) await shareAlbumKey(props.album.name, principal)
-        if (!principal.startsWith('$')) await run()
+        const state = role(principal) ? 'shared' : await shareAlbumKey(props.album.name, principal, waitRole)
+        if (state === 'waiting') toast.info(__('They have not set up Photos yet. They get this album as soon as they do.'))
+        else if (!principal.startsWith('$')) await run()
       }
     } else await run()
     changed.value = true
@@ -376,7 +404,7 @@ const options = computed(() => {
         onClick: shareByLink,
       },
     ]
-  const taken = new Set([list.value?.owner?.id, ...people.value.map((person) => person.principal)])
+  const taken = new Set([list.value?.owner?.id, ...people.value.map((person) => person.principal), ...waiting.value.map((person) => person.principal)])
   return found.value
     .filter((person) => !props.album.encrypted || person.kind === 'user')
     .map((person) => ({
@@ -410,6 +438,6 @@ async function add(principal: string, user: boolean) {
   query.value = ''
   await write(principal, () =>
     grants.value.put(principal, user ? { role: newRole.value, notify: true } : { role: newRole.value }),
-  )
+  false, user ? newRole.value : undefined)
 }
 </script>

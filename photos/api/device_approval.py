@@ -7,6 +7,7 @@ import frappe
 from photos.api.vault import _user
 
 LIFETIME = 300
+KEEP_DAYS = 90
 SIZES = {"key": 32, "opening": 64, "answer": 72}
 
 
@@ -52,7 +53,9 @@ def _seen(user, device, name):
     if last and known.get("name") == name and frappe.utils.time_diff_in_seconds(now, last) < LIFETIME:
         return
     devices[device] = {"name": name, "seen": str(now), "first": known.get("first") or last or str(now)}
+    oldest = str(frappe.utils.add_days(now, -KEEP_DAYS))
     recent = sorted(devices.items(), key=lambda item: item[1]["seen"], reverse=True)[:20]
+    recent = [item for item in recent if item[1]["seen"] >= oldest]
     frappe.db.set_value("Photo Vault", {"user": user}, "devices", json.dumps(dict(recent)), update_modified=False)
 
 
@@ -72,10 +75,10 @@ def devices(user: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def ask(user: str, request: str, commit: str, name: str):
+def ask(user: str, request: str, commit: str, name: str, multi: bool = False):
     _stage(user, request, "key")
     _packet(commit, 32)
-    record = {"id": request, "commit": commit, "name": (name or "")[:60]}
+    record = {"id": request, "commit": commit, "name": (name or "")[:60], "multi": int(bool(frappe.utils.cint(multi)))}
     frappe.cache.set(_slot(user), json.dumps(record), ex=LIFETIME)
     return devices(user)
 
@@ -89,12 +92,20 @@ def pending(user: str, device: str, name: str):
     record = json.loads(record)
     for part in ("key", "opening", "answer"):
         record[part] = _read(_stage(user, record["id"], part))
+    if record.pop("multi", 0):
+        record["key"] = _read(_stage(user, record["id"], "key:" + device))
     return record
 
 
 @frappe.whitelist(methods=["POST"])
 def poll(user: str, request: str):
-    return {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by")}
+    state = {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by")}
+    state["keys"] = [
+        {"name": row["name"], "key": key}
+        for device, row in _devices(user).items()
+        if (key := _read(_stage(user, request, "key:" + device)))
+    ]
+    return state
 
 
 @frappe.whitelist(methods=["POST"])
@@ -106,9 +117,14 @@ def send(user: str, request: str, part: str, packet: str, device: str = ""):
     record = _read(_slot(user))
     if not record or json.loads(record)["id"] != request:
         return False
+    if part == "key" and _read(_stage(user, request, "opening")):
+        return False
     won = bool(frappe.cache.set(_stage(user, request, part), packet, nx=True, ex=LIFETIME))
-    if won and part == "key":
+    if part == "key":
         name = _devices(user).get(device, {}).get("name")
-        if name:
+        if won and name:
             frappe.cache.set(_stage(user, request, "by"), name.encode().hex(), ex=LIFETIME)
+        if name and json.loads(record).get("multi"):
+            frappe.cache.set(_stage(user, request, "key:" + device), packet, nx=True, ex=LIFETIME)
+            return True
     return won

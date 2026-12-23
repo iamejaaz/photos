@@ -18,7 +18,7 @@
           <video
             v-if="isVideo(slide)"
             :ref="(el) => setVideo(slide.name, el as HTMLVideoElement | null)"
-            :src="streamUrl(slide.name)"
+            :src="slide.encrypted ? opened[slide.name] : streamUrl(slide.name)"
             :poster="thumbnailUrl(slide.name, undefined, true)"
             class="size-full object-contain"
             preload="auto"
@@ -38,7 +38,7 @@
               alt=""
             />
             <img
-              :src="contentUrl(slide.name)"
+              :src="slide.encrypted ? opened[slide.name] : contentUrl(slide.name)"
               class="relative size-full object-contain"
               :class="{ 'story-image': slide.name === photo.name }"
               :style="{ animationDuration: `${PHOTO_MS}ms`, animationPlayState: paused || !loaded.has(slide.name) ? 'paused' : 'running' }"
@@ -157,6 +157,7 @@ import LucideVolumeX from '~icons/lucide/volume-x'
 import LucideX from '~icons/lucide/x'
 
 import { contentUrl, streamUrl, thumbnailUrl } from '../resources/media'
+import { prepareOriginal } from '../vault/media'
 import { isVideo, markMemoriesSeen } from '../resources/photos'
 import { useBackClose } from '../composables/useBackClose'
 import { memoriesVersion, memoryStory as story } from '../data/viewer'
@@ -274,9 +275,26 @@ watch(
     buffering.value = false
   },
 )
+const opened = reactive<Record<string, string>>({})
+watch(
+  () => (story.open ? photo.value : undefined),
+  async (current) => {
+    if (!current?.encrypted || opened[current.name]) return
+    try {
+      opened[current.name] = await prepareOriginal(current.name)
+    } catch {
+      ready(current.name)
+    }
+  },
+  { immediate: true },
+)
 watch(
   () => story.open,
-  (open) => !open && loaded.clear(),
+  (open) => {
+    if (open) return
+    loaded.clear()
+    for (const name of Object.keys(opened)) delete opened[name]
+  },
 )
 
 const keys = () => story.open && !menuOpen.value && !hidingFaces.value && !sharePhotos.open

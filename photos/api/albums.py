@@ -622,6 +622,9 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
             row.update(dict.fromkeys(PRIVATE_FIELDS))
         elif row["owner"] != user:
             row.update(dict.fromkeys(OTHERS_FIELDS))
+    from photos.api.vault import attach_edits
+
+    attach_edits(rows)
     return {"rows": rows[:limit], "has_next": len(rows) > limit, "next_start": start + min(len(rows), limit)}
 
 

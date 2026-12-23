@@ -348,9 +348,6 @@
             <span class="text-lg font-medium">{{ __('Info') }}</span>
           </div>
           <div v-if="details" class="flex flex-col gap-5 px-5 pb-8 text-base max-sm:pb-4">
-            <p v-if="photo.encrypted && photo.write" class="text-sm text-ink-gray-5">
-              {{ __('Captions, dates and places cannot be changed for encrypted photos yet. Edit saves a new copy.') }}
-            </p>
             <Textarea
               v-if="canWriteMetadata"
               v-model="caption"
@@ -646,7 +643,10 @@ const router = useRouter()
 const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
 const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
-const canWriteMetadata = computed(() => photo.value?.write && !photo.value.encrypted)
+const canWriteMetadata = computed(() => {
+  const current = photo.value
+  return Boolean(current?.write && (!current.encrypted || (current.own !== 0 && unlocked.value && !inHidden.value)))
+})
 const canEdit = computed(() => {
   const current = photo.value
   if (!current?.write) return false
@@ -900,7 +900,7 @@ watch(
 async function loadDetails(name: string) {
   photoPeople.value = []
   if (photo.value?.encrypted) {
-    details.value = {...photo.value, metadata: {...photo.value}, albums: []}
+    details.value = {...photo.value, metadata: photo.value, albums: []}
     return
   }
   const result = await getDetails(name, photo.value?.album).catch(() => null)

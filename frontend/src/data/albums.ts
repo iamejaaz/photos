@@ -9,6 +9,7 @@ import {
   getSharedAlbums,
 } from '../resources/albums'
 import { errorText } from '../resources/drive'
+import { nodeGrants } from '@/apps/drive/client/grants'
 import { type SharedLibrary, getSharedLibraries } from '../resources/photos'
 
 export const albums = ref<Album[]>([])
@@ -28,7 +29,28 @@ export async function loadAlbums() {
     throw error
   }
 }
+let finishing = false
+export async function finishInvites() {
+  if (finishing || !unlocked.value) return 0
+  finishing = true
+  let done = 0
+  try {
+    const { albumInvites, shareAlbumKey } = await import('../vault/albums')
+    for (const row of (await albumInvites()).filter((each) => each.ready)) {
+      if ((await shareAlbumKey(row.album, row.principal)) !== 'shared') continue
+      await nodeGrants(row.node).put(row.principal, { role: row.role, notify: true })
+      toast.success(__('{0} set up Photos and can now open the album you shared.', [row.name]))
+      done++
+    }
+  } catch {
+    return done
+  } finally {
+    finishing = false
+  }
+  return done
+}
 watch(unlocked, (ready) => {
+  if (ready) setTimeout(() => void finishInvites(), 4000)
   if (ready) void loadAlbums().catch(() => {})
   else for (const album of [...albums.value, ...sharedAlbums.value]) {
     if (album.encrypted) album.title = __('Locked album')

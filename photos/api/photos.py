@@ -307,6 +307,9 @@ def page(query, start, limit, favourites_only=False):
         for row in protected:
             row["encrypted"] = 1
             row["archived"] = row["name"] in archived
+        from photos.api.vault import attach_edits
+
+        attach_edits(protected)
     missing = [row["name"] for row in rows if not row.get("metadata") and not row.get("encrypted")]
     if missing:
         enqueue_missing(missing)
@@ -625,21 +628,25 @@ def has_media(encrypted: int = 0):
 
 
 @frappe.whitelist()
-def memories():
+def memories(encrypted: int = 0):
     from photos.api.preferences import get_preferences
 
     preferences = get_preferences()
     if not preferences["memories"]:
         return []
+    encrypted = bool(cint(encrypted))
     today = frappe.utils.getdate()
-    key = memories_key(frappe.session.user, today)
+    key = memories_key(frappe.session.user, today, encrypted)
     picked = frappe.cache.get_value(key)
     if picked is None:
-        picked = _pick_memories(today, preferences)
+        picked = _pick_memories(today, preferences, encrypted)
         frappe.cache.set_value(key, picked, expires_in_sec=MEMORIES_SECONDS)
     if not picked:
         return []
-    rows = {row["name"]: row for row in page(media_query().where(Node.name.isin(picked)), 0, 60)["rows"]}
+    rows = {
+        row["name"]: row
+        for row in page(media_query(encrypted=encrypted).where(Node.name.isin(picked)), 0, 60)["rows"]
+    }
     years = {}
     for name in picked:
         if row := rows.get(name):
@@ -677,16 +684,17 @@ MEMORIES_SEEN = "photos_memories_seen"
 SEEN_DAYS = 7
 
 
-def memories_key(user, day):
-    return f"photos:memories:{user}:{day}"
+def memories_key(user, day, encrypted=False):
+    return f"photos:memories:{user}:{day}" + (":all" if encrypted else "")
 
 
 def forget_memories(user):
-    frappe.cache.delete_value(memories_key(user, frappe.utils.getdate()))
+    for encrypted in (False, True):
+        frappe.cache.delete_value(memories_key(user, frappe.utils.getdate(), encrypted))
 
 
-def _pick_memories(today, preferences):
-    query = media_query().where(Year(taken) < today.year)
+def _pick_memories(today, preferences, encrypted=False):
+    query = media_query(encrypted=encrypted).where(Year(taken) < today.year)
     if hidden := preferences["memory_hidden_people"]:
         query = query.where(
             Node.name.notin(frappe.qb.from_(Face).select(Face.file).where(Face.person.isin(hidden)))

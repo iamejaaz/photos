@@ -32,23 +32,35 @@
         autofocus
       />
     </template>
+    <template v-else-if="photosPassword">
+      <div class="text-base text-ink-gray-5">{{ __('Enter your Photos password, the one that unlocks your encrypted photos.') }}</div>
+      <Password v-model="password" class="w-full" :aria-label="__('Photos password')" autofocus />
+    </template>
     <div v-else-if="!hasPassword" class="text-base text-ink-gray-5">
-      {{ __('You sign in without a password, so get a code by email to see them.') }}
+      {{ photosWay ? __('Use your Photos key or get a code by email to see them.') : __('You sign in without a password, so get a code by email to see them.') }}
     </div>
     <template v-else>
       <div class="text-base text-ink-gray-5">{{ __('Enter the password you sign in with. This is not your Photos password.') }}</div>
       <Password v-model="password" class="w-full" :aria-label="__('Password')" :autofocus="!screenLock" />
     </template>
     <ErrorMessage :message="passwordError" />
-    <Button v-if="codeSentTo || hasPassword" variant="solid" class="w-full" type="submit" :loading="unlocking">
+    <Button v-if="codeSentTo || hasPassword || photosPassword" variant="solid" class="w-full" type="submit" :loading="unlocking">
       {{ __('Unlock') }}
+    </Button>
+    <Button v-if="photosWay && !photosPassword && !codeSentTo" :variant="hasPassword ? 'ghost' : 'solid'" class="w-full" :loading="unlocking" @click="usePhotosKey">
+      <template #prefix><LucideKeyRound class="size-4" /></template>
+      {{ photosWay === 'passkey' ? __('Use Photos passkey') : __('Use Photos password') }}
+    </Button>
+    <Button v-if="photosPassword" variant="ghost" class="w-full" @click="photosPassword = false">
+      {{ hasPassword ? __('Use sign in password instead') : __('Back') }}
     </Button>
     <Button v-if="screenLock" variant="ghost" class="w-full" :loading="unlocking" @click="screenUnlock">
       <template #prefix><component :is="nativePlatform() === 'ios' ? LucideScanFace : LucideFingerprint" class="size-4" /></template>
       {{ __('Use screen lock') }}
     </Button>
     <Button
-      :variant="codeSentTo || hasPassword ? 'ghost' : 'solid'"
+      v-if="!photosPassword"
+      :variant="codeSentTo || hasPassword || photosWay ? 'ghost' : 'solid'"
       class="w-full"
       :loading="sendingCode"
       @click="sendCode"
@@ -98,11 +110,14 @@ import {
   HIDDEN_PHOTOS,
   emailPasswordLink,
   emailUnlockCode,
+  hiddenChallenge,
   hiddenState,
   lockHidden,
   unlockHidden,
   unlockWithCode,
+  unlockWithKey,
 } from '../resources/hidden'
+import { currentKey, enrolled, requestUnlock, unlocked as photosOpen, vaultStatus } from '../vault/session'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
@@ -122,6 +137,42 @@ const passwordLinkSent = ref(false)
 const handle = createFeed(HIDDEN_PHOTOS)
 
 const screenLock = ref(false)
+const photosWay = ref<'passkey' | 'password' | null>(null)
+const photosPassword = ref(false)
+
+async function photosKey(password?: string) {
+  if (!photosOpen.value && !(await requestUnlock())) throw new Error(__('Unlock Photos first.'))
+  const status = await vaultStatus()
+  const { supportsPasskeys, unlockPasskey } = await import('../vault/passkey')
+  const { sodium, unlockVault } = await import('../vault/crypto')
+  const { keyProof } = await import('../vault/albums')
+  const fresh = password === undefined
+    ? await unlockPasskey(status.user, supportsPasskeys() ? (status.passkeys ?? []) : [])
+    : await unlockVault(status.envelope!, password).catch(() => {
+        throw new Error(__('That Photos password is not right.'))
+      })
+  try {
+    const key = currentKey()
+    if (!(await sodium()).memcmp(fresh, key)) throw new Error(__('That is not the key of this account.'))
+    await unlockWithKey(await keyProof(key, 'photos-hidden:', hiddenChallenge))
+  } finally {
+    fresh.fill(0)
+  }
+}
+
+async function usePhotosKey() {
+  if (photosWay.value === 'password') return (photosPassword.value = true)
+  unlocking.value = true
+  passwordError.value = ''
+  try {
+    await photosKey()
+    unlocked.value = true
+  } catch (error) {
+    passwordError.value = errorText(error) || __('Could not use your passkey. Try again.')
+  } finally {
+    unlocking.value = false
+  }
+}
 
 const checkFailed = ref(false)
 const checking = ref(false)
@@ -133,6 +184,11 @@ async function check() {
     unlocked.value = state.unlocked
     hasPassword.value = state.has_password
     checkFailed.value = false
+    if (enrolled.value)
+      vaultStatus().then(async (status) => {
+        const { supportsPasskeys } = await import('../vault/passkey')
+        photosWay.value = status.passkeys?.length && supportsPasskeys() ? 'passkey' : status.password ? 'password' : null
+      }, () => {})
     if (!import.meta.env.VITE_NATIVE) return
     screenLock.value = await (await import('../native/deviceUnlock')).screenLockAvailable()
     if (!state.unlocked && screenLock.value) screenUnlock()
@@ -167,10 +223,12 @@ async function unlock() {
   passwordError.value = ''
   try {
     if (codeSentTo.value) await unlockWithCode(code.value)
+    else if (photosPassword.value) await photosKey(password.value)
     else await unlockHidden(password.value)
     password.value = ''
     code.value = ''
     codeSentTo.value = ''
+    photosPassword.value = false
     unlocked.value = true
   } catch (error) {
     passwordError.value = errorText(error) || __('That password is not right.')

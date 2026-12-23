@@ -6,6 +6,7 @@ import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './album
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
 import { savePacket, savedPacket } from './packets'
+import { forgetEdits, readEdits, shown } from './edits'
 
 let confirmed = false
 
@@ -65,6 +66,7 @@ watch(
     personal.clear()
     useAlbumKey()
     pending.clear()
+    forgetEdits()
   },
   { flush: 'sync' }
 )
@@ -76,6 +78,9 @@ export function localSource(name: string, thumb = false, album?: string) {
   if (thumb && entry.meta) return 'data:image/jpeg;base64,' + entry.meta.thumb
   return entry.url || 'data:,'
 }
+
+export const isEncrypted = (name: string) => personal.has(name) || shared.has(name)
+export const previewOf = (name: string) => (personal.get(name) ?? shared.get(name))?.meta
 
 export async function readEncrypted(kind: 'preview' | 'original' | 'live', name: string, signal?: AbortSignal, album?: string, priority?: RequestPriority) {
   const path = album
@@ -160,6 +165,9 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           taken: new Date(m.date).toISOString(),
           metadata: 'encrypted',
         })
+        const sealed = (row as { edits?: string }).edits
+        if (sealed) Object.assign(row, await readEdits(row.name, sealed).then(shown, () => ({})))
+        else if (sealed === null) forgetEdits(row.name)
       } catch {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
         Object.assign(row, {

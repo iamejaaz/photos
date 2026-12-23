@@ -54,6 +54,21 @@ async function identity(master: VaultKey) {
   }
 }
 
+export async function keyProof(master: VaultKey, label: string, challenge: () => Promise<string>) {
+  const s = await sodium()
+  const pair = await identity(master)
+  try {
+    const opened = s.crypto_box_seal_open(decode(await challenge(), 80), pair.publicKey, pair.privateKey)
+    try {
+      return s.crypto_hash_sha256(new Uint8Array([...new TextEncoder().encode(label), ...opened]), 'hex')
+    } finally {
+      opened.fill(0)
+    }
+  } finally {
+    pair.privateKey.fill(0)
+  }
+}
+
 async function unseal(master: VaultKey, packet: string, length = 80) {
   const s = await sodium()
   const pair = await identity(master)
@@ -106,18 +121,27 @@ export async function indexUpload(master: VaultKey, node: string, file: File) {
   await privateCall('photos.api.vault.set_index', { node, packet })
 }
 
-export async function readIndex(master: VaultKey, rows: [string, string, string | null, string][]) {
+export async function readIndex(master: VaultKey, rows: [string, string, string | null, string | null, string | null][]) {
+  const { readEdits, shown } = await import('./edits')
   const s = await sodium()
   const keys = new Map<string, Uint8Array>()
   const entries: (IndexEntry & { name: string; title: string })[] = []
   try {
-    for (const [name, title, header, packet] of rows) {
-      const sealed = header?.split('.')[0]
-      if (sealed && !keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
-      const key = sealed ? keys.get(sealed)! : master
-      const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
-      entries.push({ ...JSON.parse(new TextDecoder().decode(raw)), name, title })
-      raw.fill(0)
+    for (const [name, title, header, packet, edits] of rows) {
+      const entry: IndexEntry = {}
+      if (packet) {
+        const sealed = header?.split('.')[0]
+        if (sealed && !keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
+        const key = sealed ? keys.get(sealed)! : master
+        const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
+        Object.assign(entry, JSON.parse(new TextDecoder().decode(raw)))
+        raw.fill(0)
+      }
+      if (edits) {
+        const { latitude, longitude, place } = shown(await readEdits(name, edits).catch(() => ({})))
+        if (latitude !== undefined) Object.assign(entry, { latitude, longitude, place: place ?? undefined })
+      }
+      entries.push({ ...entry, name, title })
     }
     if (currentKey() !== master) throw new Error()
     return entries
@@ -343,18 +367,27 @@ async function recipientPacket(key: VaultKey, principal: string, required = true
   return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
 }
 
-export async function shareAlbumKey(album: string, principal: string) {
+export async function shareAlbumKey(album: string, principal: string, waitRole?: number) {
   const master = currentKey()
   const { epoch } = await call<State>('owner_state', { album })
   const key = await ownerKey(master, epoch)
   try {
-    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal)
+    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal, !waitRole)
     if (currentKey() !== master) throw new Error()
+    if (principal !== '$PUBLIC' && !packet) {
+      await call('invite', { album, principal, role: waitRole })
+      return 'waiting' as const
+    }
     await call('share', { album, epoch, principal, packet })
+    return 'shared' as const
   } finally {
     key.fill(0)
   }
 }
+
+export type Invite = { album: string; node: string; principal: string; role: number; name: string; image: string | null; ready: boolean }
+export const albumInvites = (album?: string) => call<Invite[]>('invites', album ? { album } : {})
+export const cancelInvite = (album: string, principal: string) => call('cancel_invite', { album, principal })
 
 export async function encryptedAlbumLink(album: string) {
   const master = currentKey()

@@ -10,14 +10,17 @@
         <p class="text-base text-ink-gray-6">{{ hint }}</p>
         <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
           <template v-if="approval.state === 'number'">
-            <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.number }}</p>
-            <p>
-              {{
-                approval.by
-                  ? __('Tap Allow on {0} if it shows this number.', [approval.by])
-                  : __('Tap Allow on your other device if it shows this number.')
-              }}
-            </p>
+            <template v-if="approval.numbers.length > 1">
+              <p>{{ __('Tap Allow on one of these devices if it shows its number.') }}</p>
+              <p v-for="row in approval.numbers" :key="row.name + row.number" class="flex w-full items-center justify-between gap-3 text-left">
+                <span class="truncate">{{ row.name }}</span>
+                <span class="text-3xl font-semibold tabular-nums text-ink-gray-9">{{ row.number }}</span>
+              </p>
+            </template>
+            <template v-else>
+              <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.numbers[0]?.number }}</p>
+              <p>{{ __('Tap Allow on {0} if it shows this number.', [approval.numbers[0]?.name]) }}</p>
+            </template>
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
@@ -115,7 +118,7 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; number?: number; by?: string; devices: Device[] }>({ state: 'off', devices: [] })
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: { name: string; number: number }[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
 const lastOpen = computed(() => {
   const [device] = approval.value.devices
@@ -210,19 +213,19 @@ async function askApproval() {
   const status = account.value
   if (asking || !status?.envelope || !current()) return
   asking = true
-  approval.value = { state: 'waiting', devices: [] }
+  approval.value = { state: 'waiting', numbers: [], devices: [] }
   try {
     const result = await requestApproval(
       status.user,
       scope,
-      (update) => (approval.value = { ...approval.value, ...update, state: update.number ? 'number' : approval.value.state }),
+      (update) => (approval.value = { ...approval.value, ...update, state: update.numbers ? 'number' : approval.value.state }),
       () => current() && !unlocked.value,
     )
-    if (typeof result === 'string') approval.value = { state: result, devices: approval.value.devices }
+    if (typeof result === 'string') approval.value = { state: result, numbers: [], devices: approval.value.devices }
     else if (unlocked.value) result.fill(0)
     else await ready(result, true)
   } catch {
-    approval.value = { state: 'off', devices: [] }
+    approval.value = { state: 'off', numbers: [], devices: [] }
   } finally {
     asking = false
   }

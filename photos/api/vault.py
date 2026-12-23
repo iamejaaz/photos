@@ -5,7 +5,7 @@ import re
 
 import frappe
 from frappe.query_builder.functions import Locate
-from frappe.utils import cint
+from frappe.utils import cint, get_datetime
 from pypika import Order
 from pypika import functions as fn
 from suite import drive as storage
@@ -128,16 +128,44 @@ def set_index(node: str, packet: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def index():
+def set_edits(node: str, packet: str | None = None, taken_on: str | None = None):
+    if packet is not None and (len(packet) > 8192 or not re.fullmatch(r"[A-Za-z0-9+/]{56,}={0,2}", packet)):
+        raise frappe.ValidationError
+    name = frappe.db.get_value("Photo Metadata", {"file": node, "owner": _user()})
+    if not name or frappe.db.get_value(drive.NODE, node, "mime") != BINARY:
+        raise frappe.PermissionError
+    values = {"owner_edits": packet}
+    if taken_on:
+        values.update(taken_on=get_datetime(taken_on), date_from_file=0)
+    frappe.db.set_value("Photo Metadata", name, values, update_modified=False)
+    return True
+
+
+def attach_edits(rows):
+    names = [row["name"] for row in rows if row.get("encrypted")]
+    if not names or frappe.session.user == "Guest":
+        return
+    filters = {"file": ["in", names], "owner": frappe.session.user, "owner_edits": ["is", "set"]}
+    edits = dict(frappe.get_all("Photo Metadata", filters=filters, fields=["file", "owner_edits"], as_list=True))
+    for row in rows:
+        if row.get("encrypted"):
+            row["edits"] = edits.get(row["name"])
+
+
+@frappe.whitelist(methods=["POST"])
+def index(edits: int = 0):
     node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
+    wanted = meta.owner_index.notnull()
+    if frappe.utils.cint(edits):
+        wanted = wanted | meta.owner_edits.notnull()
     return (
         _files()
         .join(meta)
         .on(meta.file == node.name)
-        .where(meta.owner_index.notnull())
+        .where(wanted)
         .where(node.name.notin(frappe.qb.from_(hidden).select(hidden.file).where(hidden.user == _user())))
         .orderby(node.content_modified, order=Order.desc)
-        .select(node.name, node.title, meta.library_keys, meta.owner_index)
+        .select(node.name, node.title, meta.library_keys, meta.owner_index, meta.owner_edits)
         .run()
     )
 
