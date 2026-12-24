@@ -223,6 +223,18 @@ public class PhotosBackupPlugin extends Plugin {
     public void runNow(PluginCall call) {
         BackupStore store = requireStore(call);
         if (store == null) return;
+        if (Build.VERSION.SDK_INT >= 31 && getPermissionState("mediaLocation") == PermissionState.PROMPT
+                && getPermissionState(Build.VERSION.SDK_INT >= 33 ? "media" : "mediaLegacy") == PermissionState.GRANTED) {
+            requestPermissionForAlias("mediaLocation", call, "locationResult");
+            return;
+        }
+        locationResult(call);
+    }
+
+    @PermissionCallback
+    private void locationResult(PluginCall call) {
+        BackupStore store = requireStore(call);
+        if (store == null) return;
         BackupScheduler.runNow(getContext(), store, true);
         call.resolve();
     }
