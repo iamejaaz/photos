@@ -47,8 +47,11 @@
         <Button @click="copy">{{ __('Copy code') }}</Button>
       </div>
       <SettingsRow :title="__('Recovery code')" :description="__('Opens your photos if you lose your devices and your password.')">
-        <Button v-if="!code || linkCode" :disabled="busy" :aria-label="__('Show recovery code')" @click="show('recovery')">{{ __('Show') }}</Button>
-        <Button v-else @click="hide">{{ __('Hide') }}</Button>
+        <div class="flex items-center gap-3">
+          <span v-if="unsaved && !saved" class="text-base text-ink-gray-5">{{ __('Not saved yet') }}</span>
+          <Button v-if="!code || linkCode" :disabled="busy" :aria-label="__('Show recovery code')" @click="show('recovery')">{{ __('Show') }}</Button>
+          <Button v-else @click="hide">{{ __('Hide') }}</Button>
+        </div>
       </SettingsRow>
       <div v-if="code && !linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
         <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
@@ -194,6 +197,7 @@ const available = ref(false)
 const enabled = ref(false)
 let scope = ''
 const saved = ref(false)
+const unsaved = ref(false)
 const canAdd = ref(false)
 
 async function addPasskey() {
@@ -304,7 +308,7 @@ function confirmSaved() {
 watch(unlocked, async (open) => {
   available.value = false
   hide()
-  canAdd.value = saved.value = false
+  canAdd.value = saved.value = unsaved.value = false
   scope = ''
   if (!open) return
   busy.value = true
@@ -321,12 +325,12 @@ watch(unlocked, async (open) => {
       enabled.value = status.saved && status.biometric
       available.value = status.available && status.saved
     }
-    if (supportsPasskeys()) {
-      const account = await vaultStatus()
-      if (scope !== bound) return
-      canAdd.value = account.envelope === envelope && !usedPasskey(user)
-      hasPassword.value = Boolean(account.password)
-    } else hasPassword.value = Boolean((await vaultStatus()).password)
+    const account = await vaultStatus()
+    if (scope !== bound) return
+    canAdd.value = supportsPasskeys() && account.envelope === envelope && !usedPasskey(user)
+    hasPassword.value = Boolean(account.password)
+    unsaved.value = account.recovery_saved === false
+    if (account.recovery_saved) saved.value = true
   } catch {
     toast.error(__('Could not check unlock settings.'))
   } finally {
