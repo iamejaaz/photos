@@ -35,26 +35,29 @@
         : __('Still looking at {0} photos, more results may show up.', [pending])
     }}
   </p>
-  <div v-if="hasQuery && handle.feed.searchPaused" class="flex justify-center p-4">
-    <Button :loading="handle.feed.loading" @click="handle.retryMore()">{{ __('Search older photos') }}</Button>
+  <div
+    v-if="searchingOlder"
+    class="flex items-center gap-2 px-3 pt-4 text-base text-ink-gray-6 sm:px-5"
+    role="status"
+  >
+    <LoadingIndicator class="size-4" />
+    {{ __('Looking at older photos: {0} checked', [handle.feed.nextStart]) }}
   </div>
   <PhotoGrid
-    v-if="hasQuery"
+    v-if="hasQuery && (!searchingOlder || handle.feed.rows.length)"
     :handle="handle"
     dense
     :empty-icon="LucideSearchX"
-    :empty-title="handle.feed.searchPaused ? __('No matches yet') : libraryEmpty ? __('Nothing to search yet') : __('No results')"
+    :empty-title="libraryEmpty ? __('Nothing to search yet') : __('No results')"
     :empty-text="
-      handle.feed.searchPaused
-        ? __('Older photos are not checked yet.')
-        : libraryEmpty
+      libraryEmpty
         ? __('Photos and videos you add can be searched here.')
         : enrolled === false
         ? __('Try a person, a place, a thing or a year.')
         : __('Try a file name, a year or a file type.')
     "
   >
-    <template v-if="libraryEmpty && !handle.feed.searchPaused" #empty-action>
+    <template v-if="libraryEmpty" #empty-action>
       <Button variant="solid" size="md" class="mt-2" @click="pickAndUpload()">
         <template #prefix><LucideUpload class="size-4" /></template>
         {{ __('Upload photos') }}
@@ -66,8 +69,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { refDebounced, useIntervalFn, useMediaQuery } from '@vueuse/core'
-import { Button, TextInput, usePageMeta } from 'frappe-ui'
+import { refDebounced, useDocumentVisibility, useIntervalFn, useMediaQuery } from '@vueuse/core'
+import { Button, LoadingIndicator, TextInput, usePageMeta } from 'frappe-ui'
 import LucideSearch from '~icons/lucide/search'
 import LucideSearchX from '~icons/lucide/search-x'
 import LucideUpload from '~icons/lucide/upload'
@@ -110,13 +113,28 @@ const count = computed(() => {
   if (!hasNext && !handle.feed.searchPaused) return itemCount(rows.length)
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
+const OLDER_PAUSE_MS = 1000
+const visibility = useDocumentVisibility()
+const searchingOlder = computed(() => Boolean(hasQuery.value && handle.feed.searchPaused && !handle.feed.error))
+watch(
+  () =>
+    searchingOlder.value &&
+    !handle.feed.loading &&
+    visibility.value === 'visible' &&
+    query.value.trim() === params.value.search,
+  (ready, _, onCleanup) => {
+    if (!ready) return
+    const timer = setTimeout(() => handle.retryMore(), OLDER_PAUSE_MS)
+    onCleanup(() => clearTimeout(timer))
+  },
+)
 const pending = ref(0)
 let scanRequest = 0
 async function checkPending() {
   const request = ++scanRequest
   const before = pending.value
   const count = await getScanPending().catch(() => 0)
-  if (request !== scanRequest || (before && handle.feed.loading)) return
+  if (request !== scanRequest || (before && (handle.feed.loading || searchingOlder.value))) return
   pending.value = count
   if (pending.value < before && hasQuery.value) handle.refresh()
 }
