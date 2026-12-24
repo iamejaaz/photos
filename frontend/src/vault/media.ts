@@ -12,7 +12,7 @@ let confirmed = false
 
 type Entry = {
   wrap?: FileWrap
-  scope?: AbortSignal
+  owners?: Set<AbortSignal>
   title: string
   revision?: string
   meta?: Preview
@@ -188,10 +188,15 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   const scoped: string[] = []
   for (const [name, entry] of retained) {
     const existing = entries.get(name)
-    if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta && !existing.scope) continue
+    const owned = keep && request && (!existing || existing.owners)
+    const owners = owned ? new Set(existing?.owners).add(request) : undefined
+    if (owned) scoped.push(name)
+    if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta) {
+      existing.owners = owners
+      continue
+    }
     if (existing && existing !== entry) release(existing)
-    entry.scope = keep ? request : undefined
-    if (entry.scope) scoped.push(name)
+    entry.owners = owners
     entries.set(name, entry)
   }
   if (scoped.length)
@@ -200,7 +205,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       () => {
         for (const name of scoped) {
           const entry = entries.get(name)
-          if (entry && entry.scope === request) {
+          if (entry?.owners?.delete(request) && !entry.owners.size) {
             release(entry)
             entries.delete(name)
           }
