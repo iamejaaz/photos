@@ -138,8 +138,8 @@ const hint = computed(() => {
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
   if (approving.value) return ''
   if (!creating.value) return ''
-  if (!showField.value) return __('Only you can see your photos. A passkey unlocks them with your fingerprint or face.')
-  return __('Only you can see your photos. Choose a Photos password of at least 12 characters. It is separate from your login.')
+  if (!showField.value) return __('Only you can see your photos. A passkey unlocks them with your fingerprint or face. If you lose it and have no recovery code or other device, nobody can open your photos.')
+  return __('Only you can see your photos. Choose a Photos password of at least 12 characters. It is separate from your login. If you forget it and have no recovery code or other device, nobody can open your photos.')
 })
 const focusField = () => nextTick(() => document.querySelector<HTMLInputElement>('.vault-field input')?.focus())
 watch([loading, recovering, resetting, typing, linking], focusField)
@@ -221,6 +221,15 @@ async function setup(password: string | undefined, passkey?: Awaited<ReturnType<
   creating.value = false
   scope = await trustScope(site, created.user, created.envelope)
   await ready(await restore(site, scope))
+  toast.success(
+    passkey
+      ? __('Passkey saved. Keep a recovery code too, in case you lose it.')
+      : __('Photos password saved. Keep a recovery code too, in case you forget it.'),
+    {
+      duration: 10000,
+      action: { label: __('Get code'), onClick: () => openSettings('security') },
+    },
+  )
 }
 
 let tried = 0
@@ -277,10 +286,6 @@ async function submit() {
     if (creating.value) {
       await setup(input)
       again.value = ''
-      toast.success(__('Photos password saved. Keep a recovery code too, in case you forget it.'), {
-        duration: 10000,
-        action: { label: __('Get code'), onClick: () => openSettings('security') },
-      })
       return
     }
     if (!status.envelope) return
