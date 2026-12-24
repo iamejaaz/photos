@@ -84,7 +84,7 @@
                 v-else-if="row.device !== deviceId() && row.linked !== undefined"
                 variant="ghost"
                 :aria-label="__('Sign out {0}', [row.name])"
-                @click="leaving = row"
+                @click="leaving = row; asking = true"
               >
                 {{ __('Sign out') }}
               </Button>
@@ -93,22 +93,21 @@
         </ul>
       </div>
       <Dialog
-        :open="Boolean(leaving)"
+        v-model:open="asking"
         :title="leaving?.linked === false ? __('This device cannot be signed out from here') : __('Sign out {0}?', [leaving?.name ?? ''])"
         size="sm"
-        @update:open="(open) => !open && (leaving = null)"
       >
         <p v-if="leaving?.linked === false" class="text-p-base text-ink-gray-7">
           {{ __('You can sign it out after Photos is opened and unlocked on it again.') }}
         </p>
         <div v-else class="flex flex-col gap-3 text-p-base text-ink-gray-7">
-          <p>{{ __('It loses access right away. Photos and keys already saved on it may stay there.') }}</p>
+          <p>{{ __('Photos is signed out on it. Photos and keys already saved on it may stay there, and its browser may still be logged in to this site.') }}</p>
           <p v-if="leaving?.backup_unlinked">{{ __('Its backup may keep running until Photos is opened on it.') }}</p>
           <p>{{ __('If it was lost or stolen, change your login password too.') }}</p>
         </div>
         <template #actions>
           <div class="flex justify-end gap-2">
-            <Button :disabled="signingOut" @click="leaving = null">{{ leaving?.linked === false ? __('Close') : __('Cancel') }}</Button>
+            <Button :disabled="signingOut" @click="asking = false">{{ leaving?.linked === false ? __('Close') : __('Cancel') }}</Button>
             <Button v-if="leaving?.linked" variant="solid" theme="red" :loading="signingOut" @click="signOutDevice">{{ __('Sign out') }}</Button>
           </div>
         </template>
@@ -164,14 +163,16 @@ async function rename() {
   }
 }
 const leaving = ref<Device | null>(null)
+const asking = ref(false)
 const signingOut = ref(false)
 async function signOutDevice() {
-  if (!leaving.value || signingOut.value) return
+  const row = leaving.value
+  if (!row || signingOut.value) return
   signingOut.value = true
   try {
-    await removeDevice(getSessionUser(), leaving.value.device)
-    toast.success(__('Signed out {0}', [leaving.value.name]))
-    leaving.value = null
+    await removeDevice(getSessionUser(), row.device)
+    toast.success(__('Signed out {0}', [row.name]))
+    asking.value = false
     await loadDevices()
   } catch {
     toast.error(__('Could not sign out this device.'))
