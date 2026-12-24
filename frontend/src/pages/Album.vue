@@ -87,7 +87,7 @@
         <template #icon><LucideMessageCircle class="size-4" /></template>
       </Button>
       <Button
-        v-if="handle.feed.rows.length && !single"
+        v-if="album && handle.feed.rows.length && !single"
         class="max-sm:hidden"
         variant="ghost"
         :aria-label="__('Slideshow')"
