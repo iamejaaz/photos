@@ -125,10 +125,13 @@ def _has_public_link(album):
 
 @frappe.whitelist(allow_guest=True)
 def album_gate(album: str):
+    _check_lookups(album)
     doc = frappe.db.get_value(ALBUM, album, ["title", "owner", "link_expires_on", "encrypted"], as_dict=True)
     if not doc:
+        _count_failed_lookup()
         return {"missing": True, "expired": False, "locked": False}
     if not _has_public_link(album):
+        _count_failed_lookup()
         frappe.throw("This album isn't shared with you.", frappe.PermissionError)
     expired = bool(doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on))
     password = get_decrypted_password(ALBUM, album, "link_password", raise_exception=False)
@@ -258,8 +261,28 @@ OTHERS_FIELDS = ("owner", "folder", "latitude", "longitude", "place")
 
 
 def _require(album, ptype):
-    if not album_access(album)[ptype]:
+    _check_lookups(album)
+    access = album_access(album)
+    if not access["read"]:
+        _count_failed_lookup()
+    if not access[ptype]:
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    return access
+
+
+def _lookups_key():
+    return frappe.cache.make_key(f"photos-album-lookups:{frappe.local.request_ip}")
+
+
+def _check_lookups(album):
+    if cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS and link_only(album):
+        frappe.throw(_("Too many attempts. Try again in a few minutes."), frappe.RateLimitExceededError)
+
+
+def _count_failed_lookup():
+    key = _lookups_key()
+    if frappe.cache.incr(key) == 1:
+        frappe.cache.expire(key, 10 * 60)
 
 
 def _shares(principals, albums=None):
@@ -564,9 +587,7 @@ def album_upload_access(album: str, operation: str):
 
 @frappe.whitelist(allow_guest=True)
 def get_album(album: str):
-    access = album_access(album)
-    if not access["read"]:
-        frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    access = _require(album, "read")
     summary = _summaries([album])[0]
     summary.access = access
     if summary.encrypted and access["owner"]:
@@ -599,9 +620,7 @@ def album_files(album: str):
 
 @frappe.whitelist(allow_guest=True)
 def album_photos(album: str, start: int = 0, limit: int | None = None, only: list[str] | str | None = None):
-    access = album_access(album)
-    if not access["read"]:
-        frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    access = _require(album, "read")
     from photos.api.album_keys import members
 
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
@@ -664,6 +683,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
 
 
 UNLOCK_FAILURES = 60
+FAILED_LOOKUPS = 500
 SELFIE_MAX_SIZE = 15 * 1024 * 1024
 SELFIE_MAX_PIXELS = 50_000_000
 
