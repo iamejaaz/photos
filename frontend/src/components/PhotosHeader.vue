@@ -215,7 +215,7 @@ import {
   trash,
 } from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
-import { enrolled } from '../vault/session'
+import { enrolled, unlocked } from '../vault/session'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
 import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
