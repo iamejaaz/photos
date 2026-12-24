@@ -175,6 +175,7 @@ def export_frame(file: str, at: float):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=30, seconds=60 * 60, user_based=True)
 def create_animation(files: list[str] | str, album: str | None = None):
     import tempfile
     from pathlib import Path
