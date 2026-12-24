@@ -12,10 +12,12 @@ export type PhotosShellPlugin = {
     scheme: string
     redirect: string
   }): Promise<{ url?: string; cancelled?: boolean }>
-  openExternal(options: { url: string }): Promise<void>
+  openExternal(options: { url: string; returns?: boolean }): Promise<void>
   shareText(options: { text: string }): Promise<void>
   screenLockAvailable(): Promise<{ available: boolean }>
   confirmScreenLock(options: { title: string }): Promise<{ confirmed: boolean }>
+  appLock(): Promise<{ delay: number; available: boolean; blocksScreenshots: boolean }>
+  setAppLock(options: { delay: number; title: string }): Promise<{ confirmed: boolean }>
   captureScreen(): Promise<{ dataUrl: string }>
   setLandscape(options: { landscape: boolean }): Promise<void>
   setDarkWindow(options: { dark: boolean }): Promise<void>

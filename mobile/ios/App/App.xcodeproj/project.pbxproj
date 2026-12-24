@@ -30,6 +30,7 @@
 		A1B2C3D40000000000000002 /* MovieActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000001 /* MovieActivityAttributes.swift */; };
 		A1B2C3D40000000000000003 /* MovieActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000001 /* MovieActivityAttributes.swift */; };
 		A1B2C3D40000000000000005 /* MovieProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000004 /* MovieProgress.swift */; };
+		A1B2C3D400000000000000A5 /* AppLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000A4 /* AppLock.swift */; };
 		A1B2C3D40000000000000007 /* PhotosWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000006 /* PhotosWidgetsBundle.swift */; };
 		A1B2C3D40000000000000009 /* MovieLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000008 /* MovieLiveActivity.swift */; };
 		A1B2C3D4000000000000000C /* PhotosWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000B /* PhotosWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -84,6 +85,7 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A1B2C3D40000000000000001 /* MovieActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieActivityAttributes.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000004 /* MovieProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieProgress.swift; sourceTree = "<group>"; };
+		A1B2C3D400000000000000A4 /* AppLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLock.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000006 /* PhotosWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosWidgetsBundle.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000008 /* MovieLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieLiveActivity.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -151,6 +153,7 @@
 				90296AEBDF337403A614093F /* BackupClient.swift */,
 				A1B2C3D40000000000000001 /* MovieActivityAttributes.swift */,
 				A1B2C3D40000000000000004 /* MovieProgress.swift */,
+				A1B2C3D400000000000000A4 /* AppLock.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -299,6 +302,7 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A1B2C3D40000000000000002 /* MovieActivityAttributes.swift in Sources */,
 				A1B2C3D40000000000000005 /* MovieProgress.swift in Sources */,
+				A1B2C3D400000000000000A5 /* AppLock.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

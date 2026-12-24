@@ -249,6 +249,8 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let controller = bridge?.viewController else { return call.reject("Nothing to show the file in") }
         let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = controller.view
+        sheet.completionWithItemsHandler = { _, _, _, _ in AppLock.shared.showingSheet = false }
+        AppLock.shared.showingSheet = true
         controller.present(sheet, animated: true)
         call.resolve()
     }

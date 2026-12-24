@@ -213,6 +213,7 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PluginMethod
     public void requestPermission(PluginCall call) {
+        AppLock.trip(true);
         String[] aliases;
         if (Build.VERSION.SDK_INT >= 34) aliases = new String[]{"media", "mediaSelected", "mediaLocation"};
         else if (Build.VERSION.SDK_INT >= 33) aliases = new String[]{"media", "mediaLocation"};
@@ -223,6 +224,7 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PermissionCallback
     private void permissionResult(PluginCall call) {
+        AppLock.trip(false);
         BackupStore store = requireStore(call);
         if (store == null) return;
         String access = permission(getContext(), store);
@@ -488,6 +490,7 @@ public class PhotosBackupPlugin extends Plugin {
                 Intent chooser = Intent.createChooser(send, null);
                 chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 getActivity().runOnUiThread(() -> {
+                    AppLock.trip(true);
                     getActivity().startActivity(chooser);
                     call.resolve();
                 });
