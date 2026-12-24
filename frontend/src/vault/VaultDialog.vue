@@ -40,46 +40,48 @@
             <Button type="button" @click="askApproval">{{ __('Ask again') }}</Button>
           </template>
         </div>
-        <Button v-if="offerPasskey && !(creating && typing)" type="button" :variant="approving ? 'subtle' : 'solid'" size="md" :disabled="busy" @click="usePasskey">
-          {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
-        </Button>
-        <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
-          {{ __('Unlock with biometrics') }}
-        </Button>
-        <template v-if="showField">
-          <p v-if="noPassword || linking" class="text-base text-ink-gray-6">{{ __('On a device where you are logged in, open Settings, then Security, and tap Link a device. Type its code here.') }}</p>
-          <Password
-            v-model="secret"
-            size="md"
-            class="vault-field w-full"
-            autocomplete="off"
-            :aria-label="fieldLabel"
-            :placeholder="fieldLabel"
-          />
-          <Password
-            v-if="creating || resetting"
-            v-model="again"
-            size="md"
-            class="w-full"
-            autocomplete="off"
-            :aria-label="__('Type it again')"
-            :placeholder="__('Type it again')"
-          />
-          <ErrorMessage :message="error" />
-          <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
-            {{ creating || resetting ? __('Save password') : __('Unlock') }}
+        <template v-if="!(approving && approval.state === 'confirm')">
+          <Button v-if="offerPasskey && !(creating && typing)" type="button" :variant="approving ? 'subtle' : 'solid'" size="md" :disabled="busy" @click="usePasskey">
+            {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
+          </Button>
+          <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
+            {{ __('Unlock with biometrics') }}
+          </Button>
+          <template v-if="showField">
+            <p v-if="noPassword || linking" class="text-base text-ink-gray-6">{{ __('On a device where you are logged in, open Settings, then Security, and tap Link a device. Type its code here.') }}</p>
+            <Password
+              v-model="secret"
+              size="md"
+              class="vault-field w-full"
+              autocomplete="off"
+              :aria-label="fieldLabel"
+              :placeholder="fieldLabel"
+            />
+            <Password
+              v-if="creating || resetting"
+              v-model="again"
+              size="md"
+              class="w-full"
+              autocomplete="off"
+              :aria-label="__('Type it again')"
+              :placeholder="__('Type it again')"
+            />
+            <ErrorMessage :message="error" />
+            <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
+              {{ creating || resetting ? __('Save password') : __('Unlock') }}
+            </Button>
+          </template>
+          <template v-else>
+            <ErrorMessage :message="error" />
+            <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
+          </template>
+          <Button v-if="!creating && !resetting && !noPassword && !linking" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
+            {{ recovering ? __('Use password') : __('Use recovery code') }}
+          </Button>
+          <Button v-if="!creating && !resetting && !noPassword && !recovering" type="button" variant="ghost" :disabled="busy" @click="linking = !linking; secret = ''; error = ''">
+            {{ linking ? __('Use password') : __('Use a code from another device') }}
           </Button>
         </template>
-        <template v-else>
-          <ErrorMessage :message="error" />
-          <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
-        </template>
-        <Button v-if="!creating && !resetting && !noPassword && !linking" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
-          {{ recovering ? __('Use password') : __('Use recovery code') }}
-        </Button>
-        <Button v-if="!creating && !resetting && !noPassword && !recovering" type="button" variant="ghost" :disabled="busy" @click="linking = !linking; secret = ''; error = ''">
-          {{ linking ? __('Use password') : __('Use a code from another device') }}
-        </Button>
       </form>
     </div>
   </Dialog>
