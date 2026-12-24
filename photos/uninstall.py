@@ -9,4 +9,5 @@ def before_uninstall():
     if client and frappe.db.exists("OAuth Client", client):
         frappe.delete_doc("OAuth Client", client, ignore_permissions=True, force=True)
     if frappe.db.exists("Role", ROLE):
+        frappe.db.delete("Has Role", {"role": ROLE})
         frappe.delete_doc("Role", ROLE, ignore_permissions=True, force=True)

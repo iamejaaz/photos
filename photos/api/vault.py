@@ -294,6 +294,12 @@ def saved_recovery():
     return True
 
 
+@frappe.whitelist(methods=["POST"])
+def saved_password(envelope: str):
+    frappe.db.set_value("Photo Vault", {"user": _user(), "envelope": envelope}, "has_password", 1)
+    return True
+
+
 def second_way(account):
     return bool(account.has_password or account.recovery_saved or json.loads(account.passkey or "[]"))
 

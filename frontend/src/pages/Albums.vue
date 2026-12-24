@@ -31,7 +31,7 @@
           <div class="min-w-0">
             <div class="truncate text-base text-ink-gray-8">{{ link.title }}</div>
             <div class="text-sm text-ink-gray-5">
-              {{ itemCount(link.count) }} · {{ link.is_link ? __('Made {0}', [madeOn(link)]) : __('Album') }}
+              {{ itemCount(link.count) }} · {{ link.is_link ? __('Made {0}', [madeOn(link)]) : sharedWith(link) }}
             </div>
           </div>
         </router-link>
@@ -78,7 +78,7 @@
   </div>
   <template v-else>
     <div
-      v-if="!list.length && !(shared && (!links || links.length || sharedLibraries.length || everyone.length))"
+      v-if="!list.length && !(shared && (!links || allLinks.length || sharedLibraries.length || everyone.length))"
       class="flex flex-col items-center gap-3 py-24 text-center"
     >
       <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
@@ -250,7 +250,7 @@ const sections = computed(() => {
     {
       key: 'by-you',
       title: __('Shared by you'),
-      albums: sorted(albums.value.filter((a) => a.shared && (a.general !== 'public' || a.people))),
+      albums: sorted(albums.value.filter((a) => a.shared && a.general !== 'public')),
     },
     {
       key: 'everyone',

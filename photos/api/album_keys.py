@@ -227,6 +227,15 @@ def owner_state(album: str):
 
 
 @frappe.whitelist(methods=["POST"])
+def recipient_keys(album: str):
+    users = set()
+    for principal, grant in _active(album, _owner(album)).items():
+        if principal != PUBLIC:
+            users.update(grant if isinstance(grant, dict) else [principal])
+    return {user: _sharing_key(user) for user in users}
+
+
+@frappe.whitelist(methods=["POST"])
 @rate_limit(limit=60, seconds=10 * 60, user_based=True)
 def share(album: str, epoch: str, principal: str, packet: str):
     doc = _owner(album, epoch)

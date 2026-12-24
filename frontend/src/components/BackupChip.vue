@@ -21,8 +21,13 @@
   </button>
 </template>
 
+<script lang="ts">
+const opening = ref(true)
+setTimeout(() => (opening.value = false), 8000)
+</script>
+
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import LucideCloudAlert from '~icons/lucide/cloud-alert'
 import LucideCloudCheck from '~icons/lucide/cloud-check'
 import LucideCloudOff from '~icons/lucide/cloud-off'
@@ -33,7 +38,7 @@ import { type BackupStatus, backupLabel, waitingFor } from '../native/backup'
 import { openSettings } from '../data/dialogs'
 
 const props = defineProps<{ status: BackupStatus }>()
-const label = computed(() => backupLabel(props.status))
+const label = computed(() => backupLabel(props.status, opening.value))
 const icon = computed(() => {
   const value = props.status
   if (label.value === __('Starting…')) return LucideCloudUpload

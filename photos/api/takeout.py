@@ -2,6 +2,8 @@ import json
 
 import frappe
 from frappe.rate_limiter import rate_limit
+from frappe.utils import now_datetime, time_diff_in_seconds
+from frappe.utils.background_jobs import is_job_enqueued
 
 from photos import drive
 from photos.utils import names
@@ -9,6 +11,9 @@ from photos.utils.permissions import can_access
 
 IMPORT = "Photo Import"
 MAX_FILES = 100
+JOBS = {"Reading": "photos.utils.takeout.read_export", "Importing": "photos.utils.takeout.run_import"}
+STALE_AFTER = 5 * 60
+STUCK_AFTER = 60 * 60
 
 
 @frappe.whitelist(methods=["POST"])
@@ -27,7 +32,7 @@ def create_import(files: list[str] | str):
     doc = frappe.get_doc({"doctype": IMPORT, "status": "Reading", "files": json.dumps(files)}).insert(
         ignore_permissions=True
     )
-    _enqueue("photos.utils.takeout.read_export", doc.name)
+    _enqueue(JOBS["Reading"], doc.name)
     return get_import(doc.name)
 
 
@@ -38,6 +43,10 @@ def get_import(name: str | None = None):
         if not name:
             return None
     doc = _own(name)
+    if _stopped(doc):
+        doc = frappe.get_doc(IMPORT, name, for_update=True)
+        if doc.status in JOBS:
+            doc.db_set({"status": "Failed", "error": "The import stopped before it finished. Please start again."})
     return {
         "name": doc.name,
         "status": doc.status,
@@ -57,7 +66,7 @@ def start_import(name: str, options: dict | str):
     options = json.loads(options) if isinstance(options, str) else options
     doc.update({"status": "Importing", "options": json.dumps(options), "done": 0, "total": 0})
     doc.save(ignore_permissions=True)
-    _enqueue("photos.utils.takeout.run_import", doc.name, timeout=12 * 60 * 60)
+    _enqueue(JOBS["Importing"], doc.name, timeout=12 * 60 * 60)
     return get_import(doc.name)
 
 
@@ -66,7 +75,7 @@ def cancel_import(name: str):
     doc = _own(name)
     if doc.status not in ("Ready", "Failed", "Done"):
         frappe.throw("This import is already running.")
-    if doc.status != "Done":
+    if doc.status != "Done" or json.loads(doc.result or "{}").get("failed"):
         files = json.loads(doc.files)
         drive.trash(frappe.get_all(drive.NODE, {"name": ["in", files], "state": "Active"}, pluck="name"))
     frappe.delete_doc(IMPORT, doc.name, ignore_permissions=True)
@@ -79,12 +88,25 @@ def _own(name):
     return doc
 
 
+def _stopped(doc):
+    if doc.status not in JOBS:
+        return False
+    idle = time_diff_in_seconds(now_datetime(), doc.modified)
+    if doc.status == "Importing" and 0 < doc.done < doc.total and idle > STUCK_AFTER:
+        return True
+    return idle > STALE_AFTER and not is_job_enqueued(_job_id(JOBS[doc.status], doc.name))
+
+
+def _job_id(method, name):
+    return f"{method}::{name}"
+
+
 def _enqueue(method, name, timeout=60 * 60):
     frappe.enqueue(
         method,
         queue="long",
         timeout=timeout,
-        job_id=f"{method}::{name}",
+        job_id=_job_id(method, name),
         deduplicate=True,
         enqueue_after_commit=True,
         name=name,

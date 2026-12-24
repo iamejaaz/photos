@@ -9,7 +9,6 @@ from frappe.utils import get_url
 from frappe.utils.password import get_decrypted_password, remove_encrypted_password, set_encrypted_password
 
 from photos.api import google_relay, vault
-from photos.utils.managers import is_manager, only_managers
 
 PICKER = "https://photospicker.googleapis.com/v1"
 TOKEN_FIELD = "photos_google_refresh_token"
@@ -82,7 +81,7 @@ def status():
         "connected": connected,
         "account": frappe.defaults.get_user_default(ACCOUNT) if connected else None,
         "available": available,
-        "can_set_up": is_manager() and (not available or _relay() is None),
+        "can_set_up": frappe.has_permission("Google Settings", "write") and (not available or _relay() is None),
     }
 
 
@@ -219,19 +218,31 @@ def run_import(session_id, user):
     import tempfile
 
     from photos.utils.library import add_file, claim_import, release_import
+    from photos.utils.takeout import _existing
 
     frappe.set_user(user)
     if vault.enrolled(user):
         frappe.publish_realtime("photos-google-import", {"finished": True}, user=user)
         return
-    token = _access_token(user)
-    headers = {"Authorization": f"Bearer {token}"}
-    items = _picked_items(session_id, headers)
+    try:
+        headers = {"Authorization": f"Bearer {_access_token(user)}"}
+        items = _picked_items(session_id, headers)
+    except Exception:
+        frappe.db.rollback()
+        frappe.log_error("Photos Google import could not start")
+        frappe.publish_realtime("photos-google-import-failed", user=user)
+        return
     imported = skipped = failed = 0
     for index, item in enumerate(items, 1):
         source = SOURCE.format(item["id"])
-        if frappe.db.exists("Photo Metadata", {"source": source, "owner": user}) or not claim_import(user, source):
+        claimed = claim_import(user, source)
+        frappe.db.commit()
+        if _existing([source], user):
             skipped += 1
+            if claimed:
+                release_import(user, source)
+        elif not claimed:
+            failed += 1
         else:
             try:
                 vault.check_plaintext(user)
@@ -249,6 +260,7 @@ def run_import(session_id, user):
                         name = add_file(target, user, _taken(item))
                 frappe.db.set_value("Photo Metadata", name, "source", source, update_modified=False)
                 frappe.db.commit()
+                release_import(user, source)
                 imported += 1
             except vault.PlaintextBlocked:
                 frappe.db.rollback()
@@ -309,7 +321,7 @@ def _taken(item):
 
 @frappe.whitelist()
 def google_setup():
-    only_managers()
+    frappe.has_permission("Google Settings", "write", throw=True)
     settings = frappe.get_single("Google Settings")
     return {
         "enabled": bool(settings.enable),
@@ -322,7 +334,7 @@ def google_setup():
 
 @frappe.whitelist(methods=["POST"])
 def save_google_setup(client_id: str, client_secret: str | None = None):
-    only_managers()
+    frappe.has_permission("Google Settings", "write", throw=True)
     client_id = (client_id or "").strip()
     if not client_id.endswith(".apps.googleusercontent.com"):
         frappe.throw(frappe._("The client ID should end with .apps.googleusercontent.com"))
@@ -333,6 +345,6 @@ def save_google_setup(client_id: str, client_secret: str | None = None):
     if not settings.client_secret:
         frappe.throw(frappe._("Add the client secret too."))
     settings.enable = 1
-    settings.save(ignore_permissions=True)
+    settings.save()
     frappe.cache.delete_value(OFFERED)
     return google_setup()

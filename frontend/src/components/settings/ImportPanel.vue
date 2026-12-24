@@ -108,6 +108,9 @@
       <div v-if="job.result?.skipped" class="text-base text-ink-gray-5">
         {{ __('{0} were already in Photos.', [job.result.skipped]) }}
       </div>
+      <div v-if="job.result?.failed" class="text-base text-ink-gray-5">
+        {{ __('{0} could not be imported.', [job.result.failed]) }}
+      </div>
       <div>
         <Button @click="discardImport">{{ __('Import more') }}</Button>
       </div>
@@ -202,7 +205,8 @@ async function load() {
   }
 }
 watch(enrolled, (enabled) => {
-  if (enabled === false && !takeout.job && !takeout.uploading) load()
+  const settled = ['Ready', 'Done', 'Failed'].includes(takeout.job?.status ?? '')
+  if (enabled === false && !settled && !takeout.uploading) load()
 }, { immediate: true })
 watch(
   () => job.value?.name,

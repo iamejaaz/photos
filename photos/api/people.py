@@ -6,6 +6,7 @@ from pypika import functions as fn
 from werkzeug.wrappers import Response
 
 from photos.api.photos import Face, Metadata, Node, media_base, media_query, page
+from photos.api.preferences import _save, get_preferences
 from photos.smart import faces as engine
 from photos.utils import auto_albums
 from photos.utils.metadata import enqueue_enrich, enqueue_missing
@@ -272,10 +273,16 @@ def merge_people(target: str, sources: list[str] | str):
             for source in sources
         ],
     }
+    albums = {album for name in [target, *sources] for album in auto_albums.albums_for(name)}
+    before = _merge_state(albums)
     chosen = next((person for person in people if person.cover_chosen), None)
     person_name = next((person.person_name for person in people if person.person_name), None)
     for source in sources:
         engine.merge_person(source, target)
+    after = _merge_state(albums)
+    undo["rules"] = _changed(before["rules"], after["rules"])
+    undo["preferences"] = _changed(before["preferences"], after["preferences"])
+    undo["added"] = list(after["items"] - before["items"])
     engine.recompute(target)
     frappe.db.set_value(
         "Photo Person",
@@ -291,6 +298,42 @@ def merge_people(target: str, sources: list[str] | str):
     return {"undo": token}
 
 
+def _merge_state(albums):
+    names = list(albums) or [""]
+    preferences = get_preferences(fresh=True)
+    return {
+        "rules": dict(
+            frappe.get_all(
+                auto_albums.ALBUM, filters={"name": ["in", names]}, fields=["name", "auto_people"], as_list=True
+            )
+        ),
+        "items": set(frappe.get_all("Photo Album Item", filters={"album": ["in", names]}, pluck="name")),
+        "preferences": {key: preferences[key] for key in ("me", "memory_hidden_people")},
+    }
+
+
+def _changed(before, after):
+    return {key: (before[key], after[key]) for key in before if before[key] != after[key]}
+
+
+def _undo_side_effects(undo):
+    for album, (before, after) in undo.get("rules", {}).items():
+        if frappe.db.get_value(auto_albums.ALBUM, album, "auto_people", for_update=True) == after:
+            frappe.db.set_value(auto_albums.ALBUM, album, "auto_people", before, update_modified=False)
+    if undo.get("added"):
+        for row in frappe.get_all(
+            "Photo Album Item", filters={"name": ["in", undo["added"]]}, fields=["album", "file"]
+        ):
+            frappe.db.delete("Photo Album Activity", {"album": row.album, "file": row.file})
+        frappe.db.delete("Photo Album Item", {"name": ["in", undo["added"]]})
+    if undo.get("preferences"):
+        current = get_preferences(fresh=True)
+        _save(
+            current
+            | {key: before for key, (before, after) in undo["preferences"].items() if current[key] == after}
+        )
+
+
 @frappe.whitelist(methods=["POST"])
 def undo_merge(token: str):
     undo = frappe.cache.get_value(_undo_key(token))
@@ -298,6 +341,8 @@ def undo_merge(token: str):
         frappe.throw("This merge can no longer be undone.")
     target = undo["target"]
     _own(target["name"])
+    engine.lock_user(frappe.session.user)
+    _undo_side_effects(undo)
     for source in undo["sources"]:
         doc = frappe.get_doc(source["doc"])
         if not frappe.db.exists("Photo Person", doc.name):
@@ -332,6 +377,7 @@ def _undo_key(token):
 def remove_photos(person: str, files: list[str] | str):
     _own(person)
     files = json.loads(files) if isinstance(files, str) else files
+    engine.lock_people([person])
     frappe.db.set_value(
         "Photo Face", {"person": person, "file": ["in", files or [""]]}, "person", None, update_modified=False
     )
@@ -342,6 +388,7 @@ def remove_photos(person: str, files: list[str] | str):
 def remove_face(face: str):
     person = frappe.db.get_value("Photo Face", face, "person")
     _own(person)
+    engine.lock_people([person])
     frappe.db.set_value("Photo Face", face, "person", None, update_modified=False)
     engine.recompute(person)
 
@@ -362,6 +409,8 @@ def move_face(face: str, person: str | None = None, person_name: str | None = No
             }
         ).insert(ignore_permissions=True)
         person = doc.name
+    if person not in engine.lock_people({previous, person} - {None}):
+        frappe.throw("This person is no longer in your library.", frappe.DoesNotExistError)
     frappe.db.set_value("Photo Face", face, {"person": person, "not_a_face": 0}, update_modified=False)
     auto_albums.add_face(person, frappe.db.get_value("Photo Face", face, "file"))
     for name in {previous, person} - {None}:
@@ -372,6 +421,7 @@ def move_face(face: str, person: str | None = None, person_name: str | None = No
 @frappe.whitelist(methods=["POST"])
 def not_a_face(face: str):
     previous = _own_face(face)
+    engine.lock_people([previous] if previous else [])
     frappe.db.set_value("Photo Face", face, {"person": None, "not_a_face": 1}, update_modified=False)
     if previous:
         engine.recompute(previous)

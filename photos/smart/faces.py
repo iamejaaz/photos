@@ -1,5 +1,6 @@
 import base64
 import json
+import threading
 
 import frappe
 
@@ -25,6 +26,7 @@ MIN_STRENGTH = 15
 MIN_SHARPNESS = 10
 
 _engine = {}
+_engine_lock = threading.RLock()
 
 
 def available():
@@ -130,9 +132,10 @@ def _rows(rgb):
     if scale < 1:
         rgb = rgb.resize((round(rgb.width * scale), round(rgb.height * scale)))
     frame = cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
-    detector = _models()[0]
-    detector.setInputSize((frame.shape[1], frame.shape[0]))
-    _, rows = detector.detect(frame)
+    with _engine_lock:
+        detector = _models()[0]
+        detector.setInputSize((frame.shape[1], frame.shape[0]))
+        _, rows = detector.detect(frame)
     return frame, scale, rows if rows is not None else []
 
 
@@ -140,13 +143,14 @@ def _embed(frame, row):
     import cv2
     import numpy as np
 
-    _, recognizer, embedder = _models()
-    aligned = recognizer.alignCrop(frame, row)
+    with _engine_lock:
+        _, recognizer, embedder = _models()
+        aligned = recognizer.alignCrop(frame, row)
+        embedder.setInput(
+            cv2.dnn.blobFromImage(aligned, 1 / 127.5, (112, 112), (127.5, 127.5, 127.5), swapRB=True)
+        )
+        feature = embedder.forward().flatten().astype("float32")
     sharpness = cv2.Laplacian(cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
-    embedder.setInput(
-        cv2.dnn.blobFromImage(aligned, 1 / 127.5, (112, 112), (127.5, 127.5, 127.5), swapRB=True)
-    )
-    feature = embedder.forward().flatten().astype("float32")
     strength = float(np.linalg.norm(feature))
     if strength < MIN_STRENGTH or sharpness < MIN_SHARPNESS:
         return None
@@ -349,7 +353,10 @@ def _cover_score(face, centroid):
 def recompute(person):
     import numpy as np
 
-    faces = frappe.get_all("Photo Face", filters={"person": person}, fields=["name", "embedding", "quality"])
+    lock_people([person])
+    faces = frappe.db.get_values(
+        "Photo Face", {"person": person}, ["name", "embedding", "quality"], as_dict=True, for_update=True
+    )
     if not faces:
         frappe.delete_doc("Photo Person", person, ignore_permissions=True, force=True)
         return
@@ -539,16 +546,19 @@ def regroup(owner):
 
 
 def lock_people(names):
-    for name in sorted(set(names)):
-        frappe.db.get_value("Photo Person", name, "name", for_update=True)
+    return [
+        name
+        for name in sorted(set(names))
+        if frappe.db.get_value("Photo Person", name, "name", for_update=True)
+    ]
 
 
 def merge_person(source, target):
     owner = frappe.db.get_value("Photo Person", target, "owner")
     lock_user(owner)
     lock_people([source, target])
-    frappe.db.set_value("Photo Face", {"person": source}, "person", target, update_modified=False)
     auto_albums.replace_person(source, target)
+    frappe.db.set_value("Photo Face", {"person": source}, "person", target, update_modified=False)
     _carry_preferences(source, target, owner)
     frappe.delete_doc("Photo Person", source, ignore_permissions=True, force=True)
     dismissed = dismissed_pairs(owner, fresh=True)

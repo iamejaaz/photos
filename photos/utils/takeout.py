@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 import frappe
+from rq.timeouts import JobTimeoutException
 
 from photos import drive
 from photos.api import vault
@@ -22,6 +23,7 @@ SUPPLEMENTAL = ".supplemental-metadata"
 SUFFIX = re.compile(r"\.s[a-z-]*$")
 TRUNCATED_AT = 46
 MAX_SIDECAR = 5 * 1024 * 1024
+STOP_IMPORT = (vault.PlaintextBlocked, drive.DriveOverQuota, JobTimeoutException)
 
 
 class Entry:
@@ -145,7 +147,8 @@ def run_import(name):
             result = _import(doc, export, options, user)
     except Exception as error:
         return _fail(doc, error)
-    drive.trash(json.loads(doc.files))
+    if not result["failed"]:
+        drive.trash(json.loads(doc.files))
     doc.reload()
     doc.update({"status": "Done", "result": json.dumps(result)})
     doc.save(ignore_permissions=True)
@@ -178,31 +181,43 @@ def _import(doc, export, options, user):
     items = [item for item in export.items if selected(item, options)]
     chosen_albums = None if options.get("mode", "all") == "all" else set(options.get("albums") or [])
     doc.db_set({"total": len(items), "done": 0})
-    imported, skipped = 0, 0
+    frappe.db.commit()
+    imported = skipped = failed = 0
     albums = defaultdict(list)
     for done, item in enumerate(items, 1):
+        claimed = claim_import(user, item["source"])
         name = _existing([item["source"]], user).get(item["source"])
-        if name or not claim_import(user, item["source"]):
+        if name:
             skipped += 1
+            if claimed:
+                release_import(user, item["source"])
+        elif not claimed:
+            failed += 1
         else:
             try:
                 name = _add(item, options.get("favourites", True), user)
-            except Exception:
+                frappe.db.commit()
                 release_import(user, item["source"])
-                raise
-            imported += 1
+                imported += 1
+            except Exception as error:
+                frappe.db.rollback()
+                release_import(user, item["source"])
+                if isinstance(error, STOP_IMPORT):
+                    raise
+                frappe.log_error("Google Photos import item failed")
+                failed += 1
         for index in item["albums"] if name else []:
             if chosen_albums is None or index in chosen_albums:
                 albums[export.albums[index]].append(name)
         if name and item["archived"]:
             _archive(name, user)
+        doc.db_set("done", done)
         if done % 10 == 0 or done == len(items):
-            doc.db_set("done", done)
-            frappe.db.commit()
             _publish(doc)
-    _save_albums(albums, user)
+        frappe.db.commit()
+    saved = _save_albums(albums, user)
     frappe.db.commit()
-    return {"imported": imported, "skipped": skipped, "albums": len(albums)}
+    return {"imported": imported, "skipped": skipped, "failed": failed, "albums": saved}
 
 
 def _existing(sources, user):
@@ -299,7 +314,7 @@ def _add(item, favourites, user):
 def _taken(details):
     for key in ("photoTakenTime", "creationTime"):
         timestamp = (details.get(key) or {}).get("timestamp")
-        if timestamp and int(timestamp) > 0:
+        if timestamp and int(timestamp) != 0:
             taken = datetime.fromtimestamp(int(timestamp), timezone.utc)
             return frappe.utils.convert_utc_to_system_timezone(taken).replace(tzinfo=None)
     return None
@@ -313,14 +328,26 @@ def _archive(name, user):
 
 
 def _save_albums(albums, user):
-    from photos.api.albums import add_to_album, create_album
+    from photos.api.albums import Node, add_to_album, create_album, media_base
 
+    saved = 0
     for title, names in albums.items():
+        eligible = set(
+            media_base(check_permission=False, archived=None)
+            .select(Node.name)
+            .where(Node.name.isin(names))
+            .run(pluck=True)
+        )
+        names = [name for name in dict.fromkeys(names) if name in eligible]
+        if not names:
+            continue
         existing = frappe.db.get_value("Photo Album", {"owner": user, "title": title})
         if existing:
-            add_to_album(existing, list(dict.fromkeys(names)))
+            add_to_album(existing, names)
         else:
-            create_album(title, list(dict.fromkeys(names)))
+            create_album(title, names)
+        saved += 1
+    return saved
 
 
 def _publish(doc):

@@ -21,6 +21,7 @@ test('only an invited device or complete public link can read an album, includin
       switch (method.split('.').pop()) {
         case 'register': if (master === viewer) recipient = data.public_key; return data
         case 'lookup': return recipient
+        case 'recipient_keys': return Object.fromEntries(Object.keys(state.recipients).map((user) => [user, recipient]))
         case 'create': assert.notEqual(data.title, 'album'); state = { ...data, public: false, recipients: {} }; return 'album-id'
         case 'owner_state': return structuredClone(state)
         case 'share':

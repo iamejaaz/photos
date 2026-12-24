@@ -311,7 +311,11 @@ async function submit() {
         return
       }
     }
-    const pass = () => unlockVault(status.envelope!, input)
+    const pass = async () => {
+      const key = await unlockVault(status.envelope!, input)
+      if (!status.password) void privateCall('photos.api.vault.saved_password', { envelope: status.envelope }).catch(() => {})
+      return key
+    }
     const key = link
       ? await openLink(scope, input.trim().slice(5), (link_id) =>
           privateCall<string>('photos.api.device_link.claim', { link_id, user: status.user })).catch(pass)

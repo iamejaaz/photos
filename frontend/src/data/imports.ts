@@ -8,10 +8,12 @@ import {
   getImport,
   startImport,
 } from '../resources/takeout'
+import { importGooglePicked } from '../resources/google'
 import { getUploadFolder } from '../resources/photos'
 import { checkEnrollment, enrolled } from '../vault/session'
 import { uploadLegacyFile, errorText } from '../resources/drive'
 import { cancelExport } from '../resources/export'
+import { subscribe } from '../realtime'
 import { notifyUploaded } from './uploads'
 import { loadAlbums } from './albums'
 
@@ -112,6 +114,21 @@ export const googleImport = reactive<{
   done: number
   total: number
 }>({ picking: false, running: false, done: 0, total: 0 })
+let stopWatchingGoogle: (() => void) | undefined
+const googleImportFailed = (reason?: string) => {
+  googleImport.running = false
+  toast.error(reason || __('Could not import from Google Photos. Please try again.'))
+}
+export async function startGoogleImport(sessionId: string) {
+  Object.assign(googleImport, { running: true, done: 0, total: 0 })
+  stopWatchingGoogle?.()
+  stopWatchingGoogle = subscribe('photos-google-import-failed', () => googleImportFailed())
+  try {
+    await importGooglePicked(sessionId)
+  } catch (error) {
+    googleImportFailed(errorText(error))
+  }
+}
 export async function loadImport(name?: string) {
   const job = await getImport(name)
   const finished = takeout.job?.status === 'Importing' && job?.status === 'Done'

@@ -1,11 +1,14 @@
 import hashlib
 import io
 import re
+import threading
 import zipfile
 from pathlib import Path
 
 import frappe
 import requests
+
+_opencv_lock = threading.Lock()
 
 ZOO = "https://github.com/opencv/opencv_zoo/raw/main/models"
 CLIP = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main"
@@ -91,10 +94,11 @@ def onnx_installed():
 
 
 def opencv_installed():
-    try:
-        import cv2
-    except ImportError:
-        return False
+    with _opencv_lock:
+        try:
+            import cv2
+        except ImportError:
+            return False
     return True
 
 

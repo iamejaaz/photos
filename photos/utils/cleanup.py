@@ -87,11 +87,12 @@ def _purge_companions(stills):
 
 
 def forget_rows(names):
-    from photos.smart.faces import recompute
+    from photos.smart.faces import lock_people, recompute
 
     for start in range(0, len(names), 500):
         batch = names[start : start + 500]
         people = frappe.get_all("Photo Face", filters={"file": ["in", batch]}, pluck="person", distinct=True)
+        lock_people(filter(None, people))
         for doctype in FILE_ROWS:
             frappe.db.delete(doctype, {"file": ["in", batch]})
         for person in filter(None, people):

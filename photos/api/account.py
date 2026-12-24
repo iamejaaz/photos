@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from frappe.utils.password import remove_encrypted_password
 from pypika import functions as fn
 
 from photos import drive
@@ -70,6 +71,7 @@ def after_account_deletion(doc, method=None):
 
 
 def purge_library(user, email=None):
+    from photos.api import google
     from photos.api.photos import library_media
     from photos.api.vault import _files
 
@@ -81,6 +83,10 @@ def purge_library(user, email=None):
     previous = frappe.session.user
     frappe.set_user(user)
     try:
+        if erasing:
+            remove_encrypted_password("User", user, google.TOKEN_FIELD)
+            frappe.defaults.clear_user_default(google.ACCOUNT, user)
+            frappe.db.commit()
         root = drive.personal_root(user, create=False)
         if erasing and not root:
             # Suite archives the personal root when Frappe disables the account.
@@ -127,6 +133,8 @@ def _forget_deleted(files):
 
 def _delete_records(user, email=None):
     for album in frappe.get_all("Photo Album", filters={"owner": user}, pluck="name"):
+        frappe.db.delete("Photo Album Item", {"album": album})
+        frappe.db.delete("Photo Album Activity", {"album": album})
         frappe.delete_doc("Photo Album", album, ignore_permissions=True, force=True)
     for doctype in ("Photo Person", "Photo Album Activity", "Photo Import"):
         frappe.db.delete(doctype, {"owner": user})

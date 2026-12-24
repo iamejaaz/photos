@@ -676,19 +676,22 @@ def memories(encrypted: int = 0):
         row["name"]: row
         for row in page(media_query(encrypted=encrypted).where(Node.name.isin(picked)), 0, 60)["rows"]
     }
+    window = {(day.month, day.day): day.year for day in _memory_days(today)}
     years = {}
     for name in picked:
         if row := rows.get(name):
-            years.setdefault(row["taken"].year, []).append(row)
+            date = row["taken"]
+            years_ago = window.get((date.month, date.day), today.year) - date.year
+            years.setdefault(years_ago, []).append(row)
     seen = _seen_memories()
     found = [
         {
-            "year": year,
-            "years_ago": today.year - year,
+            "year": today.year - years_ago,
+            "years_ago": years_ago,
             "photos": photos[:12],
             "seen": all(photo["name"] in seen for photo in photos[:12]),
         }
-        for year, photos in sorted(years.items(), reverse=True)
+        for years_ago, photos in sorted(years.items())
     ]
     return sorted(found, key=lambda memory: memory["seen"])
 
@@ -722,16 +725,26 @@ def forget_memories(user):
         frappe.cache.delete_value(memories_key(user, frappe.utils.getdate(), encrypted))
 
 
+def _memory_days(today):
+    return [frappe.utils.add_days(today, offset) for offset in range(-3, 4)]
+
+
 def _pick_memories(today, preferences, encrypted=False):
-    query = media_query(encrypted=encrypted).where(Year(taken) < today.year)
+    query = media_query(encrypted=encrypted)
     if hidden := preferences["memory_hidden_people"]:
         query = query.where(
             Node.name.notin(frappe.qb.from_(Face).select(Face.file).where(Face.person.isin(hidden)))
         )
     if removed := preferences["memory_removed"]:
         query = query.where(Node.name.notin(removed))
-    days = [frappe.utils.add_days(today, offset) for offset in range(-3, 4)]
-    query = query.where(Criterion.any([(Month(taken) == day.month) & (DayOfMonth(taken) == day.day) for day in days]))
+    query = query.where(
+        Criterion.any(
+            [
+                (Year(taken) < day.year) & (Month(taken) == day.month) & (DayOfMonth(taken) == day.day)
+                for day in _memory_days(today)
+            ]
+        )
+    )
     return [row["name"] for row in page(query, 0, 60)["rows"]]
 
 
