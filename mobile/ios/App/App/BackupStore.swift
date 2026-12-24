@@ -46,6 +46,7 @@ final class BackupStore {
         accountLock.lock()
         defer { accountLock.unlock() }
         epoch = UUID()
+        if !signedIn { defaults.removeObject(forKey: "photos.backup.lastError") }
         if site != self.site || user != self.user {
             if signedIn { signOut() }
             resetDoneCache()
