@@ -111,41 +111,60 @@ def connect(native: bool = False):
 def connected(nonce: str, handoff: str | None = None, error: str | None = None):
     key = CONNECT.format(nonce)
     attempt = frappe.cache.get_value(key)
+    if attempt and attempt["native"] and handoff and not error:
+        query = urlencode({"google": "finish", "nonce": nonce, "handoff": handoff})
+        return _redirect(f"{APP_RETURN}?{query}")
     frappe.cache.delete_value(key)
-    if not attempt or not (attempt.get("native") or frappe.session.user == attempt["user"]):
+    if not attempt or not (attempt["native"] or frappe.session.user == attempt["user"]):
         return _back_to_app(None, "expired")
-    outcome = error if error in ("cancelled", "failed") else "cancelled"
     if handoff and not error:
-        relay = _relay()
-        try:
-            tokens = (
-                _relay_call(relay, "claim", handoff=handoff, verifier=attempt["verifier"])
-                if relay
-                else google_relay.take_handoff(handoff, attempt["verifier"])
-            )
-        except Exception:
-            frappe.log_error("Photos could not finish connecting Google")
-            tokens = {}
-        if tokens.get("refresh_token"):
-            set_encrypted_password("User", attempt["user"], tokens["refresh_token"], TOKEN_FIELD)
-            if tokens.get("email"):
-                frappe.defaults.set_user_default(ACCOUNT, tokens["email"], attempt["user"])
-            else:
-                frappe.defaults.clear_user_default(ACCOUNT, attempt["user"])
-            frappe.db.commit()
-            outcome = "connected"
-        else:
-            outcome = "failed"
-    _back_to_app(attempt, outcome)
+        return _back_to_app(attempt, _link(attempt, handoff))
+    _back_to_app(attempt, error if error in ("cancelled", "failed") else "cancelled")
+
+
+@frappe.whitelist(methods=["POST"])
+def finish_connect(nonce: str, handoff: str):
+    key = CONNECT.format(nonce)
+    attempt = frappe.cache.get_value(key)
+    frappe.cache.delete_value(key)
+    if not attempt or frappe.session.user != attempt["user"]:
+        return "expired"
+    return _link(attempt, handoff)
+
+
+def _link(attempt, handoff):
+    relay = _relay()
+    try:
+        tokens = (
+            _relay_call(relay, "claim", handoff=handoff, verifier=attempt["verifier"])
+            if relay
+            else google_relay.take_handoff(handoff, attempt["verifier"])
+        )
+    except Exception:
+        frappe.log_error("Photos could not finish connecting Google")
+        tokens = {}
+    if not tokens.get("refresh_token"):
+        return "failed"
+    set_encrypted_password("User", attempt["user"], tokens["refresh_token"], TOKEN_FIELD)
+    if tokens.get("email"):
+        frappe.defaults.set_user_default(ACCOUNT, tokens["email"], attempt["user"])
+    else:
+        frappe.defaults.clear_user_default(ACCOUNT, attempt["user"])
+    frappe.db.commit()
+    return "connected"
 
 
 def _back_to_app(attempt, outcome):
-    frappe.local.response["type"] = "redirect"
-    frappe.local.response["location"] = (
+    _redirect(
         f"{APP_RETURN}?google={outcome}"
         if attempt and attempt["native"]
         else get_url(f"/photos/settings/import?google={outcome}")
     )
+
+
+def _redirect(location):
+    frappe.local.response["type"] = "redirect"
+    frappe.local.response["location"] = location
 
 
 @frappe.whitelist(methods=["POST"])
@@ -223,7 +242,7 @@ def run_import(session_id, user):
                 ) as download:
                     download.raise_for_status()
                     with tempfile.TemporaryDirectory() as folder:
-                        target = Path(folder) / (media.get("filename") or f"{item['id']}.jpg")
+                        target = Path(folder) / _file_name(item)
                         with target.open("wb") as file:
                             for chunk in download.iter_content(1 << 20):
                                 file.write(chunk)
@@ -271,6 +290,13 @@ def _picked_items(session_id, headers):
         page = data.get("nextPageToken")
         if not page:
             return items
+
+
+def _file_name(item):
+    name = Path(item["mediaFile"].get("filename") or "").name
+    if name in ("", ".."):
+        name = Path(f"{item['id']}.jpg").name
+    return name
 
 
 def _taken(item):
