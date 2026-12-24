@@ -43,7 +43,7 @@
       </SettingsRow>
       <div v-if="linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
         <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
-        <p>{{ __('Type this on your other device within five minutes.') }}</p>
+        <p>{{ __('Type this on your other device within five minutes. If asked, choose Use a code from another device.') }}</p>
         <Button @click="copy">{{ __('Copy code') }}</Button>
       </div>
       <SettingsRow :title="__('Recovery code')" :description="__('Opens your photos if you lose your devices and your password.')">
@@ -143,6 +143,17 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', hide)
 })
 
+async function watchLink(user: string, id: string, attempt: number, deadline: number) {
+  while (attempt === epoch) {
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    if (attempt !== epoch) return
+    const waiting = await privateCall<boolean>('photos.api.device_link.status', { user, link_id: id }).catch(() => true)
+    if (waiting || attempt !== epoch) continue
+    hide()
+    if (Date.now() < deadline) toast.success(__('Code used'))
+  }
+}
+
 async function show(kind: 'link' | 'recovery') {
   if (busy.value || !unlocked.value) return
   hide()
@@ -155,17 +166,22 @@ async function show(kind: 'link' | 'recovery') {
     if (!user || key !== currentKey()) throw new Error()
     const bound = await trustScope(siteOrigin(), user, envelope)
     let text: string
+    let linkId = ''
+    const started = Date.now()
     if (kind === 'link') {
       const link = await createLink(key, bound)
       if (attempt !== epoch || key !== currentKey()) return
       await privateCall('photos.api.device_link.offer', { user, link_id: link.id, packet: link.packet })
       text = 'link-' + link.code
+      linkId = link.id
     } else {
       text = await recoveryCode(key, envelope)
     }
     if (attempt !== epoch || key !== currentKey()) return
     code.value = text
-    timer = setTimeout(hide, kind === 'link' ? 300000 : 60000)
+    const deadline = started + 300000
+    timer = setTimeout(hide, kind === 'link' ? deadline - Date.now() : 60000)
+    if (linkId) void watchLink(user, linkId, attempt, deadline)
   } catch {
     toast.error(kind === 'link' ? __('Could not link this device.') : __('Cannot display this code. For older accounts, use your original code or link another device.'))
   } finally {
