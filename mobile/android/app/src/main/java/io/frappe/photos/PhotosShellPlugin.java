@@ -7,6 +7,9 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -20,6 +23,7 @@ import android.util.Base64;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.Window;
+import androidx.core.content.pm.PackageInfoCompat;
 import androidx.credentials.CreateCredentialResponse;
 import androidx.credentials.CreatePublicKeyCredentialRequest;
 import androidx.credentials.CreatePublicKeyCredentialResponse;
@@ -31,6 +35,10 @@ import androidx.credentials.GetPublicKeyCredentialOption;
 import androidx.credentials.PublicKeyCredential;
 import androidx.credentials.exceptions.CreateCredentialException;
 import androidx.credentials.exceptions.GetCredentialException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONObject;
 import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.app.NotificationCompat;
@@ -471,6 +479,10 @@ public class PhotosShellPlugin extends Plugin {
                     }
                 }
                 if (total > 0 && done != total) throw new java.io.IOException("The download did not finish. Please try again.");
+                if (!isPhotosUpdate(apk)) {
+                    apk.delete();
+                    throw new java.io.IOException("The update file is not a newer version of this app.");
+                }
                 Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", apk);
                 Intent install = new Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
@@ -483,6 +495,28 @@ public class PhotosShellPlugin extends Plugin {
                 call.reject(e.getMessage() == null ? "The update could not be downloaded" : e.getMessage());
             }
         }).start();
+    }
+
+    private boolean isPhotosUpdate(File apk) throws PackageManager.NameNotFoundException {
+        PackageManager packages = getContext().getPackageManager();
+        String name = getContext().getPackageName();
+        int flag = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo update = packages.getPackageArchiveInfo(apk.getPath(), flag);
+        if (update != null && signers(update).isEmpty()) {
+            update = packages.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNATURES);
+        }
+        PackageInfo installed = packages.getPackageInfo(name, flag);
+        return update != null
+            && name.equals(update.packageName)
+            && !signers(update).isEmpty()
+            && signers(update).equals(signers(installed))
+            && PackageInfoCompat.getLongVersionCode(update) > PackageInfoCompat.getLongVersionCode(installed);
+    }
+
+    private static Set<Signature> signers(PackageInfo info) {
+        Signature[] found = info.signatures;
+        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) found = info.signingInfo.getApkContentsSigners();
+        return found == null ? Collections.emptySet() : new HashSet<>(Arrays.asList(found));
     }
 
     @PluginMethod
