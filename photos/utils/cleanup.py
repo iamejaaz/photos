@@ -1,6 +1,7 @@
 import frappe
 
 from photos import drive
+from photos.utils.export import delete_expired
 from photos.utils.formats import derived_path
 
 FILE_ROWS = (
@@ -29,6 +30,7 @@ def sweep_missing():
     forget_rows(missing)
     restore_album_folders()
     frappe.db.commit()
+    delete_expired()
     folder = derived_path("x", "").parent
     copies = {path.name.split(".", 1)[0] for path in folder.iterdir()}
     gone = set(missing) | (copies - _existing(copies))
