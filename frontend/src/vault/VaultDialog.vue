@@ -1,5 +1,5 @@
 <template>
-  <Dialog :open="true" :title="title" icon="lucide-lock" size="sm" @update:open="(value) => !value && closeVault()">
+  <Dialog :open="!(loading && first)" :title="title" icon="lucide-lock" size="sm" @update:open="(value) => !value && closeVault()">
     <div v-if="!unlocked" class="vault flex flex-col gap-3" @keydown="(event) => event.key !== 'Escape' && event.stopPropagation()">
       <div v-if="loading" class="flex justify-center py-6"><LoadingIndicator class="size-5 text-ink-gray-5" /></div>
       <template v-else-if="!account">
@@ -90,13 +90,13 @@ import { useBackClose } from '../composables/useBackClose'
 import { openSettings } from '../data/dialogs'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
-import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
+import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
 import { remember, restore, trustScope, trustStatus } from './trust'
-import { lastActive, requestApproval, type Device } from './approval'
+import { requestApproval, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
@@ -114,18 +114,17 @@ const canPasskey = supportsPasskeys()
 const busy = ref(false)
 const error = ref('')
 const loading = ref(true)
+const first = ref(true)
 const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
 const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: { name: string; number: number }[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
-const lastOpen = computed(() => {
-  const [device] = approval.value.devices
-  return device.ago < 600
-    ? __('You are logged in on {0}.', [device.name])
-    : __('Your photos were last open on {0}, {1}.', [device.name, lastActive(device.ago)])
-})
+const askOn = computed(() =>
+  approval.value.devices.length === 1
+    ? __('Open Photos on {0} and tap Allow.', [approval.value.devices[0].name])
+    : __('Open Photos on a device where you are already logged in and tap Allow.'))
 const showField = computed(() =>
   creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
@@ -188,7 +187,7 @@ async function load() {
     account.value = undefined
     error.value = __('Check your connection and try again.')
   } finally {
-    loading.value = false
+    loading.value = first.value = settling.value = false
   }
 }
 
@@ -370,6 +369,7 @@ useBackClose(() => true, closeVault)
 onMounted(load)
 onBeforeUnmount(() => {
   disposed = true
+  settling.value = false
   recovered?.fill(0)
 })
 </script>
