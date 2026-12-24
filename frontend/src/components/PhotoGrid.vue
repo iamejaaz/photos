@@ -175,7 +175,7 @@
       <LoadingIndicator class="size-5 text-ink-gray-5" />
     </div>
     <div v-else-if="handle.feed.error" class="flex items-center justify-center gap-3 py-6">
-      <span class="text-base text-ink-gray-6">{{ __("Couldn't load more") }}</span>
+      <span class="text-base text-ink-gray-6">{{ __("Could not load more") }}</span>
       <Button variant="subtle" @click="handle.retryMore()">{{ __('Try again') }}</Button>
     </div>
     <div
@@ -188,7 +188,7 @@
       <div class="text-lg font-medium text-ink-gray-8">
         {{ locked ? __('Your photos are locked on this device') : emptyTitle }}
       </div>
-      <div class="max-w-sm text-base text-ink-gray-5">{{ locked ? __('Unlock Photos to see them.') : emptyText }}</div>
+      <div v-if="!locked" class="max-w-sm text-base text-ink-gray-5">{{ emptyText }}</div>
       <Button v-if="locked" class="mt-2" variant="solid" size="md" @click="requestUnlock()">
         {{ __('Unlock photos') }}
       </Button>

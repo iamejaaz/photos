@@ -1,5 +1,11 @@
 <template>
-  <PhotosHeader account :title="__('Photos')" searchable :hide-upload="handle.feed.loaded && !handle.feed.rows.length">
+  <PhotosHeader
+    account
+    :title="__('Photos')"
+    searchable
+    :hide-upload="handle.feed.loaded && !handle.feed.rows.length"
+    :hide-unlock="locked && !handle.feed.rows.length && !handle.feed.error"
+  >
     <template v-if="native" #title>
       <BackupChip v-if="backup" :status="backup" class="sm:hidden" />
       <h1 class="truncate text-lg font-semibold text-ink-gray-9 max-sm:hidden">{{ __('Photos') }}</h1>
@@ -22,12 +28,10 @@
         :handle="handle"
         month-headers
         :empty-icon="adding ? LucideUpload : locked ? LucideLock : LucideImages"
-        :empty-title="adding ? addingTitle : locked ? __('Your photos are locked on this device') : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
+        :empty-title="adding ? addingTitle : native ? __('Welcome to Frappe Photos') : __('Welcome to Photos')"
         :empty-text="
           adding
             ? __('They show up here as each one finishes.')
-            : locked
-            ? __('Unlock Photos to see them.')
             : __(
                 'Your device encrypts photos and videos before uploading them.',
               )
@@ -53,10 +57,7 @@
                   {{ __('Back up this phone') }}
                 </Button>
                 <div v-if="backup?.permission === 'prompt'" class="text-sm text-ink-gray-5">
-                  {{ __('Next, your phone asks for photo access. Allow all photos so every photo is backed up.') }}
-                  <template v-if="backup.asksNotifications">
-                    {{ __('Then it asks to show notifications, for backup progress.') }}
-                  </template>
+                  {{ __('Allow all photos when your phone asks.') }}
                 </div>
               </template>
               <Button :variant="native ? 'subtle' : 'solid'" size="md" @click="pickAndUpload()">
@@ -162,7 +163,11 @@ const backup = native ? useBackupStatus() : ref<BackupStatus | null>(null)
 const backupPercent = computed(() =>
   backup.value?.total ? Math.round((backup.value.done / backup.value.total) * 100) : 0,
 )
-const backupLine = computed(() => backup.value && (backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
+const backupLine = computed(() =>
+  backup.value &&
+  (backup.value.running && backup.value.done < backup.value.total
+    ? __('Backing up {0} of {1}', [backup.value.done, backup.value.total])
+    : backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
 watch(() => backup.value?.done, refreshSoon)
 
 async function backUpPhone() {

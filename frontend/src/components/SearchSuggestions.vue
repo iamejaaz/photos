@@ -71,7 +71,7 @@
     </div>
     <LoadFailed
       v-else-if="!filter && status === 'failed'"
-      :title="__('Couldn\'t load suggestions')"
+      :title="__('Could not load suggestions')"
       :retrying="retrying"
       @retry="load"
     />
@@ -79,7 +79,6 @@
       v-else-if="!filter && !recent.length && !people.length && !places.length && !explore?.things.length"
       class="flex flex-col items-center gap-2 py-20 text-center"
     >
-      <div class="text-lg font-medium text-ink-gray-8">{{ __('Search your photos') }}</div>
       <div class="max-w-sm text-base text-ink-gray-5">
         {{
           enrolled === false

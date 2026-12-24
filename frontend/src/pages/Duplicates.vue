@@ -11,7 +11,9 @@
     {{ __('Checking your encrypted photos: {0} of {1}', [checking.done, checking.total]) }}
   </div>
   <LoadFailed v-if="failed" :retrying="loading" @retry="load" />
-  <div v-else-if="loading" class="flex justify-center py-16"><LoadingIndicator class="size-5" /></div>
+  <div v-else-if="loading || (scanning && !groups.length)" class="flex justify-center py-16">
+    <LoadingIndicator v-if="loading || !checking" class="size-5" />
+  </div>
   <div v-else-if="!groups.length" class="flex flex-col items-center gap-3 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideCopyCheck class="size-6 text-ink-gray-6" />
@@ -31,9 +33,9 @@
     </p>
     <section v-for="(group, index) in groups" :key="group[0].name" class="rounded-7 border p-4">
       <div class="mb-3 flex items-center justify-between">
-        <span class="text-sm text-ink-gray-5">{{ dayjs(group[0].taken).format('D MMM YYYY') }}</span>
+        <span class="shrink-0 whitespace-nowrap text-sm text-ink-gray-5">{{ dayjs(group[0].taken).format('D MMM YYYY') }}</span>
         <div class="flex gap-2">
-          <Button variant="ghost" @click="dismiss(index)">{{ __('Not duplicates') }}</Button>
+          <Button variant="ghost" @click="dismiss(index)">{{ __('Keep all') }}</Button>
           <Button :disabled="!picked(group).length" @click="trashGroup(index)">
             {{ __('Trash selected') }}
           </Button>
@@ -101,10 +103,12 @@ const failed = ref(false)
 const busy = ref(false)
 const selected = reactive(new Set<string>())
 const checking = ref<{ done: number; total: number } | null>(null)
+const scanning = ref(false)
 let scan = new AbortController()
 onBeforeUnmount(() => scan.abort())
 
 async function checkEncrypted() {
+  scanning.value = true
   scan.abort()
   const current = (scan = new AbortController())
   try {
@@ -120,7 +124,10 @@ async function checkEncrypted() {
   } catch {
     if (!current.signal.aborted) toast.error(__('Could not check your encrypted photos. Try again.'))
   } finally {
-    if (!current.signal.aborted) checking.value = null
+    if (!current.signal.aborted) {
+      checking.value = null
+      scanning.value = false
+    }
   }
 }
 
@@ -142,6 +149,7 @@ load()
 watch(unlocked, (ready) => {
   scan.abort()
   checking.value = null
+  scanning.value = false
   if (ready) void load()
   else groups.value = groups.value.filter((group) => !group.some((row) => (row as { encrypted?: number }).encrypted))
 })

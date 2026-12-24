@@ -6,7 +6,7 @@
     leave-active-class="transition duration-200"
   >
     <div
-      v-if="offline"
+      v-if="offline && !(offline === 'network' && upload.offline && upload.open && upload.items.length)"
       class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3"
       :style="{ bottom: 'calc(var(--photos-bottom-bar, 0px) + 1rem)' }"
       role="status"
@@ -26,7 +26,7 @@ import { onBeforeUnmount, watch } from 'vue'
 import LucideCloudOff from '~icons/lucide/cloud-off'
 
 import { offline } from '../native/offline'
-import { notifyUploaded } from '../data/uploads'
+import { notifyUploaded, upload } from '../data/uploads'
 import { memoriesVersion } from '../data/viewer'
 import { retryAllImages } from '../retryImages'
 

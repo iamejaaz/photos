@@ -33,14 +33,11 @@
       />
     </template>
     <template v-else-if="photosPassword">
-      <div class="text-base text-ink-gray-5">{{ __('Enter your Photos password, the one that unlocks your encrypted photos.') }}</div>
+      <div class="text-base text-ink-gray-5">{{ __('Enter your Photos password.') }}</div>
       <Password v-model="password" class="w-full" :aria-label="__('Photos password')" autofocus />
     </template>
-    <div v-else-if="!hasPassword" class="text-base text-ink-gray-5">
-      {{ photosWay ? __('Use your Photos key or get a code by email to see them.') : __('You sign in without a password, so get a code by email to see them.') }}
-    </div>
-    <template v-else>
-      <div class="text-base text-ink-gray-5">{{ __('Enter the password you sign in with. This is not your Photos password.') }}</div>
+    <template v-else-if="hasPassword">
+      <div class="text-base text-ink-gray-5">{{ __('Enter your sign in password, not your Photos password.') }}</div>
       <Password v-model="password" class="w-full" :aria-label="__('Password')" :autofocus="!screenLock" />
     </template>
     <ErrorMessage :message="passwordError" />
@@ -82,14 +79,14 @@
     </template>
   </form>
   <template v-else-if="unlocked">
-    <div class="px-3 pt-3 text-base text-ink-gray-5 sm:px-5">
-      {{ __('Hidden photos stay out of your timeline, search, memories and albums here.') }}
+    <div v-if="handle.feed.rows.length" class="px-3 pt-3 text-base text-ink-gray-5 sm:px-5">
+      {{ __('Hidden photos stay out of your timeline, search, memories and albums.') }}
     </div>
     <PhotoGrid
       :handle="handle"
       :empty-icon="LucideEyeOff"
       :empty-title="__('Nothing hidden')"
-      :empty-text="__('Select photos and choose Hide to keep them here, behind your password.')"
+      :empty-text="__('Select photos and choose Hide to keep them here.')"
     />
   </template>
 </template>
@@ -180,15 +177,19 @@ const checking = ref(false)
 async function check() {
   checking.value = true
   try {
+    const ways = enrolled.value
+      ? vaultStatus()
+          .then(async (status) => {
+            const { supportsPasskeys } = await import('../vault/passkey')
+            photosWay.value = status.passkeys?.length && supportsPasskeys() ? 'passkey' : status.password ? 'password' : null
+          })
+          .catch(() => {})
+      : null
     const state = await hiddenState()
-    unlocked.value = state.unlocked
     hasPassword.value = state.has_password
     checkFailed.value = false
-    if (enrolled.value)
-      vaultStatus().then(async (status) => {
-        const { supportsPasskeys } = await import('../vault/passkey')
-        photosWay.value = status.passkeys?.length && supportsPasskeys() ? 'passkey' : status.password ? 'password' : null
-      }, () => {})
+    if (!state.unlocked) await ways
+    unlocked.value = state.unlocked
     if (!import.meta.env.VITE_NATIVE) return
     screenLock.value = await (await import('../native/deviceUnlock')).screenLockAvailable()
     if (!state.unlocked && screenLock.value) screenUnlock()
