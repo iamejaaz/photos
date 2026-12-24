@@ -1,5 +1,5 @@
 import { createVault, recoveryCode } from './crypto'
-import { remember, restore, trustScope, hasDeviceKey } from './trust'
+import { remember, restore, trustScope, ownsDeviceKey } from './trust'
 import { vaultCall, vaultStatus } from './session'
 
 // Keep only the encrypted envelope in the checkpoint. If create commits but
@@ -10,15 +10,15 @@ export async function enroll(site: string, user: string, current: () => boolean,
     const account = await vaultStatus()
     if (!current() || account.user !== user) throw new Error()
     if (account.envelope) return account
-    let envelope = hasDeviceKey(site) ? localStorage.getItem(checkpoint) : null
+    let envelope = ownsDeviceKey(site) ? localStorage.getItem(checkpoint) : null
     if (!envelope) {
       // Never replace the last trusted key on a stale or missing server record.
-      if (hasDeviceKey(site)) throw new Error()
+      if (ownsDeviceKey(site)) throw new Error()
       const created = await createVault(password)
       try {
         envelope = created.envelope
         const scope = await trustScope(site, user, envelope)
-        if (!current() || hasDeviceKey(site)) throw new Error()
+        if (!current() || ownsDeviceKey(site)) throw new Error()
         localStorage.setItem(checkpoint, envelope)
         await remember(site, scope, created.key, current)
       } catch (e) {
