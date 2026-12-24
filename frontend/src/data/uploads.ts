@@ -2,7 +2,7 @@ import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
 import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../resources/albums'
 import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
-import { encryptedName, supportedMime } from '../vault/crypto'
+import { encryptedName, isHeic, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
 import { uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
 
@@ -143,7 +143,7 @@ export async function uploadPhotos(files: File[], album?: string, known?: string
     ...items,
     ...files
       .filter((file) => !media.includes(file))
-      .map((file) => ({ name: file.name, size: file.size, status: 'unsupported' as const })),
+      .map((file) => ({ name: file.name, size: file.size, status: 'unsupported' as const, error: isHeic(file.name) ? heicError() : undefined })),
   )
   upload.total += media.length
   const started = cancels
@@ -258,9 +258,11 @@ async function run() {
 
 const DAMAGED = /could not be decoded|cannot decode the data|Invalid media|Unsupported media/i
 
-function plainError(error?: string) {
+const heicError = () => __('HEIC photos are not supported here.')
+
+function plainError(error?: string, type = '') {
   if (!error) return __('Upload failed. Try again.')
-  if (DAMAGED.test(error)) return __('This file is damaged and cannot be read.')
+  if (DAMAGED.test(error)) return isHeic(type) ? heicError() : __('This file is damaged and cannot be read.')
   if (error === 'Cannot decode this video') return __('This video could not be read.')
   if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __("You're offline. Try again.")
   return error
@@ -268,7 +270,7 @@ function plainError(error?: string) {
 
 function fail(task: Task, error?: string) {
   task.item.status = 'failed'
-  task.item.error = plainError(error)
+  task.item.error = plainError(error, task.file.type)
   task.item.final = Boolean(error && DAMAGED.test(error))
   upload.totalBytes -= task.file.size
   if (!task.item.final) failedTasks.push(task)

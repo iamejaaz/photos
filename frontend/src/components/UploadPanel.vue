@@ -42,7 +42,7 @@
         <span class="min-w-0 flex-1">
           <span class="block truncate text-p-sm text-ink-gray-8">{{ item.name }}</span>
           <span v-if="NOTES[item.status]" class="block truncate text-p-xs text-ink-gray-5">
-            {{ (item.status === 'failed' && item.error) || NOTES[item.status] }}
+            {{ item.error || NOTES[item.status] }}
           </span>
         </span>
         <LoadingIndicator v-if="item.status === 'uploading'" class="size-4 shrink-0 text-ink-gray-6" />
@@ -118,7 +118,7 @@ const title = computed(() => {
     failed.value && __('{0} failed', [failed.value]),
     cancelled && __('{0} cancelled', [cancelled]),
     skipped && __('{0} already in Photos', [skipped]),
-    unsupported && __('{0} not a photo or video', [unsupported]),
+    unsupported && __('{0} not supported', [unsupported]),
   ].filter(Boolean)
   if (cancelled && !done && others.length === 1) return __('Upload cancelled')
   if (skipped && !done && others.length === 1) return __('Already in Photos')

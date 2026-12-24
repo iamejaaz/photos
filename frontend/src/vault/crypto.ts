@@ -224,6 +224,8 @@ export function supportedMime(mime: string) {
   )
 }
 
+export const isHeic = (type: string) => /^(image\/|.*\.)hei[cf]/i.test(type)
+
 type Visual = Pick<Preview, 'thumb' | 'width' | 'height' | 'duration'>
 
 async function frame(
