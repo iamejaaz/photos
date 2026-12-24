@@ -12,6 +12,7 @@ let confirmed = false
 
 type Entry = {
   wrap?: FileWrap
+  still?: FileWrap
   owners?: Set<AbortSignal>
   title: string
   revision?: string
@@ -137,6 +138,10 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
               confirmed = true
               privateCall('photos.api.vault.opened', { node: row.name }).catch(() => (confirmed = false))
             }
+            target.still = target.wrap ?? {
+              packet: base64(new Uint8Array(packet, 64, 72)),
+              context: 'key:' + target.title.slice(0, 64),
+            }
             target.digest = await fingerprint(packet)
             target.packetSize = packet.byteLength
             target.meta = meta
@@ -253,16 +258,17 @@ async function findMotion(url: string) {
   if (at > 4) return file.slice(at - 4, undefined, 'video/mp4')
 }
 
-export async function prepareLive(name: string, album?: string) {
+export async function prepareLive({ name, album, live_video }: Pick<Photo, 'name' | 'album' | 'live_video'>) {
   const entries = album ? shared : personal
   const entry = entries.get(name)
   if (!entry?.url) return
   if (entry.motion) return entry.motion
   let clip = entry.embedded
-  if (entry.meta?.live && entry.wrap) {
+  if ((entry.meta?.live || live_video) && entry.still) {
     const key = mediaKey(album)
-    const file = await (await readEncrypted('live', name, controller.signal, album)).blob()
-    clip = await decryptLive(key, name, file, entry.meta.live, entry.wrap)
+    const response = await readEncrypted('live', name, controller.signal, album)
+    const packet = response.headers.get('X-Photos-Live') ?? entry.meta?.live
+    if (packet) clip = await decryptLive(key, name, await response.blob(), packet, entry.still)
     if (mediaKey(album) !== key || entries.get(name) !== entry || !entry.url) return
   }
   if (!clip) clip = await findMotion(entry.url).catch(() => undefined)
@@ -272,9 +278,10 @@ export async function prepareLive(name: string, album?: string) {
 export async function originalFile(photo: Photo) {
   const entries = photo.album ? shared : personal
   const url = await prepareOriginal(photo.name, photo.album)
-  const { name, date, live } = entries.get(photo.name)!.meta!
+  const { name, date, ...meta } = entries.get(photo.name)!.meta!
+  const live = meta.live || photo.live_video
   const blob = await (await fetch(url)).blob()
-  const motion = live && (await prepareLive(photo.name, photo.album).catch(() => undefined))
+  const motion = live && (await prepareLive(photo).catch(() => undefined))
   return {
     name,
     blob,

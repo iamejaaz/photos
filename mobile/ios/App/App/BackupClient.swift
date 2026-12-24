@@ -4,6 +4,7 @@ import Foundation
 enum BackupError: LocalizedError {
     case conflict
     case signedOut
+    case hidden
     case rejected(String)
     case failed(String)
     case unavailable(Int)
@@ -12,6 +13,7 @@ enum BackupError: LocalizedError {
         switch self {
         case .conflict: return "File name conflict"
         case .signedOut: return "Sign in to Frappe Photos again to keep backing up"
+        case .hidden: return "Access denied. Unlock hidden photos to verify this item."
         case .rejected(let message), .failed(let message): return message
         case .unavailable(let status): return "The site is not answering (HTTP \(status))"
         }
@@ -148,6 +150,43 @@ final class BackupClient {
             throw BackupError.failed("Could not check encrypted backups")
         }
         return Set(missing)
+    }
+
+    func stored(_ title: String) async throws -> (node: String, paired: Bool, pairs: Bool)? {
+        let result = try await call("/api/method/photos.api.vault.library", json: ["title": title])
+        guard let rows = result["message"] as? [[String: Any]], rows.count < 2 else { throw BackupError.rejected("Cannot identify a unique backup") }
+        guard let row = rows.first else { return nil }
+        guard row["title"] as? String == title, let node = row["name"] as? String,
+              node.range(of: "^[a-zA-Z0-9_-]{1,140}$", options: .regularExpression) != nil else { throw BackupError.rejected("Cannot identify a unique backup") }
+        return (node, row["live_video"] is String, row.keys.contains("live_video"))
+    }
+
+    func fileKey(_ node: String, title: String) async throws -> [UInt8] {
+        guard let key = vault, let url = URL(string: site + "/api/method/photos.api.vault.preview?node=" + node) else { throw BackupError.signedOut }
+        try await ensureFresh()
+        for attempt in 0...1 {
+            let token = store.accessToken
+            guard active, PhotosTransport.validToken(token) else { throw BackupError.signedOut }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            let (data, response) = try await session.data(for: request)
+            guard active else { throw BackupError.signedOut }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 && attempt == 0 {
+                try await refresh()
+                continue
+            }
+            if status == 403 { throw BackupError.hidden }
+            if Self.retryable(status) { throw BackupError.unavailable(status) }
+            guard status == 200 else { throw BackupError.failed("Could not read backup") }
+            return try VaultPhoto.fileKey(data, title: title, key: key)
+        }
+        throw BackupError.signedOut
+    }
+
+    func pair(still: String, clip: String, packet: String) async throws -> Bool {
+        try await call("/api/method/photos.api.vault.pair", json: ["still": still, "clip": clip, "packet": packet])["message"] as? Bool ?? false
     }
 
     func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws {

@@ -73,11 +73,16 @@ def register_upload(doc, method=None):
         # A nonempty original needs a secretstream header, a tag and at least one byte.
         if doc.size <= 8 + len(preview) + 24 + 17:
             raise frappe.ValidationError
+    waiting = frappe.cache.get_value(_live_cache(doc.owner, doc.title))
+    still = waiting and _files().where(frappe.qb.DocType(drive.NODE).name == waiting[0]).select("name").run(pluck=True)
     frappe.get_doc({
         "doctype": "Photo Metadata",
         "file": doc.name,
         "source": "vault:" + doc.blob,
+        "live_of": waiting[0] if still else None,
     }).insert(ignore_permissions=True)
+    if still:
+        _set_live(waiting[0], doc.name, waiting[1])
 
 
 def registered_blob(node, blob):
@@ -320,18 +325,61 @@ def missing(names: list[str] | str):
 @frappe.whitelist(methods=["POST"])
 def library(start: int = 0, title: str | None = None):
     node = frappe.qb.DocType(drive.NODE)
+    meta = frappe.qb.DocType("Photo Metadata")
     if title is not None and not TITLE.fullmatch(title):
         frappe.throw("Invalid encrypted filename")
     query = _files()
     if title is not None:
         query = query.where(node.title == title)
     return (
-        query.select(node.name, node.title)
+        query.left_join(meta)
+        .on(meta.file == node.name)
+        .select(node.name, node.title, meta.live_video)
         .orderby(node.creation, node.name, order=Order.desc)
         .offset(max(0, cint(start)))
         .limit(48)
         .run(as_dict=True)
     )
+
+
+def _live_cache(user, title):
+    return f"photos_live:{user}:{title}"
+
+
+def _set_live(still, clip, packet):
+    frappe.db.set_value("Photo Metadata", still, {"live_video": clip, "live_key": packet}, update_modified=False)
+
+
+@frappe.whitelist(methods=["POST"])
+def pair(still: str, clip: str, packet: str):
+    user = _user()
+    if not TITLE.fullmatch(clip) or not re.fullmatch(r"[A-Za-z0-9+/]{96}", packet):
+        raise frappe.ValidationError
+    _lock_owner(user)
+    node = frappe.qb.DocType(drive.NODE)
+    if not _files().where(node.name == still).select(node.name).run():
+        raise frappe.PermissionError
+    fields = ["live_video", "live_of", "library_keys"]
+    photo = frappe.db.get_value("Photo Metadata", still, fields, as_dict=True, for_update=True)
+    if photo.live_of or photo.library_keys:
+        return True
+    stored = _files().where(node.title == clip).select(node.name).limit(1).run(pluck=True)
+    if photo.live_video:
+        if stored == [photo.live_video]:
+            _set_live(still, stored[0], packet)
+        return True
+    if not stored:
+        frappe.cache.set_value(_live_cache(user, clip), [still, packet], expires_in_sec=86400)
+        return False
+    video = frappe.db.get_value("Photo Metadata", stored[0], fields, as_dict=True, for_update=True)
+    used = any(
+        frappe.db.exists(doctype, {field: stored[0]})
+        for doctype, field in (("Photo Album Item", "file"), ("Photo Hidden", "file"), (drive.FAVOURITE, "node"))
+    )
+    if not (used or video.live_of or video.live_video or stored[0] == still):
+        frappe.db.set_value("Photo Metadata", stored[0], "live_of", still, update_modified=False)
+        _set_live(still, stored[0], packet)
+    return True
 
 
 def _packet(stream, title=None, *, migrated=False):
@@ -406,11 +454,20 @@ def _companion(node):
     return clip
 
 
+def _live(node):
+    response = original(_companion(node))
+    packet = frappe.db.get_value("Photo Metadata", {"file": node}, "live_key")
+    if packet:
+        response.headers["X-Photos-Live"] = packet
+        response.headers["Access-Control-Expose-Headers"] = "X-Photos-Live"
+    return response
+
+
 @frappe.whitelist(methods=["GET"])
 def live(node: str):
     _access(node)
     with drive.as_user(drive.owner_of(node)):
-        return original(_companion(node))
+        return _live(node)
 
 
 @frappe.whitelist(methods=["GET"])

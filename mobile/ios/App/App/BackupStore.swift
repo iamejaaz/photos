@@ -41,6 +41,10 @@ final class BackupStore {
         get { Set(defaults.stringArray(forKey: "photos.backup.skippedFolders") ?? []) }
         set { defaults.set(Array(newValue), forKey: "photos.backup.skippedFolders") }
     }
+    var pendingClips: Int {
+        get { defaults.integer(forKey: "photos.backup.pendingClips") }
+        set { defaults.set(newValue, forKey: "photos.backup.pendingClips") }
+    }
     var total: Int { defaults.integer(forKey: "photos.backup.total") }
     var done: Int { defaults.integer(forKey: "photos.backup.done") }
     var lastRun: Double { defaults.double(forKey: "photos.backup.lastRun") }
@@ -95,7 +99,7 @@ final class BackupStore {
         epoch = UUID()
         setKeychain(vaultAccount, nil)
         if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }
-        for key in ["site", "user", "clientId", "expiresAt", "total", "done"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
+        for key in ["site", "user", "clientId", "expiresAt", "total", "done", "pendingClips"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
         enabled = false
         setKeychain("access", nil)
         setKeychain("refresh", nil)
@@ -121,7 +125,7 @@ final class BackupStore {
     var backedUp: Int {
         lock.lock()
         defer { lock.unlock() }
-        return loadDone().count
+        return loadDone().keys.filter { !$0.hasPrefix("live:") }.count
     }
 
     func hashOf(_ key: String) -> String? {

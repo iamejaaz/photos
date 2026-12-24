@@ -28,6 +28,7 @@
   "source",
   "live_video",
   "live_of",
+  "live_key",
   "motion_photo",
   "description",
   "edited_from",
@@ -179,6 +180,15 @@
    "search_index": 1
   },
   {
+   "fieldname": "live_key",
+   "fieldtype": "Small Text",
+   "label": "Live Key",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
    "default": "0",
    "fieldname": "motion_photo",
    "fieldtype": "Check",
@@ -267,7 +277,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-23 21:00:00.000000",
+ "modified": "2026-12-25 00:10:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",

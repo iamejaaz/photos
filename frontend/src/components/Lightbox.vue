@@ -961,7 +961,7 @@ watch(
         return
       }
       if (photo.value !== current) return
-      prepareLive(current.name, current.album).then((url) => {
+      prepareLive(current).then((url) => {
         if (url && photo.value === current) {
           encryptedClip.value = url
           livePlaying.value = true
