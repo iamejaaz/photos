@@ -3,7 +3,7 @@ import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
 import { hydrate, originalFile, saveOriginal } from '../vault/media'
-import { ZIP_LIMIT, zipFiles } from '../zip'
+import { ZIP_LIMIT, type ZipFile, zipFiles } from '../zip'
 import { downloadUrl } from '../resources/media'
 import { HIDDEN_PHOTOS, hiddenState, setHidden } from '../resources/hidden'
 import { undoMerge } from '../resources/people'
@@ -183,7 +183,7 @@ export async function hide(names: string[], value = true) {
   )
 }
 export const downloadLabel = () => (import.meta.env.VITE_NATIVE ? __('Save to phone') : __('Download'))
-async function saveZip(files: { name: string; blob: Blob }[], name: string) {
+async function saveZip(files: ZipFile[], name: string) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(await zipFiles(files))
   link.download = name
@@ -194,10 +194,11 @@ async function saveZip(files: { name: string; blob: Blob }[], name: string) {
 async function downloadZip(photos: Photo[], title: string, library?: { progress: (done: number) => void; signal: AbortSignal }) {
   if (!library) toast.info(__('Preparing {0} items. Keep this tab open.', [photos.length]))
   const limit = library ? LIBRARY_PART : ZIP_LIMIT
-  let files: { name: string; blob: Blob }[] = []
+  let files: ZipFile[] = []
   let size = 0
   let part = 0
   let missed = 0
+  let clipsMissed = 0
   for (let at = 0; at < photos.length; at += LIBRARY_CHUNK) {
     const chunk = photos.slice(at, at + LIBRARY_CHUNK)
     const scope = new AbortController()
@@ -213,13 +214,15 @@ async function downloadZip(photos: Photo[], title: string, library?: { progress:
           missed++
           continue
         }
-        if (files.length && (size + file.blob.size > limit || files.length >= 60000)) {
+        if (file.clipMissed) clipsMissed++
+        const bytes = file.blob.size + (file.clip?.size ?? 0)
+        if (files.length && (size + bytes > limit || files.length >= 30000)) {
           await saveZip(files, `${title} ${++part}.zip`)
           files = []
           size = 0
         }
         files.push(file)
-        size += file.blob.size
+        size += bytes
       }
     } finally {
       scope.abort()
@@ -229,6 +232,8 @@ async function downloadZip(photos: Photo[], title: string, library?: { progress:
   if (files.length) await saveZip(files, part ? `${title} ${part + 1}.zip` : `${title}.zip`)
   if (missed) toast.warning(__('{0} items could not be opened and are not in the download', [missed]))
   else toast.success(part ? __('{0} items saved in {1} zip files', [photos.length, part + 1]) : __('{0} items saved as a zip file', [photos.length]))
+  if (clipsMissed)
+    toast.warning(__('{0} motion clips could not be opened and are not in the download', [clipsMissed]))
 }
 
 const LIBRARY_PART = 1024 ** 3

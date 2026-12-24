@@ -257,7 +257,16 @@ export async function prepareLive(name: string, album?: string) {
 export async function originalFile(photo: Photo) {
   const entries = photo.album ? shared : personal
   const url = await prepareOriginal(photo.name, photo.album)
-  return { name: entries.get(photo.name)!.meta!.name, blob: await (await fetch(url)).blob() }
+  const { name, date, live } = entries.get(photo.name)!.meta!
+  const blob = await (await fetch(url)).blob()
+  const motion = live && (await prepareLive(photo.name, photo.album).catch(() => undefined))
+  return {
+    name,
+    blob,
+    date: new Date(photo.taken || date),
+    clip: motion ? await (await fetch(motion)).blob() : undefined,
+    clipMissed: Boolean(live && !motion),
+  }
 }
 
 export async function saveOriginal(photo: Photo) {

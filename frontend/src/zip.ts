@@ -15,28 +15,42 @@ async function crc32(blob: Blob) {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-function unique(name: string, used: Set<string>) {
+function unique(name: string, used: Set<string>, clip?: Blob) {
   const dot = name.lastIndexOf('.')
   const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
-  let next = name
-  for (let n = 2; used.has(next.toLowerCase()); n++) next = `${stem} (${n})${ext}`
-  used.add(next.toLowerCase())
+  const names = (base: string) =>
+    clip ? [base + ext, base + (clip.type === 'video/quicktime' ? '.mov' : '.mp4')] : [base + ext]
+  let next = names(stem)
+  for (let n = 2; next.some((entry) => used.has(entry.toLowerCase())); n++) next = names(`${stem} (${n})`)
+  next.forEach((entry) => used.add(entry.toLowerCase()))
   return next
+}
+
+function stamp(value: Date) {
+  const at = new Date(Math.min(Math.max(+value, +new Date(1980, 0)), +new Date(2107, 11, 31, 23, 59, 58)))
+  return {
+    time: (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1),
+    date: ((at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate(),
+  }
 }
 
 export const ZIP_LIMIT = 3.5 * 1024 ** 3
 
-export async function zipFiles(files: { name: string; blob: Blob }[]) {
+export type ZipFile = { name: string; blob: Blob; date: Date; clip?: Blob }
+
+export async function zipFiles(files: ZipFile[]) {
   const utf8 = new TextEncoder()
   const used = new Set<string>()
   const parts: BlobPart[] = []
   const central: Uint8Array[] = []
-  const now = new Date()
-  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)
-  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()
+  const entries = files.flatMap(({ name, blob, date, clip }) => {
+    const [still, motion] = unique(name.replace(/[\\/]/g, '_'), used, clip)
+    return clip ? [{ name: still, blob, date }, { name: motion, blob: clip, date }] : [{ name: still, blob, date }]
+  })
   let offset = 0
-  for (const file of files) {
-    const name = utf8.encode(unique(file.name.replace(/[\\/]/g, '_'), used))
+  for (const file of entries) {
+    const name = utf8.encode(file.name)
+    const { time, date } = stamp(file.date)
     const crc = await crc32(file.blob)
     const size = file.blob.size
     const local = new DataView(new ArrayBuffer(30))
@@ -68,8 +82,8 @@ export async function zipFiles(files: { name: string; blob: Blob }[]) {
   const directory = central.reduce((total, part) => total + part.length, 0)
   const end = new DataView(new ArrayBuffer(22))
   end.setUint32(0, 0x06054b50, true)
-  end.setUint16(8, files.length, true)
-  end.setUint16(10, files.length, true)
+  end.setUint16(8, entries.length, true)
+  end.setUint16(10, entries.length, true)
   end.setUint32(12, directory, true)
   end.setUint32(16, offset, true)
   return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' })
