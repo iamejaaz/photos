@@ -1,6 +1,16 @@
 <template>
   <SettingsHeader :title="__('Security')" />
   <SettingsBody>
+    <SettingsRow v-if="lock" :title="__('App lock')" :description="lockHelp">
+      <Select
+        class="w-36"
+        :aria-label="__('App lock')"
+        :model-value="String(lock.delay)"
+        :options="lockOptions"
+        :disabled="lockBusy || (!lock.available && lock.delay < 0)"
+        @update:model-value="changeLock(Number($event))"
+      />
+    </SettingsRow>
     <div v-if="!unlocked" class="flex flex-col items-start gap-3">
       <p class="text-p-base text-ink-gray-6">{{ enrolled === false ? __('Encryption is not set up yet.') : __('Unlock Photos first.') }}</p>
       <Button :disabled="settling" @click="requestUnlock()">{{ enrolled === false ? __('Set up encryption') : __('Unlock photos') }}</Button>
@@ -9,7 +19,7 @@
       <SettingsRow
         v-if="native"
         :title="__('Biometric unlock')"
-        :description="busy || available ? __('Ask for your fingerprint or face when Photos opens.') : __('Set up a fingerprint or face on this phone first.')"
+        :description="busy || available ? __('Keep the key to your photos behind your fingerprint or face. The phone passcode does not open it.') : __('Set up a fingerprint or face on this phone first.')"
       >
         <Switch :model-value="enabled" :disabled="busy || !available" @update:model-value="change" />
       </SettingsRow>
@@ -122,10 +132,10 @@ import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
-import { Button, Dialog, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
+import { Button, Dialog, ErrorMessage, Password, Select, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
-import { photosShell } from '../../native/shell'
+import { photosShell, type PhotosShellPlugin } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
 import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, enrolled, requestUnlock, settling, unlocked } from '../../vault/session'
 import { forgetDevice, remember, trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
@@ -240,6 +250,39 @@ async function show(kind: 'link' | 'recovery') {
     busy.value = false
   }
 }
+
+const lock = ref<Awaited<ReturnType<PhotosShellPlugin['appLock']>>>()
+const lockBusy = ref(false)
+const lockOptions = [
+  { label: __('Off'), value: '-1' },
+  { label: __('Right away'), value: '0' },
+  { label: __('After 5 minutes'), value: '300' },
+]
+const lockHelp = computed(() => {
+  if (!lock.value?.available) return __('Set a passcode on this phone first.')
+  const help = __('Ask for your face, fingerprint or phone passcode when you come back to Photos.')
+  return lock.value.blocksScreenshots ? `${help} ${__('Also blocks screenshots.')}` : help
+})
+
+async function loadLock() {
+  if (!native) return
+  const { plugin } = await photosShell()
+  lock.value = await plugin.appLock()
+}
+
+async function changeLock(delay: number) {
+  lockBusy.value = true
+  try {
+    const { plugin } = await photosShell()
+    await plugin.setAppLock({ delay, title: __('Change app lock') })
+  } catch {
+    toast.error(__('Could not change app lock.'))
+  } finally {
+    await loadLock()
+    lockBusy.value = false
+  }
+}
+void loadLock()
 
 const busy = ref(false)
 const available = ref(false)

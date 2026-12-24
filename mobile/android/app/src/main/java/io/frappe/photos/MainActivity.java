@@ -29,6 +29,7 @@ public class MainActivity extends BridgeActivity {
     private static final ExecutorService SHARES = Executors.newSingleThreadExecutor();
     private ScriptHandler insetScript;
     private Insets lastBars;
+    private AppLock appLock;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -44,6 +45,42 @@ public class MainActivity extends BridgeActivity {
         PhotosShellPlugin.paintWindow(this);
         serveMediaProxy();
         publishSystemBarInsets();
+        appLock = new AppLock(this);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        appLock.start();
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        appLock.resume();
+    }
+
+    @Override
+    public void onStop() {
+        appLock.stop();
+        super.onStop();
+    }
+
+    @Override
+    public void onDestroy() {
+        appLock.destroy();
+        super.onDestroy();
+    }
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        if (requestCode >= 0) AppLock.trip(true);
+        super.startActivityForResult(intent, requestCode, options);
+    }
+
+    void saveAppLock(int delay) {
+        AppLock.save(this, delay);
+        appLock.hidePreview();
     }
 
     @Override

@@ -102,7 +102,7 @@ watch(
 async function openOutside(url: string) {
   const { photosShell } = await import('../../native/shell')
   const { plugin } = await photosShell()
-  await plugin.openExternal({ url })
+  await plugin.openExternal({ url, returns: true })
 }
 
 async function connect() {

@@ -58,7 +58,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "PhotosShell")
 public class PhotosShellPlugin extends Plugin {
-    private static final int AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK
+    static final int AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK
         | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
     static boolean darkWindow;
     private static PhotosShellPlugin loaded;
@@ -81,12 +81,13 @@ public class PhotosShellPlugin extends Plugin {
 
     @PluginMethod
     public void passkey(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
+        getActivity().runOnUiThread(() -> AppLock.whenOpen(() -> {
             try {
                 Uri page = Uri.parse(getBridge().getWebView().getUrl());
                 if (!"https".equals(page.getScheme()) || !"localhost".equals(page.getHost()))
                     throw new SecurityException();
                 String request = call.getString("request");
+                AppLock.trip(true);
                 CredentialManager manager = CredentialManager.create(getActivity());
                 if (call.getBoolean("create", false)) {
                     manager.createCredentialAsync(getActivity(), new CreatePublicKeyCredentialRequest(request),
@@ -97,7 +98,10 @@ public class PhotosShellPlugin extends Plugin {
                                     passkeyResult(call, ((CreatePublicKeyCredentialResponse) result).getRegistrationResponseJson());
                                 else call.reject("Passkey unavailable");
                             }
-                            public void onError(CreateCredentialException error) { call.reject("Passkey unavailable"); }
+                            public void onError(CreateCredentialException error) {
+                                AppLock.trip(false);
+                                call.reject("Passkey unavailable");
+                            }
                         });
                 } else {
                     GetCredentialRequest options = new GetCredentialRequest.Builder()
@@ -109,16 +113,21 @@ public class PhotosShellPlugin extends Plugin {
                                     passkeyResult(call, ((PublicKeyCredential) result.getCredential()).getAuthenticationResponseJson());
                                 else call.reject("Passkey unavailable");
                             }
-                            public void onError(GetCredentialException error) { call.reject("Passkey unavailable"); }
+                            public void onError(GetCredentialException error) {
+                                AppLock.trip(false);
+                                call.reject("Passkey unavailable");
+                            }
                         });
                 }
             } catch (Exception error) {
+                AppLock.trip(false);
                 call.reject("Passkey unavailable");
             }
-        });
+        }));
     }
 
     private void passkeyResult(PluginCall call, String json) {
+        AppLock.trip(false);
         try {
             JSONObject response = new JSONObject(json);
             JSObject out = new JSObject();
@@ -143,6 +152,28 @@ public class PhotosShellPlugin extends Plugin {
     @PluginMethod
     public void confirmScreenLock(PluginCall call) {
         prompt(call, null, null, false);
+    }
+
+    @PluginMethod
+    public void appLock(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("delay", AppLock.delay(getContext()));
+        result.put("available", AppLock.secure(getContext()));
+        result.put("blocksScreenshots", Build.VERSION.SDK_INT < 33);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void setAppLock(PluginCall call) {
+        if (AppLock.secure(getContext())) {
+            prompt(call, null, null, false);
+            return;
+        }
+        boolean off = call.getInt("delay", -1) < 0;
+        if (off) getActivity().runOnUiThread(() -> ((MainActivity) getActivity()).saveAppLock(-1));
+        JSObject result = new JSObject();
+        result.put("confirmed", off);
+        call.resolve(result);
     }
 
     @PluginMethod
@@ -245,7 +276,13 @@ public class PhotosShellPlugin extends Plugin {
                     if (vault == null) {
                         JSObject data = new JSObject();
                         data.put("confirmed", true);
-                        call.resolve(data);
+                        if ("setAppLock".equals(call.getMethodName())) {
+                            int delay = call.getInt("delay", -1);
+                            activity.runOnUiThread(() -> {
+                                ((MainActivity) activity).saveAppLock(delay);
+                                call.resolve(data);
+                            });
+                        } else call.resolve(data);
                     } else {
                         if (result.getCryptoObject() == null || result.getCryptoObject().getCipher() != cipher) {
                             throw new IllegalStateException();
@@ -270,8 +307,9 @@ public class PhotosShellPlugin extends Plugin {
                 }
             }
         };
-        activity.runOnUiThread(() -> {
+        activity.runOnUiThread(() -> AppLock.whenOpen(() -> {
             try {
+                if (Build.VERSION.SDK_INT <= 29) AppLock.trip(true);
                 BiometricPrompt prompt = new BiometricPrompt(activity, getBridge()::execute, callback);
                 activePrompt = prompt;
                 BiometricPrompt.PromptInfo.Builder info = new BiometricPrompt.PromptInfo.Builder()
@@ -286,7 +324,7 @@ public class PhotosShellPlugin extends Plugin {
             } catch (Exception e) {
                 getBridge().execute(() -> callback.onAuthenticationError(0, ""));
             }
-        });
+        }));
     }
 
     private PluginCall pendingAuthorize;
@@ -305,7 +343,10 @@ public class PhotosShellPlugin extends Plugin {
         call.setKeepAlive(true);
         pendingAuthorize = call;
         pendingRedirect = redirect;
-        getActivity().runOnUiThread(() -> new CustomTabsIntent.Builder().build().launchUrl(getActivity(), Uri.parse(url)));
+        getActivity().runOnUiThread(() -> {
+            AppLock.trip(true);
+            new CustomTabsIntent.Builder().build().launchUrl(getActivity(), Uri.parse(url));
+        });
     }
 
     @Override
@@ -450,6 +491,7 @@ public class PhotosShellPlugin extends Plugin {
             return;
         }
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        AppLock.trip(call.getBoolean("returns", false));
         getContext().startActivity(intent);
         call.resolve();
     }
@@ -480,6 +522,7 @@ public class PhotosShellPlugin extends Plugin {
         }
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
         getActivity().runOnUiThread(() -> {
+            AppLock.trip(true);
             getActivity().startActivity(Intent.createChooser(send, null));
             call.resolve();
         });
@@ -498,7 +541,7 @@ public class PhotosShellPlugin extends Plugin {
     private static final String PREFS = "shell";
     private static final String THEME = "theme";
 
-    private static boolean night(Activity activity) {
+    static boolean night(Activity activity) {
         String theme = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(THEME, "automatic");
         if ("dark".equals(theme)) return true;
         if ("light".equals(theme)) return false;

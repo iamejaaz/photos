@@ -6,14 +6,25 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+        AppLock.shared.connect(scene)
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        AppLock.shared.resignActive(scene)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        AppLock.shared.becameActive()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         BackupEngine.shared.enteredBackground()
+        AppLock.shared.enteredBackground(scene)
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         BackupEngine.shared.enteredForeground()
+        AppLock.shared.enteringForeground()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

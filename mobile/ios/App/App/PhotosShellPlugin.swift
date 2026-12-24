@@ -18,6 +18,8 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "shareText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenLockAvailable", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "confirmScreenLock", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "appLock", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setAppLock", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "vaultTrustStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveVaultKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "unlockVaultKey", returnType: CAPPluginReturnPromise),
@@ -60,7 +62,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
             controller.presentationContextProvider = self
             self.requestController = controller
             self.passkeyCall = call
-            controller.performRequests()
+            AppLock.shared.whenOpen { controller.performRequests() }
         }
     }
 
@@ -78,6 +80,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] callback, error in
                 self?.signIn = nil
+                AppLock.shared.showingSheet = false
                 if let callback = callback { return call.resolve(["url": callback.absoluteString]) }
                 if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return call.resolve(["cancelled": true]) }
                 call.reject(error?.localizedDescription ?? "Sign-in failed")
@@ -85,7 +88,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
             session.prefersEphemeralWebBrowserSession = false
             session.presentationContextProvider = self
             self.signIn = session
-            session.start()
+            AppLock.shared.showingSheet = session.start()
         }
     }
 
@@ -94,6 +97,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
             return call.reject("Only web links can be opened")
         }
         DispatchQueue.main.async {
+            AppLock.shared.leavingToReturn = call.getBool("returns") ?? false
             UIApplication.shared.open(url)
             call.resolve()
         }
@@ -106,6 +110,8 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
             let item: Any = URL(string: text).map { $0 as Any } ?? text
             let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
             sheet.popoverPresentationController?.sourceView = controller.view
+            sheet.completionWithItemsHandler = { _, _, _, _ in AppLock.shared.showingSheet = false }
+            AppLock.shared.showingSheet = true
             controller.present(sheet, animated: true)
             call.resolve()
         }
@@ -116,9 +122,28 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func confirmScreenLock(_ call: CAPPluginCall) {
-        let context = LAContext()
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: call.getString("title") ?? "Unlock") { confirmed, _ in
-            call.resolve(["confirmed": confirmed])
+        DispatchQueue.main.async {
+            AppLock.shared.whenOpen {
+                LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: call.getString("title") ?? "Unlock") { confirmed, _ in
+                    call.resolve(["confirmed": confirmed])
+                }
+            }
+        }
+    }
+
+    @objc func appLock(_ call: CAPPluginCall) {
+        call.resolve(["delay": AppLock.shared.delay, "blocksScreenshots": false,
+                      "available": LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)])
+    }
+
+    @objc func setAppLock(_ call: CAPPluginCall) {
+        let delay = call.getInt("delay") ?? -1
+        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: call.getString("title") ?? "Change app lock") { ok, error in
+            let allowed = ok || (delay < 0 && (error as? LAError)?.code == .passcodeNotSet)
+            DispatchQueue.main.async {
+                if allowed { AppLock.shared.delay = delay }
+                call.resolve(["confirmed": allowed])
+            }
         }
     }
 
@@ -230,20 +255,29 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func unlockVaultKey(_ call: CAPPluginCall) {
         withVaultItem(call) { _, item in
-            let context = LAContext()
-            defer { context.invalidate() }
-            context.localizedFallbackTitle = ""
-            let title = call.getString("title") ?? ""
-            context.localizedReason = title.isEmpty ? "Unlock Photos" : title
             guard let biometric = self.itemExists(item) else { return call.reject("Could not check Photos key") }
-            var query = biometric ? item : self.deviceItem(item)
-            query[kSecUseAuthenticationContext as String] = context
-            query[kSecReturnData as String] = true
-            var result: CFTypeRef?
-            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-                  let key = result as? Data, key.count == 32 else { return call.reject("Could not unlock Photos") }
-            call.resolve(["key": key.base64EncodedString()])
+            guard biometric else { return self.readKey(item, biometric: false, call: call) }
+            DispatchQueue.main.async {
+                AppLock.shared.whenOpen {
+                    self.vaultQueue.async { self.readKey(item, biometric: true, call: call) }
+                }
+            }
         }
+    }
+
+    private func readKey(_ item: [String: Any], biometric: Bool, call: CAPPluginCall) {
+        let context = LAContext()
+        defer { context.invalidate() }
+        context.localizedFallbackTitle = ""
+        let title = call.getString("title") ?? ""
+        context.localizedReason = title.isEmpty ? "Unlock Photos" : title
+        var query = biometric ? item : self.deviceItem(item)
+        query[kSecUseAuthenticationContext as String] = context
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let key = result as? Data, key.count == 32 else { return call.reject("Could not unlock Photos") }
+        call.resolve(["key": key.base64EncodedString()])
     }
 
     @objc func forgetVaultKey(_ call: CAPPluginCall) {
