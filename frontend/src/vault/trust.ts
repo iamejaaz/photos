@@ -13,8 +13,9 @@ const marker = (site: string) => {
 const saving = 'saving:'
 const held = (value: string | null) => !!value && !value.startsWith(saving)
 export function hasDeviceKey(site: string) {
-  return held(localStorage.getItem(marker(site))) || held(localStorage.getItem(shared(site)))
+  return ownsDeviceKey(site) || held(localStorage.getItem(shared(site)))
 }
+export const ownsDeviceKey = (site: string) => held(localStorage.getItem(marker(site)))
 
 export async function maySignOut() {
   try {
