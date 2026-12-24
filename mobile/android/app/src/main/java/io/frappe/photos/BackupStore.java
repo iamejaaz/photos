@@ -99,6 +99,7 @@ final class BackupStore {
 
     void signIn(String site, String user, String clientId, String accessToken, String refreshToken, long expiresIn) {
         SharedPreferences.Editor editor = prefs.edit().putString("site", site).putString("user", user).putString("client_id", clientId);
+        if (!signedIn()) editor.remove("last_error");
         if (!site.equals(site()) || !user.equals(user())) editor.remove("vault_key");
         if ((site + " " + user).equals(prefs.getString("paused_for", ""))) editor.putBoolean("enabled", true).remove("paused_for");
         editor.apply();

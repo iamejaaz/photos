@@ -33,7 +33,7 @@ def upload(album: str, name: str | None = None):
     if len(content) > MAX_SIZE:
         frappe.throw("That file is too large.")
     if not _looks_valid(content, suffix):
-        frappe.throw("Only photos and videos can be added.")
+        frappe.throw("Only videos, and photos up to 120 megapixels, can be added.")
     source = f"album:{hashlib.sha1(content).hexdigest()}"
     if existing := _contributed(album, source):
         return existing

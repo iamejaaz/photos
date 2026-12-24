@@ -272,11 +272,13 @@ public class PhotosBackupPlugin extends Plugin {
         BackupStore store = requireStore(call);
         if (store == null) return;
         String key = call.getString("key", "");
+        boolean waiting = store.vaultKey().isEmpty();
         if (!key.matches("[A-Za-z0-9+/]{43}=") ||
             !store.setVaultKey(call.getString("site", ""), call.getString("user", ""), key)) {
             call.reject("Cannot enable encrypted backup for this account");
             return;
         }
+        if (waiting) BackupScheduler.cancelNow(getContext());
         BackupScheduler.schedule(getContext(), store);
         offerRecovery(store, call.getString("site", ""), call.getString("user", ""));
         call.resolve();

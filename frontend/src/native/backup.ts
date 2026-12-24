@@ -93,7 +93,7 @@ export function backupLabel(value: BackupStatus, opening = false) {
   if (value.running && value.done < value.total) return __('{0} of {1}', [value.done, value.total])
   if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
   if (waitingFor(value) === 'internet') return __("You're offline")
-  if (value.lastError) return __('Backup paused')
+  if (value.lastError && !value.running) return __('Backup paused')
   if (value.done < value.total) return opening ? __('Starting…') : __('{0} items waiting', [value.total - value.done])
   if (!value.lastRun || (value.running && !value.total)) return __('Starting…')
   if (value.permission === 'partial') return __('Some backed up')

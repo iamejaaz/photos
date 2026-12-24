@@ -102,7 +102,7 @@ const pending = ref<string | null | undefined>(undefined)
 const storage = ref('')
 
 accountDeletionStatus()
-  .then((status) => (pending.value = status))
+  .then((status) => (pending.value = status ?? null))
   .catch(() => (pending.value = null))
 getStorage()
   .then((usage) => (storage.value = storageText(usage)))
