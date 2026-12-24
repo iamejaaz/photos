@@ -65,7 +65,8 @@ def _contributed(album, source):
         """
         select item.file from `tabPhoto Album Item` item
         join `tabPhoto Metadata` meta on meta.file = item.file
-        where item.album = %(album)s and meta.source = %(source)s
+        join `tabDrive Node` node on node.name = item.file
+        where item.album = %(album)s and meta.source = %(source)s and node.state = 'Active'
         limit 1
         """,
         {"album": album, "source": source},
