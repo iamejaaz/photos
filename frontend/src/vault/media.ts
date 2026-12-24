@@ -244,6 +244,15 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
   return job
 }
 
+async function findMotion(url: string) {
+  const file = await (await fetch(url)).blob()
+  if (!/^image\/(jpe?g|hei[cf])$/.test(file.type)) return
+  const text = new TextDecoder('latin1').decode(await file.arrayBuffer())
+  if (!/MotionPhoto|MicroVideo/.test(text)) return
+  const at = Math.max(...['ftypmp4', 'ftypisom'].map((mark) => text.lastIndexOf(mark)))
+  if (at > 4) return file.slice(at - 4, undefined, 'video/mp4')
+}
+
 export async function prepareLive(name: string, album?: string) {
   const entries = album ? shared : personal
   const entry = entries.get(name)
@@ -256,7 +265,8 @@ export async function prepareLive(name: string, album?: string) {
     clip = await decryptLive(key, name, file, entry.meta.live, entry.wrap)
     if (mediaKey(album) !== key || entries.get(name) !== entry || !entry.url) return
   }
-  if (clip) return entry.motion ??= URL.createObjectURL(clip)
+  if (!clip) clip = await findMotion(entry.url).catch(() => undefined)
+  if (clip && entries.get(name) === entry && entry.url) return entry.motion ??= URL.createObjectURL(clip)
 }
 
 export async function originalFile(photo: Photo) {
