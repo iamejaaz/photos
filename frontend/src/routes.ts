@@ -93,6 +93,11 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('./pages/Duplicates.vue'),
       },
       {
+        path: 'large-files',
+        name: 'photos-large-files',
+        component: () => import('./pages/LargeFiles.vue'),
+      },
+      {
         path: 'albums',
         name: 'photos-albums',
         component: () => import('./pages/Albums.vue'),

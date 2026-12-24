@@ -235,7 +235,7 @@ const props = defineProps<{
   emptyTitle: string
   emptyText: string
   emptyIcon: Component
-  groupBy?: 'taken' | 'added'
+  groupBy?: 'taken' | 'added' | 'size'
   monthHeaders?: boolean
   dense?: boolean
   badge?: (photo: Photo) => string | undefined
@@ -284,7 +284,15 @@ const columns = computed(() => Math.min(8, Math.max(2, Math.round(4 / zoom.value
 const DENSE_ROWS = 12
 const groups = computed(() => {
   const rows = props.handle.feed.rows
-  if (!props.dense || !square.value) return dayGroups(rows, props.groupBy, props.monthHeaders)
+  if (props.groupBy === 'size' && !square.value)
+    return justify(rows).rows.map((tiles) => ({
+      key: `row-${tiles[0].photo.name}`,
+      label: '',
+      month: null,
+      photos: tiles.map((tile) => tile.photo),
+    }))
+  if (props.groupBy !== 'size' && (!props.dense || !square.value))
+    return dayGroups(rows, props.groupBy, props.monthHeaders)
   const size = columns.value * DENSE_ROWS
   return Array.from({ length: Math.ceil(rows.length / size) }, (_, index) => ({
     key: `dense-${index}`,

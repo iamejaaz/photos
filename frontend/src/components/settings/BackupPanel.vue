@@ -45,6 +45,9 @@
             <SettingsRow :title="__('Include videos')">
               <Switch :model-value="status.includeVideos" @update:model-value="set({ includeVideos: !!$event })" />
             </SettingsRow>
+            <SettingsRow v-if="canBackUp(status)" :title="ios ? __('Albums') : __('Folders')">
+              <Button :aria-label="foldersTitle" @click="chooseFolders">{{ __('Choose') }}</Button>
+            </SettingsRow>
           </div>
           <Progress v-if="status.running && status.total" :value="percent" size="lg" hint />
           <ErrorMessage
@@ -65,26 +68,40 @@
         <div v-if="status.enabled" class="break-words text-sm text-ink-gray-5">
           {{ __('Backing up to {0} · {1}', [status.user, hostOf(status.site)]) }}
         </div>
+        <Dialog v-model:open="choosing" :title="foldersTitle" size="sm">
+          <div class="flex flex-col gap-3">
+            <Checkbox
+              v-for="folder in folders"
+              :key="folder.id"
+              :model-value="!skipped.has(folder.id)"
+              :label="folderLabel(folder)"
+              @update:model-value="$event ? skipped.delete(folder.id) : skipped.add(folder.id)"
+            />
+          </div>
+        </Dialog>
       </template>
     </div>
   </SettingsBody>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import {
   Button,
+  Checkbox,
+  Dialog,
   ErrorMessage,
   Progress,
   SettingsBody,
   SettingsHeader,
   SettingsRow,
   Switch,
+  toast,
 } from 'frappe-ui'
 import dayjs from 'dayjs'
 
-import { type BackupStatus, canBackUp, photosBackup, startBackup, useBackupStatus, waitingFor } from '../../native/backup'
+import { type BackupFolder, type BackupStatus, canBackUp, photosBackup, startBackup, useBackupStatus, waitingFor } from '../../native/backup'
 import { nativePlatform } from '../../native/platform'
 import { useRouter } from 'vue-router'
 import { requestUnlock, unlockBackup } from '../../vault/session'
@@ -105,8 +122,8 @@ const waiting = computed(() => (status.value ? waitingFor(status.value) : null))
 const percent = computed(() =>
   status.value?.total ? Math.round((status.value.done / status.value.total) * 100) : 0,
 )
+const ios = nativePlatform() === 'ios'
 const accessHelp = computed(() => {
-  const ios = nativePlatform() === 'ios'
   if (status.value?.permission === 'denied')
     return ios
       ? __(
@@ -156,7 +173,7 @@ const summary = computed(() => {
   return __('Up to date, checked at {0}', [checked])
 })
 
-async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos'>>) {
+async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 'includeVideos' | 'skippedFolders'>>) {
   const { plugin } = await photosBackup()
   if (options.enabled && !(await unlockBackup())) return
   if (options.enabled && status.value?.permission === 'prompt') {
@@ -165,6 +182,36 @@ async function set(options: Partial<Pick<BackupStatus, 'enabled' | 'wifiOnly' | 
   }
   status.value = await plugin.setOptions(options)
 }
+
+const choosing = ref(false)
+const folders = ref<BackupFolder[]>([])
+const skipped = reactive(new Set<string>())
+const foldersTitle = ios ? __('Albums to back up') : __('Folders to back up')
+const names: Record<string, string> = { none: __('Photos not in an album'), screenshots: __('Screenshots') }
+function folderLabel({ id, name, count }: BackupFolder) {
+  const title = name || names[id] || __('Phone storage')
+  return count ? `${title} (${count})` : title
+}
+async function chooseFolders() {
+  const { plugin } = await photosBackup()
+  try {
+    const result = await plugin.getFolders()
+    folders.value =
+      status.value?.permission === 'granted' || !ios
+        ? result.folders
+        : result.folders.filter(({ id }) => id === 'screenshots')
+  } catch {
+    return void toast.error(ios ? __('Could not read your albums. Try again.') : __('Could not read your folders. Try again.'))
+  }
+  skipped.clear()
+  status.value?.skippedFolders.forEach((id) => skipped.add(id))
+  choosing.value = true
+}
+watch(choosing, (open) => {
+  const before = status.value?.skippedFolders ?? []
+  if (!open && (before.length !== skipped.size || before.some((id) => !skipped.has(id))))
+    void set({ skippedFolders: [...skipped] })
+})
 
 async function allow() {
   if (await unlockBackup()) status.value = await startBackup()

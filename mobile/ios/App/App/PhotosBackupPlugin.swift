@@ -13,6 +13,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "configure", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getFolders", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestPermission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "runNow", returnType: CAPPluginReturnPromise),
@@ -42,6 +43,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             "wifiOnly": store.wifiOnly,
             "network": engine.network,
             "includeVideos": store.includeVideos,
+            "skippedFolders": Array(store.skippedFolders),
             "permission": engine.permission,
             "running": engine.running,
             "total": store.total,
@@ -100,6 +102,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         if let enabled = call.getBool("enabled") { store.enabled = enabled }
         if let videos = call.getBool("includeVideos") { store.includeVideos = videos }
         if let wifiOnly = call.getBool("wifiOnly") { store.wifiOnly = wifiOnly }
+        if let folders = call.getArray("skippedFolders", String.self) { store.skippedFolders = Set(folders) }
         engine.schedule()
         DispatchQueue.main.async {
             self.engine.start()
@@ -107,6 +110,8 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(self.status())
         }
     }
+
+    @objc func getFolders(_ call: CAPPluginCall) { call.resolve(["folders": engine.folders()]) }
 
     @objc func requestPermission(_ call: CAPPluginCall) {
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in

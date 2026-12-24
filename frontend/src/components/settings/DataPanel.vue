@@ -2,7 +2,9 @@
   <SettingsHeader :title="__('Your data')" />
   <SettingsBody>
     <div class="flex flex-col divide-y divide-outline-gray-1 pt-2">
-      <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
+      <SettingsRow v-if="storage" :title="__('Storage')" :description="storage">
+        <Button v-if="largest" @click="openLargest">{{ __('Large files') }}</Button>
+      </SettingsRow>
       <SettingsRow
         :title="enrolled ? __('Download unencrypted photos') : __('Download your photos')"
         :description="enrolled ? __('Encrypted photos are in Export.') : __('One zip file with all your photos and videos.')"
@@ -79,6 +81,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { Button, Dialog, SettingsBody, SettingsHeader, SettingsRow, TextInput, toast } from 'frappe-ui'
 
 import { subscribe } from '../../realtime'
@@ -91,6 +94,7 @@ import {
 } from '../../resources/account'
 import { errorText } from '../../resources/drive'
 import { exportLibrary } from '../../resources/export'
+import { settings } from '../../data/dialogs'
 import { startExport } from '../../data/imports'
 import { enrolled } from '../../vault/session'
 
@@ -100,12 +104,21 @@ const deletingLibrary = ref(false)
 const pending = ref<string | null | undefined>(undefined)
 
 const storage = ref('')
+const largest = ref(false)
+const router = useRouter()
+function openLargest() {
+  settings.open = false
+  router.push({ name: 'photos-large-files' })
+}
 
 accountDeletionStatus()
   .then((status) => (pending.value = status ?? null))
   .catch(() => (pending.value = null))
 getStorage()
-  .then((usage) => (storage.value = storageText(usage)))
+  .then((usage) => {
+    storage.value = storageText(usage)
+    largest.value = Boolean(usage.largest && usage.used)
+  })
   .catch(() => {})
 watch(confirm, () => (typed.value = ''))
 

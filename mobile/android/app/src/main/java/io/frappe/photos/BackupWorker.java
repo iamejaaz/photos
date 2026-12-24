@@ -32,6 +32,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -65,10 +66,11 @@ public class BackupWorker extends Worker {
 
     static final class Item {
         final Uri uri;
-        final String key, name, mime;
+        final String key, name, mime, folder, folderName;
         final long size, modified;
-        Item(Uri uri, String key, String name, String mime, long size, long modified) {
+        Item(Uri uri, String key, String name, String mime, long size, long modified, String folder, String folderName) {
             this.uri = uri; this.key = key; this.name = name; this.mime = mime; this.size = size; this.modified = modified;
+            this.folder = folder == null ? "" : folder; this.folderName = folderName == null ? "" : folderName;
         }
     }
 
@@ -190,14 +192,21 @@ public class BackupWorker extends Worker {
         if (store.total() < previous || generation.getAsLong() != before) scan.run();
     }
 
-    private void backupGallery(String folder) throws IOException {
+    static List<Item> items(Context context, BackupStore store) {
         List<Item> items = new ArrayList<>();
-        if (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_IMAGES)
-                || (Build.VERSION.SDK_INT >= 34 && granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)))
-            items.addAll(query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
-        if (store.includeVideos() && (Build.VERSION.SDK_INT < 33 || granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VIDEO)
-                || (Build.VERSION.SDK_INT >= 34 && granted(getApplicationContext(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))))
-            items.addAll(query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
+        if (Build.VERSION.SDK_INT < 33 || granted(context, Manifest.permission.READ_MEDIA_IMAGES)
+                || (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)))
+            items.addAll(query(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image"));
+        if (store.includeVideos() && (Build.VERSION.SDK_INT < 33 || granted(context, Manifest.permission.READ_MEDIA_VIDEO)
+                || (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))))
+            items.addAll(query(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video"));
+        return items;
+    }
+
+    private void backupGallery(String folder) throws IOException {
+        List<Item> items = items(getApplicationContext(), store);
+        Set<String> off = store.skippedFolders();
+        items.removeIf(item -> off.contains(item.folder));
         items.sort((a, b) -> Long.compare(b.modified, a.modified));
         List<Item> pending = new ArrayList<>();
         for (Item item : items) if (!store.isDone(item.key)) pending.add(item);
@@ -233,7 +242,7 @@ public class BackupWorker extends Worker {
                     String hash = hashes.get(i);
                     if (hash == null) continue;
                     uploads.add(() -> {
-                        if (isStopped() || fatal.get() != null) return null;
+                        if (isStopped() || fatal.get() != null || store.skippedFolders().contains(item.folder)) return null;
                         try {
                             if (wanted.contains(hash) || !client.verified(hash, item.size)) {
                                 uploadPhoto(folder, hash, () -> {
@@ -326,13 +335,12 @@ public class BackupWorker extends Worker {
         return values;
     }
 
-    private List<Item> query(Uri collection, String kind) { return query(getApplicationContext(), collection, kind); }
-
     static List<Item> query(Context context, Uri collection, String kind) {
         List<Item> items = new ArrayList<>();
         String[] columns = {
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
         };
         ContentResolver resolver = context.getContentResolver();
         try (Cursor cursor = resolver.query(collection, columns, null, null, null)) {
@@ -349,7 +357,7 @@ public class BackupWorker extends Worker {
                 if (!mime.startsWith(kind + "/")) mime = "application/octet-stream";
                 items.add(new Item(ContentUris.withAppendedId(collection, id), kind + ":" + id + ":" + size + ":" + modified,
                     name == null ? kind + "-" + id : name, mime, size,
-                    taken > 0 ? taken : modified * 1000));
+                    taken > 0 ? taken : modified * 1000, cursor.getString(6), cursor.getString(7)));
             }
         }
         return items;

@@ -13,6 +13,7 @@ export interface Storage {
   quota: number
   photos: number
   videos: number
+  largest?: boolean
 }
 export const getStorage = () => call(`${ACCOUNT}.storage`) as Promise<Storage>
 export const spaceText = ({ used, quota }: Storage) =>

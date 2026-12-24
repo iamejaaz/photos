@@ -57,7 +57,7 @@ def storage():
     query = media_base(shared=False, archived=None, hidden=None).select(fn.Count("*"))
     total = query.run()[0][0]
     videos = query.where(Node.mime.like("video/%")).run()[0][0]
-    return {**drive.storage_usage(), "photos": total - videos, "videos": videos}
+    return {**drive.storage_usage(), "photos": total - videos, "videos": videos, "largest": True}
 
 
 def after_account_deletion(doc, method=None):

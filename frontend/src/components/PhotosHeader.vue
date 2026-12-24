@@ -270,7 +270,7 @@ const once =
 
 const TABS = new Set(['photos-home', 'photos-explore', 'photos-sharing', 'photos-library'])
 const isTab = computed(() => TABS.has(String(route.name)))
-const DETAILS = new Set(['photos-search', 'photos-person', 'photos-album', 'photos-folder'])
+const DETAILS = new Set(['photos-search', 'photos-person', 'photos-album', 'photos-folder', 'photos-large-files'])
 const isDetail = computed(() => DETAILS.has(String(route.name)))
 
 function goBack() {

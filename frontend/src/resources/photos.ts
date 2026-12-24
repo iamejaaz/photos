@@ -39,6 +39,7 @@ export interface Photo {
   download?: number
   added_by_name?: string | null
   live_video?: string | null
+  space?: number
   motion_photo?: number
   edited_from?: string | null
 }
@@ -73,6 +74,7 @@ export const isVideo = (photo: Photo) => photo.mime_type?.startsWith('video/')
 const personal = new Set([
   'timeline',
   'recently_added',
+  'largest',
   'favourites',
   'archived',
   'trash',

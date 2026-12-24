@@ -104,8 +104,9 @@ function removeWithUndo(
 function putBack(removal: Removal) {
   const rows = removal.feed?.feed.rows
   if (!rows) return
+  const shown = new Set(rows.map((row) => row.name))
   for (const step of [...removal.steps].reverse()) {
-    for (const { row, index } of step) rows.splice(Math.min(index, rows.length), 0, row)
+    for (const { row, index } of step) if (!shown.has(row.name)) rows.splice(Math.min(index, rows.length), 0, row)
   }
 }
 export function mergedToast(token: string | undefined, afterUndo: () => unknown) {
