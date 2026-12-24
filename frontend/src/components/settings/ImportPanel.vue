@@ -10,9 +10,8 @@
   <SettingsBody v-else-if="enrolled">
     <ol class="list-decimal space-y-2 pl-5 text-p-base text-ink-gray-7">
       <li>
-        {{ __('Open') }}
-        <a href="https://takeout.google.com" target="_blank" rel="noopener" class="text-ink-gray-9 underline">Google Takeout</a>
-        {{ __('and export only Google Photos as zip files.') }}
+        {{ __('Export only Google Photos as zip files from Google Takeout.') }}
+        <a href="https://takeout.google.com" target="_blank" rel="noopener" class="text-ink-gray-9 underline">{{ __('Open Google Takeout') }}</a>
       </li>
       <li>{{ native ? __('Unzip the files. This is easier on a computer.') : __('Unzip the files on this device.') }}</li>
       <li>{{ __('Upload the photos and videos here.') }}</li>
