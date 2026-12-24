@@ -8,10 +8,14 @@ import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.util.Date;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.net.UnknownHostException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -171,12 +175,12 @@ final class BackupClient {
         }
     }
 
-    void upload(String parent, String name, long size, long originalSize, ChunkSource source) throws IOException {
+    void upload(String parent, String name, long size, long originalSize, long taken, ChunkSource source) throws IOException {
         if (!name.matches("[a-f0-9]{64}\\.penc") || size <= 0) throw new Rejected("Invalid encrypted file");
         retrying(tried -> {
             if (tried > 0 && verified(name, originalSize)) return null;
             try {
-                return uploadOnce(parent, name, size, source);
+                return uploadOnce(parent, name, size, taken, source);
             } catch (Conflict e) {
                 if (verified(name, originalSize)) return null;
                 throw e;
@@ -188,7 +192,7 @@ final class BackupClient {
     private static final String JSON = "application/json";
     private static final long CHUNK_BYTES = 4L * 1024 * 1024;
 
-    private String uploadOnce(String parent, String title, long size, ChunkSource source) throws IOException {
+    private String uploadOnce(String parent, String title, long size, long taken, ChunkSource source) throws IOException {
         String mime = "application/octet-stream";
         JSONObject open = new JSONObject();
         put(open, "parent_node", parent);
@@ -211,6 +215,9 @@ final class BackupClient {
         }
         JSONObject finish = new JSONObject();
         put(finish, "parent_node", parent);
+        SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
+        put(finish, "content_modified", utc.format(new Date(taken)));
         JSONObject node = finishUpload(path, finish, title);
         String result = node.optString("name", "");
         if (result.isEmpty() || !parent.equals(node.optString("parent_node")) || !title.equals(node.optString("title"))
