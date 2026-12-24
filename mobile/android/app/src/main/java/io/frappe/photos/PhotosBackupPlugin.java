@@ -48,6 +48,7 @@ import org.json.JSONObject;
     permissions = {
         @Permission(alias = "media", strings = {Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}),
         @Permission(alias = "mediaSelected", strings = {Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED}),
+        @Permission(alias = "mediaLocation", strings = {Manifest.permission.ACCESS_MEDIA_LOCATION}),
         @Permission(alias = "mediaLegacy", strings = {Manifest.permission.READ_EXTERNAL_STORAGE}),
         @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS}),
     }
@@ -182,8 +183,9 @@ public class PhotosBackupPlugin extends Plugin {
     @PluginMethod
     public void requestPermission(PluginCall call) {
         String[] aliases;
-        if (Build.VERSION.SDK_INT >= 34) aliases = new String[]{"media", "mediaSelected"};
-        else if (Build.VERSION.SDK_INT >= 33) aliases = new String[]{"media"};
+        if (Build.VERSION.SDK_INT >= 34) aliases = new String[]{"media", "mediaSelected", "mediaLocation"};
+        else if (Build.VERSION.SDK_INT >= 33) aliases = new String[]{"media", "mediaLocation"};
+        else if (Build.VERSION.SDK_INT >= 31) aliases = new String[]{"mediaLegacy", "mediaLocation"};
         else aliases = new String[]{"mediaLegacy"};
         requestPermissionForAliases(aliases, call, "permissionResult");
     }
