@@ -1,5 +1,11 @@
 <template>
-  <PhotosHeader v-model:query="query" :title="headerTitle" :searchable="!filtered" hide-upload>
+  <PhotosHeader
+    v-model:query="query"
+    :title="headerTitle"
+    :searchable="!filtered"
+    hide-upload
+    :offer-unlock="hasQuery && handle.feed.rows.length > 0"
+  >
     <template #title>
       <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ headerTitle }}</h1>
       <span v-if="count" class="shrink-0 text-base text-ink-gray-5">{{ count }}</span>

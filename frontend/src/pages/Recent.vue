@@ -1,5 +1,9 @@
 <template>
-  <PhotosHeader :title="__('Recently added')" :hide-upload="handle.feed.loaded && !handle.feed.rows.length" />
+  <PhotosHeader
+    :title="__('Recently added')"
+    :hide-upload="handle.feed.loaded && !handle.feed.rows.length"
+    :offer-unlock="handle.feed.rows.length > 0"
+  />
   <PhotoGrid
     :handle="handle"
     group-by="added"

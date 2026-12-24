@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader :title="__('Folders')" hide-upload />
+  <PhotosHeader :title="__('Folders')" hide-upload :offer-unlock="folders.length > 0" />
   <LoadFailed v-if="status === 'failed'" :retrying="retrying" @retry="load" />
   <div v-else-if="status === 'loading' || (settling && !folders.length)" class="flex justify-center py-16">
     <LoadingIndicator class="size-5" />

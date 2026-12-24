@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader :title="__('Duplicates')" hide-upload>
+  <PhotosHeader :title="__('Duplicates')" hide-upload :offer-unlock="groups.length > 0">
     <template #actions>
       <Button v-if="groups.length" variant="solid" :loading="busy" @click="cleanAll">
         {{ __('Keep best, trash {0}', [extraCount]) }}
