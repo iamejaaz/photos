@@ -1,3 +1,4 @@
+import { getSessionUser } from '@/boot/session'
 import { readEncrypted } from '../vault/media'
 import { privateFetch, sendSigned } from '../vault/transport'
 import { enrolled, currentKey, vaultCall } from '../vault/session'
@@ -5,6 +6,7 @@ import { decryptBlob, encryptedName, encryptMedia } from '../vault/crypto'
 
 const DRIVE = '/api/suite/drive'
 const CHUNK_SIZE = 16 * 1024 * 1024
+const CHUNK_WAITS = [1000, 3000, 6000]
 
 type UploadSession =
   | { upload_id: string; mode: 'chunked' }
@@ -25,7 +27,7 @@ async function drive<T>(method: string, path: string, body?: unknown, signal?: A
       'X-Frappe-CSRF-Token': window.csrf_token ?? '',
     },
   })
-  if (!response.ok) throw new Error(await errorMessage(response))
+  if (!response.ok) throw Object.assign(new Error(await errorMessage(response)), { status: response.status })
   const text = await response.text()
   return (text ? JSON.parse(text).data : undefined) as T
 }
@@ -60,6 +62,26 @@ async function sendDirect(session: Extract<UploadSession, { mode: 'direct' }>, f
   if (!response.ok) throw new Error(__('Upload failed. Try again.'))
 }
 
+export const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true })
+  })
+
+async function sendChunk(path: string, chunk: Blob, signal?: AbortSignal) {
+  const user = getSessionUser()
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await drive<{ received: number }>('PUT', path, chunk, signal)
+    } catch (error) {
+      const temporary = error instanceof TypeError || (error as { status?: number }).status! >= 500
+      if (!temporary || signal?.aborted || attempt === CHUNK_WAITS.length) throw error
+      await pause(CHUNK_WAITS[attempt], signal)
+      if (signal?.aborted || getSessionUser() !== user) throw error
+    }
+  }
+}
+
 type Uploaded = { name: string; title: string; parent_node: string; size: number }
 
 async function sendFile(
@@ -82,7 +104,7 @@ async function sendFile(
     let offset = 0
     while (offset < file.size) {
       const chunk = file.slice(offset, offset + CHUNK_SIZE)
-      const reply = await drive<{ received: number }>('PUT', `uploads/${id}/chunk?offset=${offset}`, chunk, signal)
+      const reply = await sendChunk(`uploads/${id}/chunk?offset=${offset}`, chunk, signal)
       if (reply.received !== offset + chunk.size) throw new Error(__('Upload failed. Try again.'))
       offset = reply.received
       onProgress(Math.min(file.size, offset))

@@ -4,7 +4,7 @@ import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../
 import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
 import { encryptedName, isHeic, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
-import { uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
+import { pause, uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
@@ -226,10 +226,7 @@ async function run() {
         ) {
           item.status = 'waiting'
           task.attempts = attempts + 1
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, RETRY_WAITS[attempts])
-            signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true })
-          })
+          await pause(RETRY_WAITS[attempts], signal)
           if (!signal.aborted) {
             queue.unshift(task)
             continue
