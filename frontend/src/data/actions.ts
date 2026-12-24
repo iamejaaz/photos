@@ -191,7 +191,22 @@ async function saveZip(files: ZipFile[], name: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)
 }
 
-async function downloadZip(photos: Photo[], title: string, library?: { progress: (done: number) => void; signal: AbortSignal }) {
+type Library = { progress: (done: number) => void; signal: AbortSignal; hidden: Set<string> }
+
+async function hiddenClosed(photo: Photo, { hidden }: Library) {
+  if (!hidden.has(photo.name)) return false
+  if ((await hiddenState().catch(() => null))?.unlocked !== false) {
+    hidden.delete(photo.name)
+    return false
+  }
+  toast.warning(__('{0} hidden photos were not saved because Hidden locked. Unlock it and download again.', [hidden.size]), {
+    duration: Infinity,
+    closeButton: true,
+  })
+  return true
+}
+
+async function downloadZip(photos: Photo[], title: string, library?: Library) {
   if (!library) toast.info(__('Preparing {0} items. Keep this tab open.', [photos.length]))
   const limit = library ? LIBRARY_PART : ZIP_LIMIT
   let files: ZipFile[] = []
@@ -199,28 +214,35 @@ async function downloadZip(photos: Photo[], title: string, library?: { progress:
   let part = 0
   let missed = 0
   let clipsMissed = 0
+  let left = 0
+  const flush = async () => {
+    await saveZip(files, `${title} ${++part}.zip`)
+    files = []
+    size = 0
+  }
   for (let at = 0; at < photos.length; at += LIBRARY_CHUNK) {
-    const chunk = photos.slice(at, at + LIBRARY_CHUNK)
+    const chunk = photos.slice(at, at + LIBRARY_CHUNK).filter((photo) => !left || !library?.hidden.has(photo.name))
     const scope = new AbortController()
     try {
       if (library) await hydrate(chunk, scope.signal, () => true)
       for (const photo of chunk) {
         if (library?.signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+        if (left && library?.hidden.has(photo.name)) continue
         let file
         try {
           file = await originalFile(photo)
         } catch (error) {
           if (!library) throw error
-          missed++
+          if (await hiddenClosed(photo, library)) {
+            left = library.hidden.size
+            if (files.length) await flush()
+          } else missed++
           continue
         }
+        library?.hidden.delete(photo.name)
         if (file.clipMissed) clipsMissed++
         const bytes = file.blob.size + (file.clip?.size ?? 0)
-        if (files.length && (size + bytes > limit || files.length >= 30000)) {
-          await saveZip(files, `${title} ${++part}.zip`)
-          files = []
-          size = 0
-        }
+        if (files.length && (size + bytes > limit || files.length >= 30000)) await flush()
         files.push(file)
         size += bytes
       }
@@ -229,9 +251,12 @@ async function downloadZip(photos: Photo[], title: string, library?: { progress:
     }
     library?.progress(Math.min(at + LIBRARY_CHUNK, photos.length))
   }
-  if (files.length) await saveZip(files, part ? `${title} ${part + 1}.zip` : `${title}.zip`)
+  if (part && files.length) await flush()
+  else if (files.length) await saveZip(files, `${title}.zip`)
+  const saved = photos.length - left
   if (missed) toast.warning(__('{0} items could not be opened and are not in the download', [missed]))
-  else toast.success(part ? __('{0} items saved in {1} zip files', [photos.length, part + 1]) : __('{0} items saved as a zip file', [photos.length]))
+  else if (saved)
+    toast.success(part > 1 ? __('{0} items saved in {1} zip files', [saved, part]) : __('{0} items saved as a zip file', [saved]))
   if (clipsMissed)
     toast.warning(__('{0} motion clips could not be opened and are not in the download', [clipsMissed]))
 }
@@ -241,34 +266,45 @@ const LIBRARY_CHUNK = 60
 
 export async function downloadLibrary(progress: (done: number, total: number) => void, signal: AbortSignal) {
   const photos: Photo[] = []
+  const hidden = new Set<string>()
   const sources: { method: string; args: object }[] = [{ method: 'photos.api.photos.timeline', args: { local_search: 1 } }]
-  if ((await hiddenState().catch(() => null))?.unlocked) sources.push({ method: HIDDEN_PHOTOS, args: {} })
+  if ((await hiddenState().catch(() => null))?.unlocked) sources.unshift({ method: HIDDEN_PHOTOS, args: {} })
   for (const { method, args } of sources)
     for (let start = 0, more = true; more; ) {
       const page = (await call(method, { ...args, start, limit: 2000, encrypted: 1 })) as {
         rows: (Photo & { own?: number })[]; has_next: boolean; next_start: number
       }
-      photos.push(...page.rows.filter((row) => row.encrypted && row.own))
+      const rows = page.rows.filter((row) => row.encrypted && row.own)
+      photos.push(...rows)
+      if (method === HIDDEN_PHOTOS) rows.forEach((row) => hidden.add(row.name))
       more = page.has_next
       start = page.next_start
     }
   if (!photos.length) return toast.info(__('You have no encrypted photos to download'))
   progress(0, photos.length)
-  const library = { progress: (done: number) => progress(done, photos.length), signal }
+  const library = { progress: (done: number) => progress(done, photos.length), signal, hidden }
   if (import.meta.env.VITE_NATIVE) await saveToPhone(photos, library)
   else await downloadZip(photos, __('Photos library'), library)
 }
 
-async function saveToPhone(photos: Photo[], library: { progress: (done: number) => void; signal: AbortSignal }) {
+async function saveToPhone(photos: Photo[], library: Library) {
   let missed = 0
+  let left = 0
   for (let at = 0; at < photos.length; at += LIBRARY_CHUNK) {
-    const chunk = photos.slice(at, at + LIBRARY_CHUNK)
+    const chunk = photos.slice(at, at + LIBRARY_CHUNK).filter((photo) => !left || !library.hidden.has(photo.name))
     const scope = new AbortController()
     try {
       await hydrate(chunk, scope.signal, () => true)
       for (const [index, photo] of chunk.entries()) {
         if (library.signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-        await saveOriginal(photo).catch(() => missed++)
+        if (left && library.hidden.has(photo.name)) continue
+        try {
+          await saveOriginal(photo)
+          library.hidden.delete(photo.name)
+        } catch {
+          if (await hiddenClosed(photo, library)) left = library.hidden.size
+          else missed++
+        }
         library.progress(at + index + 1)
       }
     } finally {
@@ -276,7 +312,7 @@ async function saveToPhone(photos: Photo[], library: { progress: (done: number) 
     }
   }
   if (missed) toast.warning(__('{0} items could not be saved to your phone', [missed]))
-  else toast.success(__('{0} items saved to your phone', [photos.length]))
+  else if (photos.length > left) toast.success(__('{0} items saved to your phone', [photos.length - left]))
 }
 
 export const download = async (photos: Photo[], title = __('Photos')): Promise<void> => {
