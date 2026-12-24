@@ -80,7 +80,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] callback, error in
                 self?.signIn = nil
-                AppLock.shared.showingSheet = false
+                AppLock.shared.signingIn = false
                 if let callback = callback { return call.resolve(["url": callback.absoluteString]) }
                 if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return call.resolve(["cancelled": true]) }
                 call.reject(error?.localizedDescription ?? "Sign-in failed")
@@ -88,7 +88,7 @@ public class PhotosShellPlugin: CAPPlugin, CAPBridgedPlugin {
             session.prefersEphemeralWebBrowserSession = false
             session.presentationContextProvider = self
             self.signIn = session
-            AppLock.shared.showingSheet = session.start()
+            AppLock.shared.signingIn = session.start()
         }
     }
 

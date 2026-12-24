@@ -29,7 +29,7 @@ final class AppLock {
     private static final List<Runnable> waiting = new ArrayList<>();
     private static boolean started;
     private static boolean locked;
-    private static boolean onTrip;
+    private static volatile boolean onTrip;
     private static long leftAt;
 
     private final MainActivity activity;

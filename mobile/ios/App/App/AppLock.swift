@@ -13,6 +13,7 @@ final class AppLock {
     private var leftAt: UInt64?
     private var waiting: [() -> Void] = []
     var showingSheet = false
+    var signingIn = false
     var leavingToReturn = false
 
     var delay: Int {
@@ -22,12 +23,13 @@ final class AppLock {
     private var now: UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000_000 }
 
     func connect(_ scene: UIScene) {
+        hide()
         locked = delay >= 0
         if locked { show(scene) }
     }
 
     func resignActive(_ scene: UIScene) {
-        if delay >= 0, !showingSheet { show(scene) }
+        if delay >= 0, !showingSheet, !signingIn { show(scene) }
     }
 
     func enteredBackground(_ scene: UIScene) {
@@ -38,7 +40,7 @@ final class AppLock {
     func enteringForeground() {
         if !prompting { asked = false }
         guard !locked, delay >= 0, let leftAt else { return }
-        let allowed = max(delay, showingSheet || leavingToReturn ? Self.tripSeconds : 0)
+        let allowed = max(delay, signingIn || leavingToReturn ? Self.tripSeconds : 0)
         locked = now - leftAt >= UInt64(allowed)
     }
 

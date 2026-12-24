@@ -265,6 +265,7 @@ public class PhotosShellPlugin extends Plugin {
         BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
             @Override
             public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                AppLock.trip(false);
                 if (pendingPrompt != call) return;
                 pendingPrompt = null;
                 activePrompt = null;
@@ -296,6 +297,7 @@ public class PhotosShellPlugin extends Plugin {
 
             @Override
             public void onAuthenticationError(int code, CharSequence message) {
+                AppLock.trip(false);
                 if (pendingPrompt != call) return;
                 pendingPrompt = null;
                 activePrompt = null;

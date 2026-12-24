@@ -224,6 +224,7 @@ public class PhotosBackupPlugin extends Plugin {
 
     @PermissionCallback
     private void permissionResult(PluginCall call) {
+        AppLock.trip(false);
         BackupStore store = requireStore(call);
         if (store == null) return;
         String access = permission(getContext(), store);
