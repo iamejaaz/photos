@@ -75,7 +75,7 @@ const allSections = (): SettingsSection[] => [
     key: 'export',
     group: 'photos',
     label: __('Export'),
-    description: __('Download the unencrypted library'),
+    description: __('Download your photos'),
     icon: LucideFileArchive,
     panel: PANELS.export,
   },
