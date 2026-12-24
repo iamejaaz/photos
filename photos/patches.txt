@@ -12,6 +12,7 @@ photos.patches.reclassify_animal_things
 photos.patches.drop_repeated_camera_make
 photos.patches.drop_orphan_album_rows
 photos.patches.forget_deleted_google_accounts
+photos.patches.clean_captions
 
 [post_fixture_sync]
 # Patches added in this section will be executed after fixtures and customizations
