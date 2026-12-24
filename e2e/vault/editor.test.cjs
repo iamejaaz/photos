@@ -165,8 +165,8 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   await dialog.locator('input[type=password]').waitFor()
   envelope = savedEnvelope
   await page.reload()
-  page.once('dialog', (prompt) => prompt.accept())
   await lock.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Lock', exact: true }).click()
   await dialog.locator('input[type=password]').fill(password)
   await dialog.getByText('Unlock', { exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
