@@ -1,4 +1,5 @@
 import frappe
+from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
 from photos import drive
 from photos.utils.export import delete_expired
@@ -12,6 +13,7 @@ FILE_ROWS = (
     "Photo Archive",
     "Photo Hidden",
 )
+SHARED_ALBUMS = "photos-shared-albums"
 
 
 def sweep_missing():
@@ -39,6 +41,7 @@ def sweep_missing():
 
 
 def restore_album_folders():
+    from photos.api.albums import _shares
     from photos.photos.doctype.photo_album.photo_album import create_node
 
     album, node = frappe.qb.DocType("Photo Album"), frappe.qb.DocType("Drive Node")
@@ -50,11 +53,37 @@ def restore_album_folders():
         .select(album.name, album.owner, album.title)
         .run()
     )
+    shared = set(frappe.cache.get_value(SHARED_ALBUMS) or [])
+    waiting = set()
     for name, owner, title in rows:
         try:
-            frappe.db.set_value("Photo Album", name, "node", create_node(owner, title), update_modified=False)
+            folder = create_node(owner, title)
+            frappe.db.set_value("Photo Album", name, "node", folder, update_modified=False)
         except Exception:
             frappe.log_error(f"Photos could not restore the folder of album {name}")
+            waiting.add(name)
+            continue
+        if folder and name in shared:
+            _ask_to_share_again(name, owner)
+    owners = dict(frappe.get_all("Photo Album", fields=["name", "owner"], as_list=True))
+    current = {row.album for row in _shares(None) if row.principal != owners.get(row.album)}
+    frappe.cache.set_value(SHARED_ALBUMS, list(current | (shared & waiting)))
+
+
+def _ask_to_share_again(album, owner):
+    enqueue_create_notification(
+        owner,
+        {
+            "type": "Alert",
+            "document_type": "Photo Album",
+            "document_name": album,
+            "link": f"/photos/albums/{album}",
+            "from_user": owner,
+            "subject": frappe._(
+                "The folder of a shared album was deleted in Drive. Share the album again so others can open it."
+            ),
+        },
+    )
 
 
 def _existing(names):
