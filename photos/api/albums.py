@@ -840,7 +840,7 @@ def toggle_like(album: str, file: str | None = None):
         "type": "Like",
         "owner": frappe.session.user,
     }
-    existing = frappe.db.get_value("Photo Album Activity", filters)
+    existing = frappe.db.get_value("Photo Album Activity", filters, for_update=True)
     if existing:
         frappe.delete_doc("Photo Album Activity", existing, ignore_permissions=True)
     else:
