@@ -110,9 +110,18 @@ def _one_large_at_a_time(content, suffix):
 
 
 def _pixels(content, suffix):
+    from io import BytesIO
+
+    if suffix in VIDEO:
+        import av
+
+        try:
+            with av.open(BytesIO(content)) as container:
+                return max((stream.width * stream.height for stream in container.streams.video), default=0)
+        except Exception:
+            return 0
     if suffix not in IMAGE:
         return 0
-    from io import BytesIO
 
     from PIL import Image
 
@@ -140,7 +149,11 @@ def _upload_folder(album):
 
 def _looks_valid(content, suffix):
     if suffix in VIDEO:
-        return content[4:8] == b"ftyp"
+        from io import BytesIO
+
+        from frappe.storage.blob import sniff_mime
+
+        return sniff_mime(BytesIO(content)).startswith("video/") and _pixels(content, suffix) <= MAX_PIXELS
     if suffix not in IMAGE:
         return False
     if suffix in {".heic", ".heif"}:

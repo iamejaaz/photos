@@ -166,7 +166,7 @@ def pair_live_photo(file):
 def _image_metadata(path, file_name=None):
     from PIL import Image
 
-    from photos.utils.formats import is_raw, open_image
+    from photos.utils.formats import MAX_PIXELS, is_raw, open_image
 
     if is_raw(file_name or path):
         image = open_image(path, file_name)
@@ -182,7 +182,7 @@ def _image_metadata(path, file_name=None):
         with Image.open(path) as image:
             width, height = image.size
             exif = image.getexif()
-            phash = image_hash(image)
+            phash = image_hash(image) if width * height <= MAX_PIXELS else None
 
     if exif.get(ORIENTATION) in ROTATED_ORIENTATIONS:
         width, height = height, width
