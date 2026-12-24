@@ -64,7 +64,7 @@ const bottom = computed(
 
 function heading(movie: Movie) {
   if (movie.state === 'ready') return __('“{0}” is ready', [movie.title])
-  if (movie.state === 'failed') return __("Couldn't make “{0}”", [movie.title])
+  if (movie.state === 'failed') return __('Could not make “{0}”', [movie.title])
   return __('Making “{0}”', [movie.title])
 }
 

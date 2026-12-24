@@ -31,7 +31,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 		suggestionsFailed: {
 			meta: {
 				description:
-					"People and places failed to load: “Couldn't load suggestions” with a hint to check the connection and a Try again button.",
+					"People and places failed to load: “Could not load suggestions” with a hint to check the connection and a Try again button.",
 			},
 		},
 		suggestions: {
@@ -52,7 +52,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 		},
 		resultsFailed: {
 			meta: {
-				description: "The search request failed: “Couldn't load this” with a Try again button, not the “No results” empty state.",
+				description: "The search request failed: “Could not load this” with a Try again button, not the “No results” empty state.",
 			},
 		},
 		noResults: {
@@ -107,11 +107,11 @@ export const search = defineFlow<Event>({
 		async FAILS(scene) {
 			await holds.get(scene)?.abort();
 			if (scene.page.url().includes("q=")) {
-				await expect(scene.page.getByText("Couldn't load this")).toBeVisible({ timeout: 30_000 });
+				await expect(scene.page.getByText("Could not load this")).toBeVisible({ timeout: 30_000 });
 				await expect(scene.page.getByText("No results")).toHaveCount(0);
 			} else {
-				await expect(scene.page.getByText("Couldn't load suggestions")).toBeVisible({ timeout: 30_000 });
-				await expect(scene.page.getByText("Search your photos")).toHaveCount(0);
+				await expect(scene.page.getByText("Could not load suggestions")).toBeVisible({ timeout: 30_000 });
+				await expect(scene.page.getByText(/^Try a (person|file name)/)).toHaveCount(0);
 			}
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
@@ -143,7 +143,7 @@ export const search = defineFlow<Event>({
 		async OPEN_EMPTY_LIBRARY(scene) {
 			await scene.signInAs("fresh");
 			await scene.goto("/search");
-			await expect(scene.page.getByText("Search your photos")).toBeVisible();
+			await expect(scene.page.getByText(/^Try a (person|file name)/)).toBeVisible();
 		},
 	},
 });

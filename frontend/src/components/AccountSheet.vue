@@ -133,7 +133,7 @@ import ListRow from './ListRow.vue'
 import { reportProblem } from '../data/problems'
 import { accountSheet, openSettings } from '../data/dialogs'
 import { clearRecentSearches } from '../data/search'
-import { getStorage, storageText } from '../resources/account'
+import { getStorage, spaceText } from '../resources/account'
 import { appVersion, availableUpdate, checkForUpdate, installUpdate, updateProgress } from '../data/appUpdate'
 import type { Account } from '../native/sites'
 
@@ -156,7 +156,7 @@ watch(
   async (open) => {
     if (open)
       getStorage()
-        .then((usage) => (storage.value = storageText(usage)))
+        .then((usage) => (storage.value = spaceText(usage)))
         .catch(() => {})
     if (!native) return
     const [{ siteOrigin }, { savedAccounts }] = await Promise.all([

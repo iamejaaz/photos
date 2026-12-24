@@ -6,13 +6,13 @@
       </Button>
     </template>
   </PhotosHeader>
-  <div v-if="!data && !failed" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
-  <LoadFailed v-else-if="failed" :title="__('Couldn\'t load people')" :retrying="retrying" @retry="retry" />
-  <div v-if="data && !data.enabled" class="flex flex-col items-center gap-3 py-24 text-center">
+  <div v-if="(!data && !failed) || waiting" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
+  <LoadFailed v-else-if="failed" :title="__('Could not load people')" :retrying="retrying" @retry="retry" />
+  <div v-if="data && !data.enabled && !waiting && !locked" class="flex flex-col items-center gap-3 py-24 text-center">
     <div class="text-lg font-medium text-ink-gray-8">{{ __('People is off') }}</div>
-    <div class="max-w-sm text-base text-ink-gray-5">
+    <div v-if="settings.data" class="max-w-sm text-base text-ink-gray-5">
       {{
-        settings.data?.can_manage
+        settings.data.can_manage
           ? __('Turn it on to group photos and videos by the faces in them.')
           : __('Ask an administrator to turn on People in Photos settings.')
       }}
@@ -30,13 +30,13 @@
       <FaceAvatar :face="suggestion.second.cover_face" class="size-16" />
     </div>
     <div class="flex-1 text-center sm:text-left">
-      <div class="text-base font-semibold text-ink-gray-9">{{ __('Same or different?') }}</div>
+      <div class="text-base font-semibold text-ink-gray-9">{{ __('Same person?') }}</div>
       <div class="text-sm text-ink-gray-6">
-        {{ __('These look like the same person. Merging puts all their photos together.') }}
+        {{ __('If yes, their photos are put together.') }}
       </div>
     </div>
     <div class="flex gap-2">
-      <Button :loading="answering" @click="answer(false)">{{ __('Different') }}</Button>
+      <Button :loading="answering" @click="answer(false)">{{ __('Different people') }}</Button>
       <Button variant="solid" :loading="answering" @click="answer(true)">{{ __('Same person') }}</Button>
     </div>
   </div>
@@ -66,17 +66,32 @@
     </router-link>
   </div>
   <div ref="sentinel" class="h-px" />
+  <div v-if="data && locked" class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
+    <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
+      <LucideLock class="size-6 text-ink-gray-6" />
+    </div>
+    <div class="text-lg font-medium text-ink-gray-8">{{ __('Your photos are locked on this device') }}</div>
+    <Button class="mt-2" variant="solid" size="md" @click="requestUnlock()">
+      {{ __('Unlock photos') }}
+    </Button>
+  </div>
   <div
-    v-if="data?.enabled && !people.length"
+    v-if="data?.enabled && !people.length && !waiting && !locked"
     class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center"
   >
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideUsersRound class="size-6 text-ink-gray-6" />
     </div>
     <div class="text-lg font-medium text-ink-gray-8">
-      {{ scanning ? __('Looking for faces') : __('No people yet') }}
+      {{ stalled ? __('This is taking longer than usual') : scanning ? __('Looking for faces') : __('No people yet') }}
     </div>
-    <div class="max-w-sm text-base text-ink-gray-5">{{ noPeopleText(data, stalled) }}</div>
+    <div class="max-w-sm text-base text-ink-gray-5">
+      {{
+        scanning
+          ? __('{0} of {1} photos checked', [data.scanned ?? 0, data.total ?? 0])
+          : noPeopleText(data)
+      }}
+    </div>
     <Button v-if="stalled" class="mt-2" size="md" :loading="rescanning" @click="tryAgain">
       {{ __('Try again') }}
     </Button>
@@ -92,6 +107,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useIntersectionObserver, useIntervalFn } from '@vueuse/core'
 import { Button, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
+import LucideLock from '~icons/lucide/lock'
 import LucideUpload from '~icons/lucide/upload'
 import LucideUsersRound from '~icons/lucide/users-round'
 
@@ -107,7 +123,7 @@ import {
   notSamePeople,
   rescanPeople,
 } from '../resources/people'
-import { unlocked } from '../vault/session'
+import { enrolled, requestUnlock, settling, unlocked } from '../vault/session'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
@@ -122,6 +138,11 @@ const PAGE = 60
 const limit = ref(PAGE)
 const sentinel = ref<HTMLElement | null>(null)
 const people = computed(() => (data.value?.people ?? []).filter((person) => showHidden.value || !person.hidden))
+const refreshing = ref(false)
+const waiting = computed(() => (settling.value || refreshing.value) && !people.value.length)
+const locked = computed(
+  () => enrolled.value === true && !unlocked.value && !settling.value && !people.value.length,
+)
 const shownPeople = computed(() => people.value.slice(0, limit.value))
 useIntersectionObserver(
   sentinel,
@@ -173,7 +194,12 @@ async function tryAgain() {
   }
 }
 
-watch(unlocked, (ready) => ready && load())
+watch(unlocked, async (ready) => {
+  if (!ready) return
+  refreshing.value = true
+  await load()
+  refreshing.value = false
+})
 
 async function load() {
   try {

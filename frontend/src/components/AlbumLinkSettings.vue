@@ -11,10 +11,13 @@
     >
       <Switch v-model="form.allow_uploads" @update:model-value="save()" />
     </SettingsRow>
-    <SettingsRow :title="__('Allow downloads')" :description="encrypted ? __('When off, visitors see small previews only, so photos look blurry when opened, and videos do not play.') : __('Show download and export buttons.')">
+    <SettingsRow
+      :title="__('Allow downloads')"
+      :description="encrypted ? __('When off, photos open blurry and videos do not play.') : undefined"
+    >
       <Switch v-model="form.allow_download" @update:model-value="save()" />
     </SettingsRow>
-    <SettingsRow :title="__('Link expires')" :description="__('After this, the link stops working.')">
+    <SettingsRow :title="__('Link expires')">
       <div class="flex items-center gap-1">
         <DatePicker
           v-model="form.link_expires_on"
@@ -35,9 +38,7 @@
     </SettingsRow>
     <SettingsRow
       :title="__('Password')"
-      :description="
-        settings.has_password ? __('A password is set.') : __('Ask for a password before showing the album.')
-      "
+      :description="settings.has_password ? __('A password is set.') : undefined"
     >
       <Button v-if="settings.has_password" :loading="saving" @click="save({ remove_password: true })">
         {{ __('Remove') }}

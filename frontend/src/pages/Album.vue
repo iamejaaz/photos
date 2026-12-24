@@ -111,7 +111,7 @@
       <component :is="wall.icon" class="size-6 text-ink-gray-6" />
     </div>
     <div class="text-lg font-medium text-ink-gray-8">{{ wall.title }}</div>
-    <div class="text-base text-ink-gray-5">{{ wall.text }}</div>
+    <div v-if="wall.text" class="text-base text-ink-gray-5">{{ wall.text }}</div>
     <form v-if="gate === 'locked'" class="flex w-full max-w-xs flex-col gap-3" @submit.prevent="unlock">
       <Password v-model="password" class="w-full" :aria-label="__('Password')" autofocus />
       <ErrorMessage :message="passwordError" />
@@ -124,7 +124,7 @@
       {{ wall.action }}
     </Button>
   </div>
-  <LoadFailed v-else-if="failed" :title="__('Couldn\'t load this album')" :retrying="retrying" @retry="retry" />
+  <LoadFailed v-else-if="failed" :title="__('Could not load this album')" :retrying="retrying" @retry="retry" />
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
@@ -151,13 +151,13 @@
           {{ sharedLabel }}
         </button>
       </div>
-      <div v-if="found" class="flex items-center gap-2 px-4 py-3 sm:px-5">
-        <span class="flex-1 text-base font-medium text-ink-gray-8">
+      <div v-if="found" class="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-5">
+        <span class="min-w-0 flex-1 basis-full text-base font-medium text-ink-gray-8 sm:basis-0">
           {{ foundLabel }}
         </span>
         <Button v-if="foundByFace && canUpload" variant="ghost" @click="takeSelfie">{{ __('Not you? Take a selfie') }}</Button>
         <Button v-if="album?.access?.download" variant="solid" @click="downloadFound">
-          {{ native ? __('Save these to phone') : __('Download these') }}
+          {{ native ? __('Save to phone') : __('Download') }}
         </Button>
         <Button variant="subtle" @click="showAll">{{ __('Show all') }}</Button>
       </div>
@@ -226,14 +226,8 @@
     ]"
   >
     <div class="flex flex-col gap-3">
-      <div class="text-base text-ink-gray-6">
-        <template v-if="album?.shared">{{ __('People you shared it with lose access.') }}</template>
-        <template v-if="!album?.count">{{ __('This album has no photos.') }}</template>
-        <template v-else>
-          {{ trashPhotos ? __('Photos you added move to trash.') : __('The photos stay in your library.') }}
-        </template>
-      </div>
-      <Checkbox v-if="album?.count && !album.encrypted" v-model="trashPhotos" :label="__('Also move the photos to trash')" />
+      <div v-if="deleteNote" class="text-base text-ink-gray-6">{{ deleteNote }}</div>
+      <Checkbox v-if="album?.count && !album.encrypted" v-model="trashPhotos" :label="__('Also move photos you added to trash')" />
     </div>
   </Dialog>
   <Dialog
@@ -344,6 +338,14 @@ const renaming = ref(false)
 const deleting = ref(false)
 const leaving = ref(false)
 const trashPhotos = ref(false)
+const deleteNote = computed(() =>
+  [
+    album.value?.shared && __('People you shared it with lose access.'),
+    album.value?.encrypted && album.value.count && __('The photos stay in your library.'),
+  ]
+    .filter(Boolean)
+    .join(' '),
+)
 const title = ref('')
 const showActivity = ref(false)
 const selfieInput = ref<HTMLInputElement>()
@@ -637,7 +639,7 @@ const wall = computed<{ icon: Component; title: string; text: string; route?: st
     return {
       icon: LucideLock,
       title: __('This album is encrypted'),
-      text: __('Unlock Photos to open it.'),
+      text: '',
     }
   if (gate.value === 'incomplete')
     return {

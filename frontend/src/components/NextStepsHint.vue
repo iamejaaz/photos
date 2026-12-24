@@ -4,7 +4,7 @@
     class="mx-3 mt-3 flex items-center gap-2 rounded-8 border border-outline-gray-2 py-2 pl-3 pr-2 sm:mx-5"
     role="note"
   >
-    <div class="min-w-0 flex-1 truncate text-base text-ink-gray-8">{{ __('Your photos are in.') }}</div>
+    <div class="min-w-0 flex-1 truncate text-base text-ink-gray-8">{{ __('Photos added') }}</div>
     <Button v-if="native && !backingUp" @click="openSettings('backup')">
       <template #prefix><LucideCloudUpload class="size-4" /></template>
       {{ __('Back up this phone') }}

@@ -40,9 +40,11 @@
     :empty-title="handle.feed.searchPaused ? __('No matches yet') : libraryEmpty ? __('Nothing to search yet') : __('No results')"
     :empty-text="
       handle.feed.searchPaused
-        ? __('Continue searching to check older items on this device.')
+        ? __('Older photos are not checked yet.')
         : libraryEmpty
         ? __('Photos and videos you add can be searched here.')
+        : enrolled === false
+        ? __('Try a person, a place, a thing or a year.')
         : __('Try a file name, a year or a file type.')
     "
   >

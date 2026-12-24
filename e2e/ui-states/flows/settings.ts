@@ -91,14 +91,14 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			},
 		},
 		export: {
-			meta: { description: "Export: what the zip holds and the Export everything button." },
+			meta: { description: "Export: what the zip holds and the Download all photos button." },
 		},
 		data: {
 			meta: { description: "Your data: download a copy, delete all photos, or delete the account." },
 			on: { ASK_DELETE_PHOTOS: "confirmDeletePhotos", ASK_DELETE_ACCOUNT: "confirmDeleteAccount" },
 		},
 		confirmDeletePhotos: {
-			meta: { description: "Delete all your photos? The red button stays off until DELETE is typed." },
+			meta: { description: "Delete unencrypted photos? The red button stays off until DELETE is typed." },
 			on: { CANCEL: "data" },
 		},
 		confirmDeleteAccount: {
@@ -241,7 +241,7 @@ export const settings = defineFlow<Event>({
 		},
 		async OPEN_EXPORT(scene) {
 			await openSection(scene, "Export");
-			await expect(scene.page.getByRole("button", { name: "Export everything" })).toBeVisible();
+			await expect(scene.page.getByRole("button", { name: "Download all photos" })).toBeVisible();
 		},
 		async OPEN_DATA(scene) {
 			await openSection(scene, "Your data");
@@ -249,7 +249,7 @@ export const settings = defineFlow<Event>({
 		},
 		async ASK_DELETE_PHOTOS(scene) {
 			await scene.page.getByRole("button", { name: "Delete photos" }).tap();
-			await expect(dialog(scene).getByText("Delete all your photos?")).toBeVisible();
+			await expect(dialog(scene).getByText("Delete unencrypted photos?")).toBeVisible();
 			await expect(dialog(scene).getByRole("button", { name: "Delete photos" })).toBeDisabled();
 		},
 		async ASK_DELETE_ACCOUNT(scene) {

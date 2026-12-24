@@ -68,7 +68,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { FAILS: "favouritesFailed" },
 		},
 		favouritesFailed: {
-			meta: { description: "Favourites failed to load: Couldn't load this, a line to check the connection, and Try again, with no empty state." },
+			meta: { description: "Favourites failed to load: Could not load this, a line to check the connection, and Try again, with no empty state." },
 		},
 		favouritesEmpty: {
 			meta: { description: "No favourites yet: the star icon and how to add one." },
@@ -84,7 +84,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { FAILS: "hiddenCheckFailed" },
 		},
 		hiddenCheckFailed: {
-			meta: { description: "The lock check failed: Couldn't load this with Try again under the header." },
+			meta: { description: "The lock check failed: Could not load this with Try again under the header." },
 		},
 		hiddenLocked: {
 			meta: { description: "Hidden is locked on the web: password field, Unlock and Email me a code." },
@@ -120,7 +120,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { FAILS: "duplicatesFailed" },
 		},
 		duplicatesFailed: {
-			meta: { description: "The duplicates scan failed: Couldn't load this with Try again instead of the spinner." },
+			meta: { description: "The duplicates scan failed: Could not load this with Try again instead of the spinner." },
 		},
 		duplicatesEmpty: {
 			meta: { description: "No duplicates found: the empty state." },
@@ -130,11 +130,11 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { OPEN_FOLDER: "folderPage" },
 		},
 		foldersLoading: {
-			meta: { description: "Folders still loading: the intro line and a spinner under it." },
+			meta: { description: "Folders still loading: a spinner under the title." },
 			on: { FAILS: "foldersFailed" },
 		},
 		foldersFailed: {
-			meta: { description: "Folders failed to load: the intro line, then Couldn't load this with Try again." },
+			meta: { description: "Folders failed to load: Could not load this with Try again." },
 		},
 		foldersEmpty: {
 			meta: { description: "No Drive folders with photos yet." },
@@ -260,7 +260,7 @@ export const library = defineFlow<Event>({
 		},
 		async HOLD_FOLDERS(scene) {
 			await hold(scene, `${PHOTOS}.folders*`, "Folders");
-			await expect(scene.page.getByText("Drive folders that have photos")).toBeVisible();
+			await expect(scene.page.getByRole("heading", { name: "Folders" })).toBeVisible();
 		},
 		async HOLD_HIDDEN(scene) {
 			await hold(scene, `${HIDDEN}.hidden_state*`, "Hidden");
@@ -270,7 +270,7 @@ export const library = defineFlow<Event>({
 			const failed = scene.page.waitForResponse((response) => response.status() >= 500);
 			await holds.get(scene)?.abort();
 			await failed;
-			await expect(scene.page.getByText("Couldn't load this")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load this")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async WRONG_PASSWORD(scene) {

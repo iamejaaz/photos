@@ -1,13 +1,13 @@
 <template>
   <PageHeader v-if="active" class="relative">
     <div v-if="selection.size" class="flex w-full items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
+      <div class="flex min-w-0 items-center gap-2">
         <Button variant="ghost" :size="phone ? 'lg' : 'md'" :aria-label="__('Clear selection')" @click="clearSelection">
           <template #icon><LucideX :class="phone ? 'size-5' : 'size-4'" /></template>
         </Button>
         <span class="text-base font-medium text-ink-gray-8">{{ __('{0} selected', [selection.size]) }}</span>
-        <span v-if="!actions.length && mode === 'album'" class="text-sm text-ink-gray-5">
-          {{ __('Downloads are turned off for this album.') }}
+        <span v-if="!actions.length && mode === 'album'" class="truncate text-sm text-ink-gray-5">
+          {{ __('Downloads are off') }}
         </span>
       </div>
       <div v-if="!phone" class="flex items-center gap-1">
@@ -154,7 +154,7 @@
   <Dialog
     v-model:open="confirmDelete"
     :title="__('Delete forever?')"
-    :message="__('These items will be removed from your library for good. This cannot be undone.')"
+    :message="__('This cannot be undone.')"
     icon="lucide-trash-2"
     theme="red"
     size="sm"
@@ -163,7 +163,7 @@
       { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected },
     ]"
   />
-  <div v-if="account && loggedIn" class="flex flex-col"><UnlockBar /></div>
+  <div v-if="account && loggedIn && !hideUnlock" class="flex flex-col"><UnlockBar /></div>
 </template>
 
 <script setup lang="ts">
@@ -239,6 +239,7 @@ const props = withDefaults(
     mode?: Mode
     album?: Album
     hideUpload?: boolean
+    hideUnlock?: boolean
     searchable?: boolean
     account?: boolean
   }>(),

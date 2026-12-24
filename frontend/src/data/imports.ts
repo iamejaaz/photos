@@ -49,7 +49,7 @@ export async function startExport(run: () => Promise<{ id: string }>) {
     if (preparing.has(id)) return toast.info(__('This download is already being prepared'))
     showPreparing(id)
   } catch (error) {
-    toast.error(errorText(error) || __('Could not start the export'))
+    toast.error(errorText(error) || __('Could not start the download'))
   }
 }
 
@@ -86,7 +86,7 @@ export function exportReady(id: string, url: string, title: string, skipped = 0)
     if (!import.meta.env.VITE_NATIVE) return window.location.assign(url)
     import('../native/save').then(({ saveFiles }) => saveFiles([{ url, name: title }]))
   }
-  if (skipped) toast.warning(__('{0} files could not be read and are not in the download.', [skipped]))
+  if (skipped) toast.warning(__('{0} items could not be opened and are not in the download', [skipped]))
   if (takeDownload(id)) return save()
   toast.success(__('{0} is ready', [title]), {
     duration: 30000,

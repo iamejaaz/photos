@@ -1,18 +1,18 @@
 <template>
   <PhotosHeader account :title="__('Explore')" searchable hide-upload />
-  <LoadFailed v-if="failed" :title="__('Couldn\'t load Explore')" :retrying="retrying" @retry="load" />
+  <LoadFailed v-if="failed" :title="__('Could not load Explore')" :retrying="retrying" @retry="load" />
   <div v-else-if="!data" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else-if="empty" class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideCompass class="size-6 text-ink-gray-6" />
     </div>
     <div class="text-lg font-medium text-ink-gray-8">
-      {{ looking ? __('Looking at your {0} photos', [scan.total]) : __('Explore your photos') }}
+      {{ looking ? __('Looking at your photos') : __('Explore your photos') }}
     </div>
     <div class="max-w-sm text-base text-ink-gray-5">
       {{
         looking
-          ? __('{0} of {1} photos checked. People, places and things show up here as they are found.', [
+          ? __('{0} of {1} checked. People, places and things show up here as they are found.', [
               scan.scanned ?? 0,
               scan.total,
             ])

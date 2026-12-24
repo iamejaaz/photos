@@ -69,7 +69,7 @@
   </section>
   <LoadFailed
     v-if="albumsStatus === 'failed'"
-    :title="__('Couldn\'t load albums')"
+    :title="__('Could not load albums')"
     :retrying="retrying"
     @retry="retry"
   />
@@ -78,20 +78,20 @@
   </div>
   <template v-else>
     <div
-      v-if="!list.length && !(shared && (links.length || sharedLibraries.length || everyone.length))"
+      v-if="!list.length && !(shared && (!links || links.length || sharedLibraries.length || everyone.length))"
       class="flex flex-col items-center gap-3 py-24 text-center"
     >
       <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
         <component :is="shared ? LucideUsers : LucideImages" class="size-6 text-ink-gray-6" />
       </div>
       <div class="text-lg font-medium text-ink-gray-8">
-        {{ shared ? __('Nothing shared with you yet') : __('No albums yet') }}
+        {{ shared ? __('Nothing shared yet') : __('No albums yet') }}
       </div>
       <div class="max-w-sm text-base text-ink-gray-5">
         {{
           shared
-            ? __('Albums people share with you show up here.')
-            : __('Group photos into albums and share them. A photo can be in many albums at once.')
+            ? __('Albums and links you share, or people share with you, show up here.')
+            : __('Group photos into albums and share them.')
         }}
       </div>
       <Button v-if="!shared" class="mt-2" variant="solid" size="md" @click="creating = true">
@@ -273,9 +273,15 @@ function subtitle(section: string, album: Album) {
   if (section !== 'by-you') return `${album.owner_name} · ${itemCount(album.count)}`
   return sharedWith(album)
 }
-const links = ref<Album[]>([])
-const allLinks = computed(() => [...links.value, ...albums.value.filter((album) => album.general === 'public')])
-if (props.shared) getShareLinks().then((rows) => (links.value = rows))
+const links = ref<Album[] | null>(null)
+const allLinks = computed(() => [
+  ...(links.value ?? []),
+  ...albums.value.filter((album) => album.general === 'public'),
+])
+if (props.shared)
+  getShareLinks()
+    .then((rows) => (links.value = rows))
+    .catch(() => (links.value = []))
 
 async function copyLink(album: Album) {
   try {
@@ -295,7 +301,7 @@ async function stopLink() {
   if (!link) return
   if (link.is_link) {
     await deleteAlbum(link.name)
-    links.value = links.value.filter((each) => each.name !== link.name)
+    links.value = (links.value ?? []).filter((each) => each.name !== link.name)
   } else {
     if (link.encrypted) {
       if (!(await requestUnlock())) return

@@ -109,7 +109,7 @@ export async function uploadToAlbum(files: File[], album: string) {
   try {
     await addToAlbum(album, all, true)
   } catch {
-    toast.error(__('Uploaded to your photos, but could not add to the album. Add them from Add photos.'))
+    toast.error(__('Saved to your photos, but not added to the album. Add them again.'))
     return 0
   }
   notifyUploaded(true, all)
@@ -258,7 +258,7 @@ async function run() {
 function plainError(error?: string) {
   if (!error) return __('Upload failed. Try again.')
   if (/could not be decoded|Invalid media/i.test(error)) return __('This file is damaged and cannot be read.')
-  if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __('No connection. Try again.')
+  if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __("You're offline. Try again.")
   return error
 }
 

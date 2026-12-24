@@ -2,13 +2,14 @@
   <PhotosHeader hide-upload>
     <template #title>
       <router-link
+        v-if="known"
         :to="{ name: library ? 'photos-sharing' : 'photos-folders' }"
         class="text-lg font-semibold text-ink-gray-5 hover:text-ink-gray-8"
         :class="{ 'max-sm:hidden': library }"
       >
         {{ library ? __('Sharing') : __('Folders') }}
       </router-link>
-      <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4" :class="{ 'max-sm:hidden': library }" />
+      <LucideChevronRight v-if="known" class="size-4 shrink-0 text-ink-gray-4" :class="{ 'max-sm:hidden': library }" />
       <h1 class="truncate text-lg font-semibold text-ink-gray-9">{{ heading }}</h1>
       <span v-if="folder && !library" class="hidden truncate text-sm text-ink-gray-5 sm:inline">{{
         folder.owner_name
@@ -21,15 +22,13 @@
       </Button>
     </template>
   </PhotosHeader>
-  <div v-if="library" class="flex items-center justify-between gap-3 px-4 pt-3 sm:px-5">
-    <div class="min-w-0 text-base text-ink-gray-5">
-      {{ __('{0} shares this library with you.', [library.owner_name]) }}
-    </div>
-    <label class="flex shrink-0 items-center gap-2 text-base text-ink-gray-8">
-      {{ __('Show in my timeline') }}
-      <Switch :model-value="library.in_timeline" :disabled="saving" @update:model-value="setInTimeline" />
-    </label>
-  </div>
+  <label
+    v-if="library"
+    class="flex items-center justify-between gap-3 px-4 pt-3 text-base text-ink-gray-8 sm:justify-end sm:gap-2 sm:px-5"
+  >
+    {{ __('Show in my timeline') }}
+    <Switch :model-value="library.in_timeline" :disabled="saving" @update:model-value="setInTimeline" />
+  </label>
   <PhotoGrid
     :handle="handle"
     :empty-icon="LucideFolder"
@@ -73,7 +72,7 @@ import { type Folder, getFolders, leaveLibrary, showLibraryInTimeline } from '..
 import { errorText } from '../resources/drive'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
-import { loadAlbums, sharedLibraries } from '../data/albums'
+import { albumsStatus, loadAlbums, sharedLibraries } from '../data/albums'
 import { createFeed } from '../data/feed'
 import { notifyUploaded } from '../data/uploads'
 
@@ -87,10 +86,13 @@ getFolders()
   .catch(() => (titleFailed.value = true))
 const folder = computed(() => folders.value.find((row) => row.name === props.folder))
 const library = computed(() => sharedLibraries.value.find((row) => row.name === props.folder))
+const known = computed(() => albumsStatus.value !== 'loading')
 const heading = computed(() =>
-  library.value
-    ? __("{0}'s library", [library.value.owner_name])
-    : folder.value?.title || (titleFailed.value ? __('Folder') : ''),
+  !known.value
+    ? ''
+    : library.value
+      ? __("{0}'s library", [library.value.owner_name])
+      : folder.value?.title || (titleFailed.value ? __('Folder') : ''),
 )
 loadAlbums().catch(() => {})
 

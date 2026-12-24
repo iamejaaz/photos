@@ -1,8 +1,5 @@
 <template>
   <PhotosHeader :title="__('Folders')" hide-upload />
-  <p class="px-3 pt-4 text-base text-ink-gray-6 sm:px-5">
-    {{ __('Drive folders that have photos or videos, including folders people shared with you.') }}
-  </p>
   <LoadFailed v-if="status === 'failed'" :retrying="retrying" @retry="load" />
   <div v-else-if="status === 'loading'" class="flex justify-center py-16">
     <LoadingIndicator class="size-5" />

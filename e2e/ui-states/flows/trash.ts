@@ -38,7 +38,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { LOADS: "populated", FAILS: "failed" },
 		},
 		failed: {
-			meta: { description: "The trash request failed: “Couldn't load this” with a hint to check the connection and a Try again button." },
+			meta: { description: "The trash request failed: “Could not load this” with a hint to check the connection and a Try again button." },
 			on: { RETRY: "populated" },
 		},
 		populated: {
@@ -155,7 +155,7 @@ export const trash = defineFlow<Event>({
 		},
 		async FAILS(scene) {
 			await holds.get(scene)?.abort();
-			await expect(scene.page.getByText("Couldn't load this")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load this")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async RETRY(scene) {

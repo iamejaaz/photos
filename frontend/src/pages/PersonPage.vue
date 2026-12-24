@@ -3,16 +3,16 @@
     <template #title>
       <router-link
         :to="{ name: 'photos-people' }"
-        class="text-lg font-semibold text-ink-gray-5 hover:text-ink-gray-8"
+        class="text-lg font-semibold text-ink-gray-5 hover:text-ink-gray-8 max-sm:hidden"
       >
         {{ __('People') }}
       </router-link>
-      <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4" />
+      <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4 max-sm:hidden" />
       <FaceAvatar :face="info?.cover_face" class="size-7 shrink-0" />
       <form v-if="editing" ref="nameForm" @submit.prevent="saveName">
         <TextInput
           v-model="nameDraft"
-          class="w-56"
+          class="w-56 max-sm:w-40"
           :placeholder="__('Add a name')"
           autofocus
           @blur="saveName"
@@ -105,7 +105,7 @@
     <template #actions>
       <div class="flex justify-end">
         <Button variant="solid" :disabled="!mergePicks.size" :loading="mergeBusy" @click="merge">
-          {{ __('Merge {0}', [mergePicks.size]) }}
+          {{ mergePicks.size ? __('Merge {0}', [mergePicks.size]) : __('Merge') }}
         </Button>
       </div>
     </template>
@@ -122,9 +122,7 @@
         <FaceAvatar :face="duplicate?.cover_face" class="size-20" />
       </div>
       <p class="text-base text-ink-gray-7">
-        {{
-          __('You already have someone named {0}. Are these the same person?', [duplicate?.person_name ?? ''])
-        }}
+        {{ __('You already have someone named {0}.', [duplicate?.person_name ?? '']) }}
       </p>
     </div>
     <template #actions>

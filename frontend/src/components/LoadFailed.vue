@@ -3,7 +3,7 @@
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideCloudOff class="size-6 text-ink-gray-6" />
     </div>
-    <div class="text-lg font-medium text-ink-gray-8">{{ title || __("Couldn't load this") }}</div>
+    <div class="text-lg font-medium text-ink-gray-8">{{ title || __("Could not load this") }}</div>
     <div class="max-w-sm text-base text-ink-gray-5">{{ __('Check your connection and try again.') }}</div>
     <Button variant="subtle" size="md" :loading="retrying" @click="emit('retry')">{{ __('Try again') }}</Button>
   </div>

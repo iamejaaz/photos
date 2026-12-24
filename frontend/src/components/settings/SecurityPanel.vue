@@ -13,9 +13,9 @@
     </p>
     <div v-if="unlocked" class="flex flex-col items-start gap-3 py-4 text-p-base">
       <Button v-if="canAdd" :disabled="busy" @click="addPasskey">{{ __('Create a passkey') }}</Button>
-      <p>{{ __('Link another signed-in device without sharing your recovery code.') }}</p>
+      <p>{{ __('Link another logged-in device without sharing your recovery code.') }}</p>
       <Button :disabled="busy" @click="show('link')">{{ __('Link a device') }}</Button>
-      <Button v-if="!changing" :disabled="busy" @click="changing = true">
+      <Button v-if="!changing" :class="{ invisible: hasPassword === null }" :disabled="busy" @click="changing = true">
         {{ hasPassword ? __('Change Photos password') : __('Set a Photos password') }}
       </Button>
       <form v-else class="flex w-full max-w-sm flex-col gap-2" @submit.prevent="changePhotosPassword">
@@ -28,14 +28,14 @@
           <Button type="button" :disabled="busy" @click="cancelChange">{{ __('Cancel') }}</Button>
         </div>
       </form>
-      <p v-if="!saved">{{ __('Keep a recovery code somewhere safe. If you lose all your devices, Photos cannot restore your encrypted files without it.') }}</p>
-      <Button :disabled="busy" @click="show('recovery')">{{ __('Show recovery code') }}</Button>
+      <p v-if="!saved && (!code || code.startsWith('link-'))">{{ __('Keep a recovery code somewhere safe. If you lose all your devices, Photos cannot restore your encrypted files without it.') }}</p>
+      <Button v-if="!code || code.startsWith('link-')" :disabled="busy" @click="show('recovery')">{{ __('Show recovery code') }}</Button>
       <template v-if="code">
-        <p>{{ code.startsWith('link-') ? __('Use once within five minutes. Only enter this on your own device.') : __('Save privately. Anyone with this code can unlock your library.') }}</p>
+        <p>{{ code.startsWith('link-') ? __('Type this on your other device within five minutes.') : __('Anyone with this code can open your photos.') }}</p>
         <code class="select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
         <Button v-if="code.startsWith('link-')" @click="copy">{{ __('Copy code') }}</Button>
         <template v-if="!code.startsWith('link-')">
-          <Button @click="save">{{ native ? __('Save privately…') : __('Download recovery code') }}</Button>
+          <Button @click="save">{{ native ? __('Save recovery code') : __('Download recovery code') }}</Button>
           <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
         </template>
         <Button @click="hide">{{ __('Hide') }}</Button>
@@ -146,7 +146,7 @@ async function show(kind: 'link' | 'recovery') {
     }
     if (attempt !== epoch || key !== currentKey()) return
     code.value = text
-    timer = setTimeout(hide, 60000)
+    timer = setTimeout(hide, kind === 'link' ? 300000 : 60000)
   } catch {
     toast.error(kind === 'link' ? __('Could not link this device.') : __('Cannot display this code. For older accounts, use your original code or link another device.'))
   } finally {
@@ -187,7 +187,7 @@ async function addPasskey() {
 }
 
 const changing = ref(false)
-const hasPassword = ref(true)
+const hasPassword = ref<boolean | null>(null)
 const newPassword = ref('')
 const newPasswordAgain = ref('')
 const passwordError = ref('')
@@ -281,19 +281,21 @@ watch(unlocked, async (open) => {
     if (!unlocked.value || envelope !== activeEnvelope()) return
     scope = bound
     saved.value = !!localStorage.getItem('photos.recoverySaved:' + bound)
+    if (native) {
+      const status = await trustStatus(scope)
+      enabled.value = status.saved && status.biometric
+      available.value = status.available && status.saved
+    }
     if (supportsPasskeys()) {
       const account = await vaultStatus()
       if (scope !== bound) return
       canAdd.value = account.envelope === envelope && !usedPasskey(user)
       hasPassword.value = Boolean(account.password)
     } else hasPassword.value = Boolean((await vaultStatus()).password)
-    if (!native) return
-    const status = await trustStatus(scope)
-    enabled.value = status.saved && status.biometric
-    available.value = status.available && status.saved
   } catch {
     toast.error(__('Could not check unlock settings.'))
   } finally {
+    if (hasPassword.value === null) hasPassword.value = true
     busy.value = false
   }
 }, { immediate: true })

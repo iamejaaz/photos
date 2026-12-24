@@ -42,31 +42,15 @@
             <SettingsRow :title="__('Only on Wi-Fi')" :description="__('Saves mobile data.')">
               <Switch :model-value="status.wifiOnly" @update:model-value="set({ wifiOnly: !!$event })" />
             </SettingsRow>
-            <SettingsRow :title="__('Include videos')" :description="__('This phone encrypts new backups. Counts can include older, unencrypted files.')">
+            <SettingsRow :title="__('Include videos')">
               <Switch :model-value="status.includeVideos" @update:model-value="set({ includeVideos: !!$event })" />
             </SettingsRow>
           </div>
           <Progress v-if="status.running && status.total" :value="percent" size="lg" hint />
-          <div v-if="waiting" class="text-p-base text-ink-gray-6">
-            {{
-              waiting === 'wifi'
-                ? __(
-                    'You are on mobile data and Only on Wi-Fi is on. Backup starts when you join Wi-Fi, or back up now over mobile data.',
-                  )
-                : __('No internet connection. Backup starts again when you are back online.')
-            }}
-          </div>
           <ErrorMessage
-            v-else-if="status.lastError && !status.running"
+            v-if="!waiting && status.lastError && !status.running"
             :message="errorText(status.lastError)"
           />
-          <div v-if="finished" class="text-base text-ink-gray-8">
-            {{
-              status.backedUp === 1
-                ? __('The 1 item on this phone is backed up.')
-                : __('{0} photos backed up.', [status.backedUp])
-            }}
-          </div>
           <div class="flex flex-wrap gap-2">
             <Button v-if="upToDate" variant="solid" @click="seePhotos">{{ __('See your photos') }}</Button>
             <Button
@@ -160,14 +144,13 @@ const summary = computed(() => {
   if (value.running)
     return value.total ? __('Backing up {0} of {1}', [value.done, value.total]) : __('Starting…')
   const left = value.total - value.done
-  if (waiting.value === 'internet') return __('Waiting for an internet connection')
+  if (waiting.value === 'internet') return __("You're offline")
   if (waiting.value === 'wifi')
     return left > 0 ? __('{0} items waiting for Wi-Fi', [left]) : __('Waiting for Wi-Fi')
   if (left > 0) return __('{0} items waiting', [left])
   if (!value.lastRun) return __('Starting…')
   const checked = dayjs(value.lastRun).format('h:mm\u00a0A')
-  if (finished.value) return __('Up to date, checked at {0}', [checked])
-  if (upToDate.value) return __('Selected photos backed up, checked at {0}', [checked])
+  if (upToDate.value && !finished.value) return __('Some photos backed up, checked at {0}', [checked])
   if (value.backedUp === 1) return __('1 item backed up, checked at {0}', [checked])
   if (value.backedUp) return __('{0} items backed up, checked at {1}', [value.backedUp, checked])
   return __('Up to date, checked at {0}', [checked])

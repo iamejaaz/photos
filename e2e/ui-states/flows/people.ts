@@ -37,7 +37,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { LOADS: "populated", FAILS: "failed" },
 		},
 		failed: {
-			meta: { description: "The people request failed: Couldn't load people, a line to check the connection, and Try again." },
+			meta: { description: "The people request failed: Could not load people, a line to check the connection, and Try again." },
 		},
 		populated: {
 			meta: { description: "Everyone found in the library, biggest first; people without a name read Add a name." },
@@ -55,7 +55,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 		mergeSuggestion: {
 			meta: {
 				description:
-					"Two people that look alike: the Same or different? card above the grid. The pair here is shaped in the test, since the library has none today.",
+					"Two people that look alike: the Same person? card above the grid. The pair here is shaped in the test, since the library has none today.",
 			},
 		},
 		empty: {
@@ -173,7 +173,7 @@ export const people = defineFlow<Event>({
 			const failed = scene.page.waitForResponse((response) => PEOPLE.test(response.url()) && response.status() >= 500);
 			await holds.get(scene)?.abort();
 			await failed;
-			await expect(scene.page.getByText("Couldn't load people")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load people")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 			await expect(personLink(scene)).toHaveCount(0);
 		},
@@ -202,7 +202,7 @@ export const people = defineFlow<Event>({
 				}),
 			);
 			await scene.page.reload();
-			await expect(scene.page.getByText("Same or different?")).toBeVisible();
+			await expect(scene.page.getByText("Same person?")).toBeVisible();
 		},
 		async OPEN_EMPTY_LIBRARY(scene) {
 			await scene.signInAs("fresh");
@@ -252,7 +252,7 @@ export const people = defineFlow<Event>({
 		async PICK_SAME_PERSON(scene) {
 			await scene.page.getByRole("menuitem", { name: "Same person as…" }).tap();
 			const dialog = scene.page.getByRole("dialog");
-			await expect(dialog.getByRole("button", { name: "Merge 0" })).toBeVisible();
+			await expect(dialog.getByRole("button", { name: "Merge", exact: true })).toBeVisible();
 			await expect(dialog.locator("img").first()).toBeVisible();
 		},
 		async PICK_COVER(scene) {

@@ -3,9 +3,13 @@
     :title="__('Import from Google Photos')"
     :description="enrolled === false ? __('Bring your photos, videos, albums and favourites over from Google Photos.') : undefined"
   />
-  <SettingsBody v-if="enrolled !== false">
+  <SettingsBody v-if="enrolled === null">
+    <div v-if="checking" class="flex justify-center py-8"><LoadingIndicator class="size-5 text-ink-gray-5" /></div>
+    <LoadFailed v-else :retrying="checking" @retry="check" />
+  </SettingsBody>
+  <SettingsBody v-else-if="enrolled">
     <p class="text-p-base text-ink-gray-7">
-      {{ __('Server imports require unencrypted originals. Download your photos and upload them from this device instead.') }}
+      {{ __('Import does not work with encrypted photos. Download your photos from Google and upload them from this device.') }}
     </p>
   </SettingsBody>
   <SettingsBody v-else>
@@ -16,7 +20,7 @@
         {{ __('Uploading {0} of {1}', [Math.min(takeout.uploaded + 1, takeout.parts), takeout.parts]) }}
       </div>
       <Progress :value="percent(takeout.bytes, takeout.totalBytes)" size="sm" />
-      <div class="text-sm text-ink-gray-5">{{ __('Keep this tab open until the upload finishes.') }}</div>
+      <div class="text-sm text-ink-gray-5">{{ native ? __('Keep Photos open until the upload finishes.') : __('Keep this tab open until the upload finishes.') }}</div>
     </div>
 
     <div v-else-if="loading" class="flex justify-center py-8">
@@ -118,25 +122,17 @@
     </div>
 
     <div v-else class="flex flex-col gap-4 pt-2">
-      <ol class="flex list-decimal flex-col gap-2 pl-5 text-base text-ink-gray-7">
-        <li>
-          {{ __('Open') }}
-          <a
-            href="https://takeout.google.com"
-            target="_blank"
-            rel="noopener"
-            class="text-ink-gray-9 underline"
-            >Google Takeout</a
-          >
-          {{ __('and select only Google Photos.') }}
-        </li>
-        <li>{{ __('Export as .zip files and download every part.') }}</li>
-        <li>
-          {{
-            __('Pick all the parts here at once. You choose what to bring in before anything is imported.')
-          }}
-        </li>
-      </ol>
+      <p class="text-base text-ink-gray-7">
+        {{ __('Open') }}
+        <a
+          href="https://takeout.google.com"
+          target="_blank"
+          rel="noopener"
+          class="text-ink-gray-9 underline"
+          >Google Takeout</a
+        >
+        {{ __('and export only Google Photos as zip files. Then choose all the parts here.') }}
+      </p>
       <ErrorMessage v-if="takeout.error" :message="takeout.error" />
       <div>
         <Button variant="subtle" @click="pick">
@@ -169,7 +165,7 @@ import type { ImportOptions } from '../../resources/takeout'
 import GooglePicker from './GooglePicker.vue'
 import LoadFailed from '../LoadFailed.vue'
 import { discardImport, loadImport, runImport, startTakeout, takeout } from '../../data/imports'
-import { enrolled } from '../../vault/session'
+import { checkEnrollment, enrolled } from '../../vault/session'
 import { chooseFiles } from '../../data/uploads'
 
 const job = computed(() => takeout.job)
@@ -182,6 +178,15 @@ const options = reactive<ImportOptions>({
   favourites: true,
 })
 const starting = ref(false)
+const native = Boolean(import.meta.env.VITE_NATIVE)
+
+const checking = ref(false)
+async function check() {
+  checking.value = true
+  await checkEnrollment()
+  checking.value = false
+}
+if (enrolled.value === null) check()
 
 const loading = ref(false)
 const loadFailed = ref(false)

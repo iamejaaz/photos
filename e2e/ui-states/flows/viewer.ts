@@ -51,7 +51,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { DETAILS_FAIL: "infoFailed" },
 		},
 		infoFailed: {
-			meta: { description: "The details request failed: the sheet shows “Couldn't load details” with a Try again button instead of a spinner." },
+			meta: { description: "The details request failed: the sheet shows “Could not load details” with a Try again button instead of a spinner." },
 		},
 		moreMenu: {
 			meta: { description: "The more menu: Slideshow, Download, Add to album, Edit and Archive." },
@@ -170,7 +170,7 @@ export const viewer = defineFlow<Event>({
 		},
 		async DETAILS_FAIL(scene) {
 			await holds.get(scene)?.abort();
-			await expect(infoSheet(scene).getByText("Couldn't load details")).toBeVisible({ timeout: 30_000 });
+			await expect(infoSheet(scene).getByText("Could not load details")).toBeVisible({ timeout: 30_000 });
 			await expect(infoSheet(scene).getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async OPEN_MORE(scene) {
