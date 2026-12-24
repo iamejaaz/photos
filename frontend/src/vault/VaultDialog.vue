@@ -7,7 +7,7 @@
         <Button variant="solid" size="md" @click="load">{{ __('Try again') }}</Button>
       </template>
       <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
-        <p class="text-base text-ink-gray-6">{{ hint }}</p>
+        <p v-if="hint" class="text-base text-ink-gray-6">{{ hint }}</p>
         <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
           <template v-if="approval.state === 'number'">
             <template v-if="approval.numbers.length > 1">
@@ -24,8 +24,7 @@
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
-            <p>{{ __('Open Photos on a device where you are already logged in. It will ask you to allow this one.') }}</p>
-            <p v-if="approval.devices.length" class="text-ink-gray-5">{{ lastOpen }}</p>
+            <p>{{ askOn }}</p>
           </template>
           <template v-else>
             <p>{{ approval.state === 'denied' ? __('The request was denied on your other device.') : __('The request timed out.') }}</p>
@@ -144,16 +143,9 @@ const title = computed(() =>
 const hint = computed(() => {
   if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
-  if (noPassword.value)
-    return !approving.value
-      ? __('This device needs a code from a device where you are already logged in.')
-      : offerPasskey.value
-        ? __('Approve this device from another one, or use your passkey.')
-        : __('Approve this device from one where you are already logged in.')
-  if (!creating.value)
-    return approving.value
-      ? __('Allow this device from another one, or type your Photos password.')
-      : __('Enter your Photos password to see your photos on this device.')
+  if (approving.value) return ''
+  if (noPassword.value) return __('This device needs a code from a device where you are already logged in.')
+  if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
   if (!showField.value) return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. A passkey unlocks them with your fingerprint or face.')
   return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })
