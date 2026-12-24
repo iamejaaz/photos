@@ -43,10 +43,15 @@
                 <LucideShare2 class="size-5" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && canEdit" :text="isVideo(photo) ? __('Trim') : __('Edit')">
+            <Tooltip
+              v-if="inDrive && (canEdit || trimBlocked)"
+              :text="trimBlocked ? TRIM_NOTE : isVideo(photo) ? __('Trim') : __('Edit')"
+            >
               <button
                 class="flex lightbox-button max-sm:hidden"
-                @click="editing = true"
+                :class="{ 'opacity-50': trimBlocked }"
+                :aria-disabled="trimBlocked"
+                @click="edit"
                 :aria-label="isVideo(photo) ? __('Trim') : __('Edit')"
               >
                 <LucideSlidersHorizontal class="size-5" />
@@ -282,7 +287,13 @@
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive && canEdit" class="viewer-action" @click="editing = true">
+          <button
+            v-if="inDrive && (canEdit || trimBlocked)"
+            class="viewer-action"
+            :class="{ 'opacity-50': trimBlocked }"
+            :aria-disabled="trimBlocked"
+            @click="edit"
+          >
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>
@@ -649,6 +660,16 @@ const canEdit = computed(() => {
   if (current.encrypted) return !isVideo(current) && unlocked.value && current.download !== 0
   return !isVideo(current) || enrolled.value === false
 })
+const TRIM_NOTE = __('Trim is not available when encryption is on')
+const trimBlocked = computed(() => {
+  const current = photo.value
+  if (!current?.write || current.download === 0 || !isVideo(current)) return false
+  return Boolean(current.encrypted || enrolled.value)
+})
+function edit() {
+  if (trimBlocked.value) toast.info(TRIM_NOTE)
+  else editing.value = true
+}
 const loaded = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
