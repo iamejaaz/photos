@@ -49,6 +49,10 @@ def backfill(album, people):
         pluck="file",
         distinct=True,
     )
+    return add_active(album, files)
+
+
+def add_active(album, files):
     active = frappe.get_all(
         "Drive Node", filters={"name": ["in", files or [""]], "state": "Active"}, pluck="name"
     )
@@ -56,9 +60,18 @@ def backfill(album, people):
 
 
 def replace_person(source, target):
-    for album in albums_for(source):
+    from_source, from_target = albums_for(source), albums_for(target)
+    faces = frappe.db.get_values(
+        "Photo Face", {"person": ["in", [source, target]]}, ["person", "file"], for_update=True
+    )
+    source_files = {file for person, file in faces if person == source}
+    target_files = {file for person, file in faces if person == target}
+    for album in from_source:
         people = json.loads(frappe.db.get_value(ALBUM, album, "auto_people", for_update=True) or "[]")
         people = list(dict.fromkeys(target if person == source else person for person in people))
         frappe.db.set_value(ALBUM, album, "auto_people", json.dumps(people), update_modified=False)
-    for album in albums_for(target):
-        backfill(album, [target])
+        if album not in from_target:
+            add_active(album, list(target_files - source_files))
+    for album in from_target:
+        if album not in from_source:
+            add_active(album, list(source_files - target_files))
