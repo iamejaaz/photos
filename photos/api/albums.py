@@ -125,7 +125,7 @@ def _has_public_link(album):
 
 @frappe.whitelist(allow_guest=True)
 def album_gate(album: str):
-    doc = frappe.db.get_value(ALBUM, album, ["title", "owner", "link_expires_on"], as_dict=True)
+    doc = frappe.db.get_value(ALBUM, album, ["title", "owner", "link_expires_on", "encrypted"], as_dict=True)
     if not doc:
         return {"missing": True, "expired": False, "locked": False}
     if not _has_public_link(album):
@@ -135,7 +135,10 @@ def album_gate(album: str):
     locked = not expired and bool(password) and not _unlocked(album, password)
     gate = {"expired": expired, "locked": locked}
     if locked:
-        gate |= {"title": doc.title, "owner_name": frappe.db.get_value("User", doc.owner, "full_name")}
+        gate |= {
+            "title": "" if doc.encrypted else doc.title,
+            "owner_name": frappe.db.get_value("User", doc.owner, "full_name"),
+        }
     return gate
 
 
@@ -513,7 +516,8 @@ def link_preview(path):
         cover = doc.cover if doc.cover in items else (items[0] if items else None)
     count = _("1 item") if len(items) == 1 else _("{0} items").format(len(items))
     owner = frappe.db.get_value("User", doc.owner, "full_name")
-    preview = {"title": doc.title, "description": _("{0} shared by {1}").format(count, owner)}
+    title = _("Photo album") if doc.encrypted else doc.title
+    preview = {"title": title, "description": _("{0} shared by {1}").format(count, owner)}
     if cover:
         preview["image"] = get_url(
             f"/api/method/photos.api.media.thumbnail?entity_name={cover}&album={album}&large=1"
