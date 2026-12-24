@@ -388,8 +388,12 @@ watch(unlocked, async (open) => {
     if (scope !== bound) return
     canAdd.value = supportsPasskeys() && account.envelope === envelope && !usedPasskey(user)
     hasPassword.value = Boolean(account.password)
-    unsaved.value = account.recovery_saved === false
     if (account.recovery_saved) saved.value = true
+    else if (account.recovery_saved === false) {
+      if (saved.value) void vaultCall('saved_recovery').catch(() => {})
+      const shows = await recoveryCode(currentKey(), envelope).then(() => true, () => false)
+      if (scope === bound) unsaved.value = shows
+    }
   } catch {
     toast.error(__('Could not check unlock settings.'))
   } finally {
