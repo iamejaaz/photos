@@ -496,7 +496,7 @@ def guard_upload():
     if not request:
         return
     path = request.path.rstrip("/")
-    method = path.partition("/method/")[2] or frappe.form_dict.get("cmd")
+    method = frappe.form_dict.get("cmd") or path.partition("/method/")[2]
     if not isinstance(method, str):
         method = ""
     if method in PLAINTEXT_METHODS and enrolled(frappe.session.user):

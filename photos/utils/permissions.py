@@ -41,12 +41,12 @@ def can_access(entity, ptype, user=None):
         return drive.can(_node(entity), drive.READ) and (role == drive.READ or drive.can(_node(entity), role))
 
 
-PRIVATE_PATHS = ("/api/method/photos.", "/api/v2/method/photos.", "/photos")
-
-
 def block_impersonation():
     request = getattr(frappe.local, "request", None)
-    if not request or not request.path.startswith(PRIVATE_PATHS):
+    if not request:
+        return
+    methods = (request.path.partition("/method/")[2], str(frappe.form_dict.get("cmd") or ""))
+    if not request.path.startswith("/photos") and not any(method.startswith("photos.") for method in methods):
         return
     if impersonating():
         frappe.throw(_("Photos are private. Stop impersonating to see them."), frappe.PermissionError)
