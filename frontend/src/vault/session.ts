@@ -24,6 +24,7 @@ export async function checkEnrollment() {
 
 export const visible = ref(false)
 export const unlocked = ref(false)
+export const settling = ref(false)
 export const backupFailed = ref(false)
 let active: { user: string; site: string; key: VaultKey; envelope: string } | null = null
 let waiting: ((ok: boolean) => void)[] = []

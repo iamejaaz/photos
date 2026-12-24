@@ -127,7 +127,7 @@ import LucideCompass from '~icons/lucide/compass'
 import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
-import { enrolled, unlocked, visible as vaultVisible } from '../vault/session'
+import { enrolled, settling, unlocked, visible as vaultVisible } from '../vault/session'
 import { warmLocalGroups } from '../resources/photos'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const ApproveDevice = defineAsyncComponent(() => import('../vault/ApproveDevice.vue'))
@@ -202,7 +202,7 @@ const publicLink = computed(() => route.name === 'photos-album' && /^#key=[A-Za-
 if (loggedIn.value) {
   // A recipient can open a keyed album independently of their personal vault.
   watch(publicLink, (shared) => {
-    if (!shared && !unlocked.value) vaultVisible.value = true
+    if (!shared && !unlocked.value) settling.value = vaultVisible.value = true
   }, { immediate: true })
   subscribe('photos-import-update', async (data: { name: string }) => {
     const job = await loadImport(data.name)

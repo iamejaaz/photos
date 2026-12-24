@@ -171,7 +171,7 @@
       :retrying="handle.feed.loading"
       @retry="handle.reload()"
     />
-    <div v-else-if="handle.feed.loading" class="flex justify-center py-8">
+    <div v-else-if="handle.feed.loading || settling" class="flex justify-center py-8">
       <LoadingIndicator class="size-5 text-ink-gray-5" />
     </div>
     <div v-else-if="handle.feed.error" class="flex items-center justify-center gap-3 py-6">
@@ -220,7 +220,7 @@ import { type Photo, isVideo } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import SelectCheck from './SelectCheck.vue'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, requestUnlock, unlocked } from '../vault/session'
+import { enrolled, requestUnlock, settling, unlocked } from '../vault/session'
 import { UNREAD, dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
@@ -229,7 +229,7 @@ import { changeZoom, zoom } from '../data/prefs'
 import { lightbox, openLightbox } from '../data/viewer'
 import { selection } from '../data/selection'
 
-const locked = computed(() => enrolled.value === true && !unlocked.value)
+const locked = computed(() => enrolled.value === true && !unlocked.value && !settling.value)
 const props = defineProps<{
   handle: FeedHandle
   emptyTitle: string

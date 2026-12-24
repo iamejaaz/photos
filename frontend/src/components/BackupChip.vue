@@ -13,7 +13,7 @@
   </button>
   <button
     v-else
-    class="flex items-center gap-2 rounded-full bg-surface-gray-2 px-3.5 py-2 text-base font-medium text-ink-gray-8"
+    class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-surface-gray-2 px-3.5 py-2 text-base font-medium text-ink-gray-8"
     @click="openSettings('backup')"
   >
     <component :is="icon" class="size-4" />
@@ -36,7 +36,7 @@ const props = defineProps<{ status: BackupStatus }>()
 const label = computed(() => backupLabel(props.status))
 const icon = computed(() => {
   const value = props.status
-  if (value.running) return LucideCloudUpload
+  if (value.running && value.done < value.total) return LucideCloudUpload
   if (waitingFor(value)) return LucideWifiOff
   if (value.enabled && (value.done < value.total || value.lastError || value.permission === 'partial')) return LucideCloudAlert
   return LucideCloudOff

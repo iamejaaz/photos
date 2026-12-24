@@ -1,5 +1,5 @@
 <template>
-  <Dialog :open="true" :title="title" icon="lucide-lock" size="sm" @update:open="(value) => !value && closeVault()">
+  <Dialog :open="!(loading && first)" :title="title" icon="lucide-lock" size="sm" @update:open="(value) => !value && closeVault()">
     <div v-if="!unlocked" class="vault flex flex-col gap-3" @keydown="(event) => event.key !== 'Escape' && event.stopPropagation()">
       <div v-if="loading" class="flex justify-center py-6"><LoadingIndicator class="size-5 text-ink-gray-5" /></div>
       <template v-else-if="!account">
@@ -7,7 +7,7 @@
         <Button variant="solid" size="md" @click="load">{{ __('Try again') }}</Button>
       </template>
       <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
-        <p class="text-base text-ink-gray-6">{{ hint }}</p>
+        <p v-if="hint" class="text-base text-ink-gray-6">{{ hint }}</p>
         <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
           <template v-if="approval.state === 'number'">
             <template v-if="approval.numbers.length > 1">
@@ -24,8 +24,7 @@
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
-            <p>{{ __('Open Photos on a device where you are already logged in. It will ask you to allow this one.') }}</p>
-            <p v-if="approval.devices.length" class="text-ink-gray-5">{{ lastOpen }}</p>
+            <p>{{ askOn }}</p>
           </template>
           <template v-else>
             <p>{{ approval.state === 'denied' ? __('The request was denied on your other device.') : __('The request timed out.') }}</p>
@@ -90,13 +89,13 @@ import { useBackClose } from '../composables/useBackClose'
 import { openSettings } from '../data/dialogs'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
-import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, unlocked } from './session'
+import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
 import { remember, restore, trustScope, trustStatus } from './trust'
-import { lastActive, requestApproval, type Device } from './approval'
+import { requestApproval, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
@@ -114,18 +113,17 @@ const canPasskey = supportsPasskeys()
 const busy = ref(false)
 const error = ref('')
 const loading = ref(true)
+const first = ref(true)
 const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
 const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: { name: string; number: number }[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
-const lastOpen = computed(() => {
-  const [device] = approval.value.devices
-  return device.ago < 600
-    ? __('You are logged in on {0}.', [device.name])
-    : __('Your photos were last open on {0}, {1}.', [device.name, lastActive(device.ago)])
-})
+const askOn = computed(() =>
+  approval.value.devices.length === 1
+    ? __('Open Photos on {0} and tap Allow.', [approval.value.devices[0].name])
+    : __('Open Photos on a device where you are already logged in and tap Allow.'))
 const showField = computed(() =>
   creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
@@ -145,16 +143,9 @@ const title = computed(() =>
 const hint = computed(() => {
   if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
-  if (noPassword.value)
-    return !approving.value
-      ? __('This device needs a code from a device where you are already logged in.')
-      : offerPasskey.value
-        ? __('Approve this device from another one, or use your passkey.')
-        : __('Approve this device from one where you are already logged in.')
-  if (!creating.value)
-    return approving.value
-      ? __('Allow this device from another one, or type your Photos password.')
-      : __('Enter your Photos password to see your photos on this device.')
+  if (approving.value) return ''
+  if (noPassword.value) return __('This device needs a code from a device where you are already logged in.')
+  if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
   if (!showField.value) return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. A passkey unlocks them with your fingerprint or face.')
   return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })
@@ -188,7 +179,7 @@ async function load() {
     account.value = undefined
     error.value = __('Check your connection and try again.')
   } finally {
-    loading.value = false
+    loading.value = first.value = settling.value = false
   }
 }
 
@@ -370,6 +361,7 @@ useBackClose(() => true, closeVault)
 onMounted(load)
 onBeforeUnmount(() => {
   disposed = true
+  settling.value = false
   recovered?.fill(0)
 })
 </script>
