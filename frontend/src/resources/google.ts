@@ -9,6 +9,8 @@ export interface GoogleStatus {
 }
 export const googleStatus = () => call(`${GOOGLE}.status`) as Promise<GoogleStatus>
 export const connectGoogle = (native = false) => call(`${GOOGLE}.connect`, { native }) as Promise<string>
+export const finishGoogle = (nonce: string, handoff: string) =>
+  call(`${GOOGLE}.finish_connect`, { nonce, handoff }) as Promise<string>
 export const disconnectGoogle = () => call(`${GOOGLE}.disconnect`)
 export const startGooglePicking = () =>
   call(`${GOOGLE}.start_picking`) as Promise<{ id: string; url: string; poll_seconds: number }>

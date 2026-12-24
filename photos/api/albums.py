@@ -12,7 +12,7 @@ from frappe.utils.password import delete_all_passwords_for, get_decrypted_passwo
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import ACTIVE, PAGE_SIZE, Hidden, media_base, media_query
+from photos.api.photos import ACTIVE, GENERAL, PAGE_SIZE, Hidden, media_base, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
@@ -26,7 +26,6 @@ Grant = frappe.qb.DocType(drive.GRANT)
 Favourite = frappe.qb.DocType(drive.FAVOURITE)
 PUBLIC = "$PUBLIC"
 LINK = "$LINK:"
-GENERAL = "$GENERAL"
 SHARING_SEEN = "photos_sharing_seen"
 NODE_FIELDS = (
     Node.name,
@@ -143,12 +142,15 @@ def album_gate(album: str):
 @rate_limit(limit=10, seconds=10 * 60)
 def unlock_album(album: str, password: str):
     failed = frappe.cache.make_key(f"photos-unlock-failed:{album}")
-    if frappe.utils.cint(frappe.safe_decode(frappe.cache.get(failed))) >= UNLOCK_FAILURES:
+    mine = frappe.cache.make_key(f"photos-unlock-failed:{album}:{frappe.local.request_ip}")
+    count = frappe.utils.cint(frappe.safe_decode(frappe.cache.get(failed)))
+    if count >= UNLOCK_FAILURES * 5 or (count >= UNLOCK_FAILURES and frappe.cache.get(mine)):
         frappe.throw("Too many wrong passwords. Try again in a few minutes.", frappe.RateLimitExceededError)
     saved = get_decrypted_password(ALBUM, album, "link_password", raise_exception=False)
     if not saved or not _has_public_link(album) or not hmac.compare_digest(saved, password or ""):
-        if frappe.cache.incr(failed) == 1:
-            frappe.cache.expire(failed, 10 * 60)
+        for key in (failed, mine):
+            if frappe.cache.incr(key) == 1:
+                frappe.cache.expire(key, 10 * 60)
         frappe.throw("That password is not right.", frappe.AuthenticationError)
     frappe.local.cookie_manager.set_cookie(
         f"photos_album_{album}", _token(album, saved), max_age=30 * 24 * 60 * 60, httponly=True
@@ -716,7 +718,8 @@ def delete_album(album: str, trash_photos: bool = False):
 def leave_album(album: str):
     user = frappe.session.user
     node = album_node(album)
-    if user == "Guest" or not node or not frappe.db.exists(drive.GRANT, {"node": node, "principal": user}):
+    grant = {"node": node, "principal": user, "role": [">=", drive.READ]}
+    if user == "Guest" or not node or not frappe.db.exists(drive.GRANT, grant):
         return
     with drive.as_user("Administrator"):
         drive.revoke(node, user)

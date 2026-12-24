@@ -1,7 +1,9 @@
 import frappe
+from frappe.permissions import get_roles
 
 ROLE = "Photos Manager"
 MANAGERS = ("System Manager", ROLE)
+SIGNUP_ROLES = ("Suite User",)
 
 
 def is_manager(user=None):
@@ -10,6 +12,11 @@ def is_manager(user=None):
 
 def only_managers():
     frappe.only_for(list(MANAGERS))
+
+
+def has_extra_roles(user):
+    signup = {*SIGNUP_ROLES, frappe.get_single_value("Portal Settings", "default_role")}
+    return bool(set(get_roles(user, with_standard=False)) - signup)
 
 
 def managers():

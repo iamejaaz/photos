@@ -129,12 +129,22 @@ def unlock_with_key(proof: str):
     frappe.cache.set_value(_key(), 1, expires_in_sec=UNLOCK_SECONDS)
 
 
+def _session():
+    sid = frappe.session.sid
+    if sid != frappe.session.user:
+        return sid
+    if client := frappe.session.data.get("oauth_client"):
+        return f"oauth:{client}"
+    header = frappe.get_request_header("Authorization") if getattr(frappe.local, "request", None) else None
+    return hashlib.sha256(header.encode()).hexdigest() if header else sid
+
+
 def _proof_key():
-    return f"photos-hidden-proof:{frappe.session.user}:{frappe.session.sid}"
+    return f"photos-hidden-proof:{frappe.session.user}:{_session()}"
 
 
 def _code_key():
-    return f"photos-hidden-code:{frappe.session.user}:{frappe.session.sid}"
+    return f"photos-hidden-code:{frappe.session.user}:{_session()}"
 
 
 def _hash(code):
@@ -153,7 +163,7 @@ def hidden_photos(start: int = 0, limit: int | None = None, encrypted: int = 0):
 
 
 def _key():
-    return f"photos-hidden-unlocked:{frappe.session.user}:{frappe.session.sid}"
+    return f"photos-hidden-unlocked:{frappe.session.user}:{_session()}"
 
 
 def _unlocked():

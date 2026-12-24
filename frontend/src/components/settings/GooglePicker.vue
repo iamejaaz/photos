@@ -43,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Progress, toast } from 'frappe-ui'
 
@@ -51,6 +51,7 @@ import {
   type GoogleStatus,
   connectGoogle,
   disconnectGoogle,
+  finishGoogle,
   googlePickingDone,
   googleStatus,
   importGooglePicked,
@@ -83,12 +84,21 @@ const OUTCOMES: Record<string, () => void> = {
 }
 const route = useRoute()
 const router = useRouter()
-const outcome = String(route.query.google ?? '')
-if (OUTCOMES[outcome]) {
-  OUTCOMES[outcome]()
-  const { google, ...query } = route.query
-  router.replace({ query })
-}
+watch(
+  () => String(route.query.google ?? ''),
+  async (value) => {
+    if (value !== 'finish' && !OUTCOMES[value]) return
+    const { google, nonce, handoff, ...query } = route.query
+    router.replace({ query })
+    let outcome = value
+    if (value === 'finish') {
+      outcome = await finishGoogle(String(nonce), String(handoff)).catch(() => 'failed')
+      await refreshStatus()
+    }
+    OUTCOMES[outcome]?.()
+  },
+  { immediate: true },
+)
 
 async function openOutside(url: string) {
   const { photosShell } = await import('../../native/shell')

@@ -33,7 +33,7 @@ const hash = (s: Sodium, label: string, scope: string, ...parts: Uint8Array[]) =
 
 function number(s: Sodium, scope: string, opening: Uint8Array, peer: Uint8Array) {
   const digest = hash(s, 'number', scope, opening, peer)
-  return 10 + (new DataView(digest.buffer, digest.byteOffset).getUint32(0) % 90)
+  return 1000 + (new DataView(digest.buffer, digest.byteOffset).getUint32(0) % 9000)
 }
 
 export function deviceId() {

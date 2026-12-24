@@ -383,7 +383,7 @@ def _own_face(face):
         frappe.throw("Face not found.", frappe.DoesNotExistError)
     if row.person:
         _own(row.person)
-    elif not can_access(row.file, "write"):
+    elif not can_access(row.file, "share"):
         frappe.throw("You can't change this face.", frappe.PermissionError)
     return row.person
 
