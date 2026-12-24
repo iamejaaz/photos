@@ -12,6 +12,7 @@ from frappe.utils import now_datetime
 from photos import drive
 
 JPEG = {".jpg", ".jpeg"}
+ZIP_YEARS = (1980, 1, 1, 0, 0, 0), (2107, 12, 31, 23, 59, 58)
 PROGRESS_SECONDS = 1
 DOWNLOAD_TTL = 60 * 60
 
@@ -133,7 +134,8 @@ def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
                 )
             folder_name = by_album or str(row.taken.year)
             arcname = _unique(f"{folder_name}/{safe_name(row.title, row.name)}", used)
-            info = zipfile.ZipInfo(arcname, date_time=row.taken.timetuple()[:6])
+            first, last = ZIP_YEARS
+            info = zipfile.ZipInfo(arcname, date_time=min(max(row.taken.timetuple()[:6], first), last))
             try:
                 if PurePosixPath(row.title).suffix.lower() in JPEG:
                     archive.writestr(info, with_metadata(drive.read_bytes(row.name, system=True), row))
