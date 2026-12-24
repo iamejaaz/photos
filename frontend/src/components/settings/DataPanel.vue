@@ -1,32 +1,31 @@
 <template>
-  <SettingsHeader :title="__('Your data')" :description="__('Download or delete what you keep in Photos.')" />
+  <SettingsHeader :title="__('Your data')" />
   <SettingsBody>
     <div class="flex flex-col divide-y divide-outline-gray-1 pt-2">
       <SettingsRow v-if="storage" :title="__('Storage')" :description="storage" />
       <SettingsRow
-        :title="__('Download your photos')"
-        :description="enrolled ? __('This export has the photos that are not encrypted. Download encrypted photos from Export in these settings.') : __('Get one zip file with all your photos and videos.')"
+        :title="enrolled ? __('Download unencrypted photos') : __('Download your photos')"
+        :description="enrolled ? __('Encrypted photos are in Export.') : __('One zip file with all your photos and videos.')"
       >
-        <Button @click="startExport(exportLibrary)">{{ __('Export') }}</Button>
+        <Button @click="startExport(exportLibrary)">{{ __('Download') }}</Button>
       </SettingsRow>
       <SettingsRow
         :title="__('Delete unencrypted photos')"
-        :description="
-          __('Deletes your unencrypted library, albums and people. Encrypted files stay in Drive.')
-        "
+        :description="__('Also deletes albums and people. Encrypted photos are kept.')"
       >
         <Button theme="red" :loading="deletingLibrary" @click="confirm = 'library'">
           {{ __('Delete photos') }}
         </Button>
       </SettingsRow>
       <SettingsRow
+        v-if="pending !== undefined"
         :title="__('Delete your account')"
         :description="
-          pending
-            ? __(
-                'Check your email to confirm the account deletion request.',
-              )
-            : __('Request account deletion, including encrypted and unencrypted photos. Check your email to confirm.')
+          pending === 'Pending Approval'
+            ? __('Waiting for approval.')
+            : pending
+              ? __('Check your email to confirm.')
+              : __('Deletes your account and all your photos. We email you a link to confirm.')
         "
       >
         <Button theme="red" :disabled="Boolean(pending)" @click="confirm = 'account'">
@@ -48,7 +47,7 @@
                   'After approval, deletion includes your personal library and its recovery keys. Shared copies and server backups may remain.',
                 )
               : __(
-                  'Your unencrypted photos, videos, albums, people and memories are deleted for good. Encrypted files stay in Drive.',
+                  'Deletes your unencrypted photos, videos, albums, people and memories. Encrypted photos are kept.',
                 )
           }}
         </p>
@@ -98,11 +97,13 @@ import { enrolled } from '../../vault/session'
 const confirm = ref<'library' | 'account' | null>(null)
 const typed = ref('')
 const deletingLibrary = ref(false)
-const pending = ref<string | null>(null)
+const pending = ref<string | null | undefined>(undefined)
 
 const storage = ref('')
 
-accountDeletionStatus().then((status) => (pending.value = status))
+accountDeletionStatus()
+  .then((status) => (pending.value = status))
+  .catch(() => (pending.value = null))
 getStorage()
   .then((usage) => (storage.value = storageText(usage)))
   .catch(() => {})
@@ -127,7 +128,7 @@ async function run() {
     } else {
       await deleteAccount()
       pending.value = 'Pending Verification'
-      toast.success(__('Check your email to confirm'))
+      toast.success(__('Deletion requested'))
     }
   } catch (error) {
     deletingLibrary.value = false

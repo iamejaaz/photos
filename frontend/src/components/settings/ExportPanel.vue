@@ -1,10 +1,14 @@
 <template>
   <SettingsHeader
     :title="__('Export')"
-    :description="!enrolled ? __('A zip of your photos in original quality, in a folder per year.') : native ? '' : __('Zip files of about 1 GB each. Hidden photos are included while Hidden is open.')"
+    :description="enrolled === null ? '' : !enrolled ? __('A zip of your photos in original quality, in a folder per year.') : native ? '' : __('Zip files of about 1 GB each. Hidden photos are included while Hidden is open.')"
   />
   <SettingsBody>
-    <div class="flex flex-col gap-4 pt-2">
+    <div v-if="enrolled === null">
+      <div v-if="checking" class="flex justify-center py-8"><LoadingIndicator class="size-5 text-ink-gray-5" /></div>
+      <LoadFailed v-else :retrying="checking" @retry="check" />
+    </div>
+    <div v-else class="flex flex-col gap-4 pt-2">
       <div v-if="enrolled" class="flex flex-col gap-2">
         <div>
           <Button v-if="!running" variant="solid" :disabled="!unlocked" @click="start">
@@ -21,7 +25,7 @@
       <div>
         <Button :variant="enrolled ? 'subtle' : 'solid'" @click="startExport(exportLibrary)">
           <template #prefix><LucideFileArchive class="size-4" /></template>
-          {{ enrolled ? __('Export unencrypted photos') : __('Export library') }}
+          {{ enrolled ? __('Download unencrypted photos') : __('Download all photos') }}
         </Button>
       </div>
     </div>
@@ -30,13 +34,14 @@
 
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue'
-import { Button, SettingsBody, SettingsHeader, toast } from 'frappe-ui'
+import { Button, LoadingIndicator, SettingsBody, SettingsHeader, toast } from 'frappe-ui'
 import LucideDownload from '~icons/lucide/download'
 import LucideFileArchive from '~icons/lucide/file-archive'
 
+import LoadFailed from '../LoadFailed.vue'
 import { exportLibrary } from '../../resources/export'
 import { startExport } from '../../data/imports'
-import { enrolled, unlocked } from '../../vault/session'
+import { checkEnrollment, enrolled, unlocked } from '../../vault/session'
 import { downloadLibrary } from '../../data/actions'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -44,6 +49,14 @@ const running = ref(false)
 const done = ref(0)
 const total = ref(0)
 let job: AbortController | undefined
+
+const checking = ref(false)
+async function check() {
+  checking.value = true
+  await checkEnrollment()
+  checking.value = false
+}
+if (enrolled.value === null) check()
 
 async function start() {
   job = new AbortController()

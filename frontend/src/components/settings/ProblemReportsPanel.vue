@@ -1,8 +1,5 @@
 <template>
-  <SettingsHeader
-    :title="__('Problem reports')"
-    :description="__('Problems people reported from the app or the web, newest first.')"
-  />
+  <SettingsHeader :title="__('Problem reports')" />
   <SettingsBody>
     <label class="flex items-center gap-2 pb-3 text-base text-ink-gray-7">
       <Switch v-model="includeDone" />
@@ -90,7 +87,7 @@ const when = (value: string) =>
   new Date(value.replace(' ', 'T')).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 function details(report: Report) {
-  const where = report.platform === 'android' ? __('Android app {0}', [report.app_version ?? '']) : __('Web')
+  const where = report.platform === 'android' ? __('App {0}', [report.app_version ?? '']) : __('Web')
   return [when(report.creation), where, report.page].filter(Boolean).join(' · ')
 }
 

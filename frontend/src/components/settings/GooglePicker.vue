@@ -24,9 +24,6 @@
       </Button>
     </div>
     <template v-else>
-      <p class="text-base text-ink-gray-6">
-        {{ __('Choose photos and videos in Google Photos and bring copies of them here.') }}
-      </p>
       <p v-if="status.connected && status.account" class="text-base text-ink-gray-8">
         {{ __('Connected as {0}', [status.account]) }}
       </p>

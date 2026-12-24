@@ -17,7 +17,7 @@
       >
         <Button :loading="copying === problem.user" @click="copyLink(problem.user)">
           <template #prefix><LucideLink class="size-4" /></template>
-          {{ __('Copy sign-up link') }}
+          {{ __('Copy link') }}
         </Button>
       </SettingsRow>
     </div>
@@ -51,7 +51,8 @@ function describe(problem: Problem) {
   const seen = problem.last_login
     ? __('Last signed in {0}', [day(problem.last_login)])
     : __('Has not signed in yet')
-  return `${problem.user} · ${problem.reason} ${__('Failed {0}', [day(problem.failed_on)])}. ${seen}.`
+  const who = problem.full_name ? `${problem.user} · ` : ''
+  return `${who}${problem.reason} ${__('Failed {0}', [day(problem.failed_on)])}. ${seen}.`
 }
 
 ;(call('photos.api.signups.signup_problems') as Promise<Problem[]>)

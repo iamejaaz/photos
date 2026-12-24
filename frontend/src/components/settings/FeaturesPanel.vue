@@ -1,6 +1,6 @@
 <template>
   <SettingsHeader
-    :title="__('People, places, things and text')"
+    :title="__('Smart features')"
     :description="__('Everything runs on this server. Photos are never sent anywhere.')"
   />
   <SettingsBody>
