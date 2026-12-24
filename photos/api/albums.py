@@ -204,7 +204,8 @@ def save_link_settings(
 
 def can_read(file, album=None):
     if can_access(file, "read"):
-        return True
+        owner = frappe.db.get_value(drive.NODE, file, "owner")
+        return owner == frappe.session.user or not hidden_by_owner(file)
     if not album or not album_access(album)["read"]:
         return False
     member = frappe.db.get_value("Photo Metadata", file, "live_of") or file
