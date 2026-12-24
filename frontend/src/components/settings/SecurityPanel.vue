@@ -11,6 +11,21 @@
         @update:model-value="changeLock(Number($event))"
       />
     </SettingsRow>
+    <SettingsRow v-if="phones" :title="__('Phones')" :description="phonesHelp">
+      <Button :disabled="signingOut" @click="askingPhones = true">{{ __('Sign out all') }}</Button>
+    </SettingsRow>
+    <Dialog v-model:open="askingPhones" :title="native ? __('Sign out all other phones?') : __('Sign out all phones?')" size="sm">
+      <div class="flex flex-col gap-3 text-p-base text-ink-gray-7">
+        <p>{{ __('Photos asks for your login again on them. Photos and keys already saved on them may stay there.') }}</p>
+        <p>{{ __('If a phone was lost or stolen, change your login password too.') }}</p>
+      </div>
+      <template #actions>
+        <div class="flex justify-end gap-2">
+          <Button :disabled="signingOut" @click="askingPhones = false">{{ __('Cancel') }}</Button>
+          <Button variant="solid" theme="red" :loading="signingOut" @click="signOutPhones">{{ __('Sign out') }}</Button>
+        </div>
+      </template>
+    </Dialog>
     <div v-if="!unlocked" class="flex flex-col items-start gap-3">
       <p class="text-p-base text-ink-gray-6">{{ enrolled === false ? __('Encryption is not set up yet.') : __('Unlock Photos first.') }}</p>
       <Button :disabled="settling" @click="requestUnlock()">{{ enrolled === false ? __('Set up encryption') : __('Unlock photos') }}</Button>
@@ -108,7 +123,7 @@
         size="sm"
       >
         <p v-if="leaving?.linked === false" class="text-p-base text-ink-gray-7">
-          {{ __('You can sign it out after Photos is opened and unlocked on it again.') }}
+          {{ __('If it is a phone, use Sign out all next to Phones. If it is a browser, change your login password and log out all sessions.') }}
         </p>
         <div v-else class="flex flex-col gap-3 text-p-base text-ink-gray-7">
           <p>{{ __('It is signed out right away. Photos and keys already saved on it may stay there.') }}</p>
@@ -132,7 +147,7 @@ import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
-import { Button, Dialog, ErrorMessage, Password, Select, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
+import { Button, Dialog, ErrorMessage, Password, Select, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, call, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell, type PhotosShellPlugin } from '../../native/shell'
@@ -171,6 +186,29 @@ async function rename() {
     toast.error(__('Could not rename this device.'))
   } finally {
     busy.value = false
+  }
+}
+const phones = ref(0)
+const askingPhones = ref(false)
+const phonesHelp = computed(() =>
+  native
+    ? phones.value === 1 ? __('1 other phone is signed in to the app.') : __('{0} other phones are signed in to the app.', [phones.value])
+    : phones.value === 1 ? __('1 phone is signed in to the app.') : __('{0} phones are signed in to the app.', [phones.value]))
+const loadPhones = () =>
+  call('photos.api.native.signed_in_phones').then((count: number) => (phones.value = count), () => {})
+void loadPhones()
+async function signOutPhones() {
+  signingOut.value = true
+  try {
+    await call('photos.api.native.sign_out_phones')
+    askingPhones.value = false
+    toast.success(__('Signed out'))
+    await loadPhones()
+    void loadDevices()
+  } catch {
+    toast.error(__('Could not sign out the phones. Try again.'))
+  } finally {
+    signingOut.value = false
   }
 }
 const leaving = ref<Device | null>(null)

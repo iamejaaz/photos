@@ -35,9 +35,9 @@ export async function finishInvites() {
   finishing = true
   let done = 0
   try {
-    const { albumInvites, shareAlbumKey } = await import('../vault/albums')
+    const { albumInvites, finishInvite } = await import('../vault/albums')
     for (const row of (await albumInvites()).filter((each) => each.ready)) {
-      if ((await shareAlbumKey(row.album, row.principal)) !== 'shared') continue
+      if (!(await finishInvite(row).catch(() => false))) continue
       await nodeGrants(row.node).put(row.principal, { role: row.role, notify: true })
       toast.success(__('{0} set up Photos and can now open the album you shared.', [row.name]))
       done++
@@ -49,9 +49,13 @@ export async function finishInvites() {
   }
   return done
 }
+async function renewKeys() {
+  const { renewAlbumKeys } = await import('../vault/albums')
+  await renewAlbumKeys(albums.value.filter((album) => album.encrypted && !window.location.pathname.includes(album.name)))
+}
 watch(unlocked, (ready) => {
   if (ready) setTimeout(() => void finishInvites(), 4000)
-  if (ready) void loadAlbums().catch(() => {})
+  if (ready) void loadAlbums().then(renewKeys).catch(() => {})
   else for (const album of [...albums.value, ...sharedAlbums.value]) {
     if (album.encrypted) album.title = __('Locked album')
   }

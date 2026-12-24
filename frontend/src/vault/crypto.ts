@@ -94,6 +94,21 @@ export async function recoveryCode(key: VaultKey, envelope: string) {
   }
 }
 
+export async function opensAccount(key: VaultKey, envelope: string, sharing?: { public_key: string; private_key: string } | null) {
+  try {
+    await recoveryCode(key, envelope)
+    return true
+  } catch {
+    if (!sharing) return false
+  }
+  try {
+    open(await sodium(), key, decode(sharing.private_key, 72), 'identity:' + sharing.public_key).fill(0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Only a lookup digest and an authenticated ciphertext ever reach the relay.
 // Bind both to the site, owner and exact envelope through the trust scope.
 async function linkSecret(scope: string, token?: string) {

@@ -9,7 +9,13 @@
       <form v-else class="flex flex-col gap-3" @submit.prevent="submit">
         <p v-if="hint" class="text-base text-ink-gray-6">{{ hint }}</p>
         <div v-if="approving" class="vault-approval flex flex-col items-center gap-2 rounded-8 bg-surface-gray-2 p-4 text-center text-base text-ink-gray-7">
-          <template v-if="approval.state === 'number'">
+          <template v-if="approval.state === 'confirm'">
+            <p>{{ __('Did {0} show this number, and did you tap Allow there?', [approval.numbers[0]?.name]) }}</p>
+            <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.numbers[0]?.number }}</p>
+            <Button type="button" class="w-full" variant="solid" size="md" @click="confirming?.(true)">{{ __('Yes, open my photos') }}</Button>
+            <Button type="button" class="w-full" size="md" @click="confirming?.(false)">{{ __('No') }}</Button>
+          </template>
+          <template v-else-if="approval.state === 'number'">
             <template v-if="approval.numbers.length > 1">
               <p>{{ __('Tap Allow on one of these devices if it shows its number.') }}</p>
               <p v-for="row in approval.numbers" :key="row.name + row.number" class="flex w-full items-center justify-between gap-3 text-left">
@@ -30,56 +36,58 @@
             <p>{{ askOn }}</p>
           </template>
           <template v-else>
-            <p>{{ approval.state === 'denied' ? __('The request was denied on your other device.') : __('The request timed out.') }}</p>
+            <p>{{ approval.state === 'denied' ? __('The request was denied on your other device.') : approval.state === 'refused' ? __('Your photos were not opened.') : __('The request timed out.') }}</p>
             <Button type="button" @click="askApproval">{{ __('Ask again') }}</Button>
           </template>
         </div>
-        <Button v-if="offerPasskey && !(creating && typing)" type="button" :variant="approving ? 'subtle' : 'solid'" size="md" :disabled="busy" @click="usePasskey">
-          {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
-        </Button>
-        <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
-          {{ __('Unlock with biometrics') }}
-        </Button>
-        <template v-if="showField">
-          <p v-if="noPassword || linking" class="text-base text-ink-gray-6">{{ __('On a device where you are logged in, open Settings, then Security, and tap Link a device. Type its code here.') }}</p>
-          <Password
-            v-model="secret"
-            size="md"
-            class="vault-field w-full"
-            autocomplete="off"
-            :aria-label="fieldLabel"
-            :placeholder="fieldLabel"
-          />
-          <Password
-            v-if="creating || resetting"
-            v-model="again"
-            size="md"
-            class="w-full"
-            autocomplete="off"
-            :aria-label="__('Type it again')"
-            :placeholder="__('Type it again')"
-          />
-          <ErrorMessage :message="error" />
-          <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
-            {{ creating || resetting ? __('Save password') : __('Unlock') }}
+        <template v-if="!(approving && approval.state === 'confirm')">
+          <Button v-if="offerPasskey && !(creating && typing)" type="button" :variant="approving ? 'subtle' : 'solid'" size="md" :disabled="busy" @click="usePasskey">
+            {{ creating ? __('Create a passkey') : __('Unlock with passkey') }}
+          </Button>
+          <Button v-if="native && saved && biometric" type="button" size="md" :disabled="busy" @click="resume">
+            {{ __('Unlock with biometrics') }}
+          </Button>
+          <template v-if="showField">
+            <p v-if="noPassword || linking" class="text-base text-ink-gray-6">{{ __('On a device where you are logged in, open Settings, then Security, and tap Link a device. Type its code here.') }}</p>
+            <Password
+              v-model="secret"
+              size="md"
+              class="vault-field w-full"
+              autocomplete="off"
+              :aria-label="fieldLabel"
+              :placeholder="fieldLabel"
+            />
+            <Password
+              v-if="creating || resetting"
+              v-model="again"
+              size="md"
+              class="w-full"
+              autocomplete="off"
+              :aria-label="__('Type it again')"
+              :placeholder="__('Type it again')"
+            />
+            <ErrorMessage :message="error" />
+            <Button type="submit" size="md" :variant="offerPasskey && !creating ? 'subtle' : 'solid'" :disabled="!secret" :loading="busy">
+              {{ creating || resetting ? __('Save password') : __('Unlock') }}
+            </Button>
+          </template>
+          <template v-else>
+            <ErrorMessage :message="error" />
+            <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
+          </template>
+          <Button v-if="!creating && !resetting && !noPassword && !linking" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
+            {{ recovering ? __('Use password') : __('Use recovery code') }}
+          </Button>
+          <Button v-if="!creating && !resetting && !noPassword && !recovering" type="button" variant="ghost" :disabled="busy" @click="linking = !linking; secret = ''; error = ''">
+            {{ linking ? __('Use password') : __('Use a code from another device') }}
           </Button>
         </template>
-        <template v-else>
-          <ErrorMessage :message="error" />
-          <Button type="button" variant="ghost" :disabled="busy" @click="typing = true">{{ creating ? __('Use a password instead') : __('Use a code instead') }}</Button>
-        </template>
-        <Button v-if="!creating && !resetting && !noPassword && !linking" type="button" variant="ghost" :disabled="busy" @click="recovering = !recovering; secret = ''; error = ''">
-          {{ recovering ? __('Use password') : __('Use recovery code') }}
-        </Button>
-        <Button v-if="!creating && !resetting && !noPassword && !recovering" type="button" variant="ghost" :disabled="busy" @click="linking = !linking; secret = ''; error = ''">
-          {{ linking ? __('Use password') : __('Use a code from another device') }}
-        </Button>
       </form>
     </div>
   </Dialog>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Button, Dialog, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
 import { useBackClose } from '../composables/useBackClose'
 import { openSettings } from '../data/dialogs'
@@ -89,7 +97,7 @@ import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settl
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
-import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
+import { changePassword, openLink, opensAccount, unlockVault, type VaultKey } from './crypto'
 import { remember, restore, trustScope, trustStatus } from './trust'
 import { requestApproval, type Compared, type Device } from './approval'
 
@@ -114,7 +122,7 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: Compared[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'confirm' | 'refused' | 'denied' | 'expired'; numbers: Compared[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
 const askOn = computed(() =>
   approval.value.devices.length === 1
@@ -194,6 +202,7 @@ async function resume() {
 }
 
 let asking = false
+const confirming = shallowRef<(ok: boolean) => void>()
 
 async function askApproval() {
   const status = account.value
@@ -208,8 +217,16 @@ async function askApproval() {
       () => current() && !unlocked.value,
     )
     if (typeof result === 'string') approval.value = { state: approval.value.state === 'off' ? 'off' : result, numbers: [], devices: approval.value.devices }
-    else if (unlocked.value) result.fill(0)
-    else await ready(result, true)
+    else if (unlocked.value) result.key.fill(0)
+    else {
+      approval.value = { ...approval.value, state: 'confirm', numbers: [result.from] }
+      const allowed = await new Promise<boolean>((resolve) => (confirming.value = resolve))
+      confirming.value = undefined
+      if (unlocked.value || !allowed || !(await opensAccount(result.key, status.envelope, status.sharing))) {
+        result.key.fill(0)
+        approval.value = { state: unlocked.value ? 'off' : 'refused', numbers: [], devices: [] }
+      } else await ready(result.key, true)
+    }
   } catch {
     approval.value = { state: 'off', numbers: [], devices: [] }
   } finally {
@@ -365,6 +382,7 @@ useBackClose(() => true, closeVault)
 onMounted(load)
 onBeforeUnmount(() => {
   disposed = true
+  confirming.value?.(false)
   settling.value = false
   recovered?.fill(0)
 })

@@ -139,7 +139,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
               privateCall('photos.api.vault.opened', { node: row.name }).catch(() => (confirmed = false))
             }
             target.still = target.wrap ?? {
-              packet: base64(new Uint8Array(packet, 64, 72)),
+              packet: base64(new Uint8Array(packet.slice(64, 136))),
               context: 'key:' + target.title.slice(0, 64),
             }
             target.digest = await fingerprint(packet)

@@ -39,6 +39,7 @@ declare module 'vue' {
     Lightbox: typeof import('./src/components/Lightbox.vue')['default']
     ListRow: typeof import('./src/components/ListRow.vue')['default']
     LoadFailed: typeof import('./src/components/LoadFailed.vue')['default']
+    LockedPhotos: typeof import('./src/components/LockedPhotos.vue')['default']
     Memories: typeof import('./src/components/Memories.vue')['default']
     MemoriesPanel: typeof import('./src/components/settings/MemoriesPanel.vue')['default']
     MemoryStory: typeof import('./src/components/MemoryStory.vue')['default']

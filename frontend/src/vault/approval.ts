@@ -90,7 +90,7 @@ export async function requestApproval(
   scope: string,
   update: (state: { devices?: Device[]; numbers?: Compared[] }) => void,
   alive: () => boolean,
-): Promise<VaultKey | 'denied' | 'expired'> {
+): Promise<{ key: VaultKey; from: Compared } | 'denied' | 'expired'> {
   const s = await sodium()
   const pair = s.crypto_box_keypair()
   const opening = join(pair.publicKey, random(32))
@@ -100,7 +100,7 @@ export async function requestApproval(
       user, request, commit: base64(hash(s, 'commit', scope, opening)), name: deviceName(), multi: 1, version: NUMBER_VERSION,
     })
     update({ devices: devices.filter((row) => row.device !== deviceId()).sort((a, b) => a.ago - b.ago) })
-    let peers: Uint8Array[] | undefined
+    let peers: { key: Uint8Array; shown: Compared }[] | undefined
     let first = 0
     const end = Date.now() + 280000
     while (alive() && Date.now() < end) {
@@ -110,17 +110,19 @@ export async function requestApproval(
       if (!peers && state.keys.length) {
         first ||= Date.now()
         if (Date.now() - first < GATHER) continue
-        const found = state.keys.map((row) => ({ name: row.name, key: decode(row.key, 32), old: row.version === 0 }))
-        peers = found.map((row) => row.key)
+        peers = state.keys.map((row) => {
+          const key = decode(row.key, 32)
+          return { key, shown: { name: row.name, number: number(s, scope, opening, key), old: row.version === 0 } }
+        })
         await call('send', { user, request, part: 'opening', packet: base64(opening) })
-        update({ numbers: found.map((row) => ({ name: row.name, number: number(s, scope, opening, row.key), old: row.old })) })
+        update({ numbers: peers.map((peer) => peer.shown) })
       }
       if (peers && state.answer) {
         if (state.answer === 'denied') return 'denied'
         const packet = decode(state.answer, 72)
         for (const peer of peers) {
           try {
-            return s.crypto_box_open_easy(packet.subarray(24), packet.subarray(0, 24), peer, pair.privateKey)
+            return { key: s.crypto_box_open_easy(packet.subarray(24), packet.subarray(0, 24), peer.key, pair.privateKey), from: peer.shown }
           } catch {
             continue
           }

@@ -68,11 +68,7 @@ def _load(name):
 
     with Image.open(BytesIO(drive.read_bytes(name, system=True))) as image:
         image = upright(image).convert("RGB")
-    canvas_w, canvas_h = int(WIDTH * (1 + ZOOM)), int(HEIGHT * (1 + ZOOM))
-    scale = max(canvas_w / image.width, canvas_h / image.height)
-    image = image.resize((round(image.width * scale), round(image.height * scale)))
-    left, top = (image.width - canvas_w) // 2, (image.height - canvas_h) // 2
-    return image.crop((left, top, left + canvas_w, top + canvas_h))
+    return ImageOps.fit(image, (int(WIDTH * (1 + ZOOM)), int(HEIGHT * (1 + ZOOM))))
 
 
 def _frame(base, step, frame_count, zoom_in):

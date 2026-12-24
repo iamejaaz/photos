@@ -11,8 +11,16 @@
       }
     </script>
     <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
     <title>Photos</title>
-    <link rel="icon" type="image/svg+xml" href="/assets/photos/frontend/assets/photos-CMrLS0TC.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Photos" />
+    <meta property="og:title" content="{{ og.title | e }}" />
+    <meta property="og:description" content="{{ og.description | e }}" />
+    <meta property="og:image" content="{{ og.image | e }}" />
+    <meta name="description" content="{{ og.description | e }}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/assets/photos/frontend/assets/photos-BBDQdnk-.svg" />
     <link rel="manifest" href="/assets/photos/frontend/pwa/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/assets/photos/frontend/pwa/apple-icon-180.png" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -26,8 +34,11 @@
       name="theme-color"
       content="{{ '#171717' if desk_theme and desk_theme.lower() == 'dark' else '#ffffff' }}"
     />
-    <script type="module" crossorigin src="/assets/photos/frontend/assets/index-BfJVKTLH.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/photos/frontend/assets/index-Cw8cuYuN.css">
+    <script type="module" crossorigin src="/assets/photos/frontend/assets/index-Bj2hnb8K.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/photos/frontend/assets/rolldown-runtime-XKyaHtl9.js">
+    <link rel="modulepreload" crossorigin href="/assets/photos/frontend/assets/site-DjiFJZj7.js">
+    <link rel="modulepreload" crossorigin href="/assets/photos/frontend/assets/transport-D09IEFnf.js">
+    <link rel="stylesheet" crossorigin href="/assets/photos/frontend/assets/index-C6TwNt4X.css">
   </head>
   <body>
     <div id="app" class="h-screen"></div>

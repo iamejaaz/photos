@@ -39,6 +39,9 @@ def begin(challenge: str, return_to: str):
     target = urlparse(return_to)
     if target.scheme not in ("https", "http") or not target.netloc or not available() or re.search(r"[\\\s]", return_to):
         return _stop()
+    site = urlparse(get_url())
+    if target.hostname == site.hostname and (target.scheme, target.netloc) != (site.scheme, site.netloc):
+        return _stop()
     state = create_google_oauth_state({"challenge": challenge, "return_to": return_to})
     query = {
         "client_id": frappe.get_cached_doc("Google Settings").client_id,

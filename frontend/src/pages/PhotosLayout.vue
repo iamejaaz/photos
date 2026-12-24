@@ -266,7 +266,6 @@ if (loggedIn.value) {
   loadAlbums()
   loadSettings()
   if (!publicLink.value) {
-    receiveShared()
     googleConnected()
   }
 }
@@ -276,23 +275,6 @@ function googleConnected() {
   window.history.replaceState(history.state, '', window.location.pathname + window.location.hash)
   toast.success(__('Google account connected'))
   openSettings('import')
-}
-
-async function receiveShared() {
-  if (!new URLSearchParams(window.location.search).has('shared') || !('caches' in window)) return
-  const cache = await caches.open('photos-share')
-  const requests = await cache.keys()
-  const files = await Promise.all(
-    requests.map(async (request) => {
-      const response = await cache.match(request)
-      const blob = await response!.blob()
-      const name = decodeURIComponent(response!.headers.get('X-File-Name') || 'shared')
-      return new File([blob], name, { type: blob.type })
-    }),
-  )
-  await Promise.all(requests.map((request) => cache.delete(request)))
-  window.history.replaceState(history.state, '', window.location.pathname + window.location.hash)
-  if (files.length) uploadPhotos(files)
 }
 
 const signIn = () => window.location.assign(loginUrl(route.fullPath))

@@ -440,10 +440,12 @@ def _own_face(face):
 
 @frappe.whitelist()
 def face_thumbnail(face: str):
+    from photos.api.albums import can_read
+
     row = frappe.db.get_value(
         "Photo Face", face, ["name", "file", "x", "y", "width", "height", "timestamp"], as_dict=True
     )
-    if not row or not can_access(row.file, "read"):
+    if not row or not can_read(row.file):
         frappe.throw("No permission", frappe.PermissionError)
     from photos.utils.formats import derived_path
 

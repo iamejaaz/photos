@@ -1,5 +1,6 @@
 import { siteOrigin } from '../native/site'
 import { base64, decode, decryptPreview, open, requireKey, seal, sodium, type VaultKey } from './crypto'
+import { checkAlbumOwner, checkContact } from './contacts'
 import { currentKey } from './session'
 import { privateCall, privateFetch } from './transport'
 
@@ -187,7 +188,34 @@ async function ownerKey(master: VaultKey, epoch: string) {
 
 export async function openAlbum(album: string, hash: string) {
   const access = await call<Access>('open_album', { album })
+  if (!(access.public && hash)) checkAlbumOwner(album, access.owner)
   return resolveKey(album, hash, access)
+}
+
+const converted = (epoch: string) => epoch.startsWith('m:')
+
+async function openForWriting(album: string) {
+  const access = await openAlbum(album, '')
+  if (!converted(access.epoch)) return access
+  access.key.fill(0)
+  if (!access.owner) throw new Error(__('Ask the owner to open this album in the latest Photos first, then try again.'))
+  await revokeAlbumKey(album)
+  return openAlbum(album, '')
+}
+
+async function ownerState(album: string) {
+  const state = await call<State>('owner_state', { album })
+  if (!converted(state.epoch)) return state
+  await revokeAlbumKey(album)
+  return call<State>('owner_state', { album })
+}
+
+export async function renewAlbumKeys(rows: AlbumRow[]) {
+  for (const row of rows) {
+    if (!row.key_epoch || !converted(row.key_epoch) || row.key_packet) continue
+    const state = await call<State>('owner_state', { album: row.name }).catch(() => null)
+    if (state && converted(state.epoch) && !state.public) await revokeAlbumKey(row.name, '', false).catch(() => {})
+  }
 }
 
 async function resolveKey(album: string, hash: string, access: Access) {
@@ -201,7 +229,7 @@ async function resolveKey(album: string, hash: string, access: Access) {
     if (!access.packet) throw Object.assign(new Error(__('Open the complete link from the album owner.')), { incomplete: true })
     key = await unseal(currentKey(), access.packet)
   }
-  return { album, key: requireKey(key), epoch: access.epoch }
+  return { album, key: requireKey(key), epoch: access.epoch, owner: access.owner }
 }
 
 export type OpenAlbum = Awaited<ReturnType<typeof openAlbum>>
@@ -281,7 +309,7 @@ export async function readTitles<T extends AlbumRow>(rows: T[]) {
 
 export async function renameEncryptedAlbum(album: string, name: string, description?: string) {
   const master = currentKey()
-  const { epoch, key } = await openAlbum(album, '')
+  const { epoch, key } = await openForWriting(album)
   try {
     const title = base64(seal(await sodium(), key, new TextEncoder().encode(titleText(name.trim(), description)), 'album-title:' + epoch))
     if (master !== currentKey()) throw new Error()
@@ -291,14 +319,46 @@ export async function renameEncryptedAlbum(album: string, name: string, descript
   }
 }
 
+const RULE = 'k:'
+export const ruleConfirmed = (packet: string) => packet.startsWith(RULE)
+
+async function openRule(master: VaultKey, album: string, packet: string) {
+  if (!ruleConfirmed(packet)) return unseal(master, packet, atob(packet).length)
+  const s = await sodium()
+  return open(s, requireKey(master), s.from_base64(packet.slice(RULE.length), s.base64_variants.ORIGINAL), 'people-rule:' + album)
+}
+
+export async function confirmPeopleRule(album: string, packet: string) {
+  const master = currentKey()
+  await peopleRule(master, album, packet)
+  const raw = await openRule(master, album, packet)
+  try {
+    const rule = RULE + base64(seal(await sodium(), requireKey(master), raw, 'people-rule:' + album))
+    await ownerState(album)
+    if (currentKey() !== master) throw new Error()
+    await privateCall('photos.api.people_albums.set_rule', { album, rule })
+  } finally {
+    raw.fill(0)
+  }
+}
+
+export const stopPeopleRule = (album: string) => privateCall('photos.api.people_albums.set_rule', { album, rule: '' })
+
+function faceVector(centroid: string) {
+  const vector = new Float32Array(decode(centroid, 2048).buffer)
+  const length = Math.hypot(...vector)
+  if (!(length > 0.9 && length < 1.1)) throw new Error('Invalid rule')
+  return vector
+}
+
 export async function peopleRule(master: VaultKey, album: string, packet: string) {
-  const raw = await unseal(master, packet, atob(packet).length)
+  const raw = await openRule(master, album, packet)
   try {
     const rule = JSON.parse(new TextDecoder().decode(raw))
     if (rule.album !== album || currentKey() !== master) throw new Error('Invalid rule')
     return (rule.people as { centroid: string; person_name: string | null }[]).map(person => ({
       name: person.person_name || __('Unnamed'),
-      vector: new Float32Array(decode(person.centroid, 2048).buffer),
+      vector: faceVector(person.centroid),
     }))
   } finally {
     raw.fill(0)
@@ -358,35 +418,57 @@ export async function createEncryptedAlbum(title: string, files: string[], isLin
   const packet = await sealTitle(master, epoch, title)
   if (currentKey() !== master) throw new Error()
   const album = await call<string>('create', { title: packet, epoch, items, is_link: isLink })
+  checkAlbumOwner(album, true)
   if (isLink && currentKey() === master) await shareAlbumKey(album, '$PUBLIC')
   return album
 }
 
 export async function addEncryptedFiles(album: string, files: string[]) {
   const master = currentKey()
-  const { epoch, key } = await openAlbum(album, '')
+  const { epoch, key } = await openForWriting(album)
   const items = await wrapFiles(master, epoch, files, key)
   if (currentKey() !== master) throw new Error()
   return call<number>('add', { album, epoch, items })
 }
 
-async function recipientPacket(key: VaultKey, principal: string, required = true) {
+async function recipientPacket(key: VaultKey, principal: string, required = true, ask = true) {
   const s = await sodium()
   const recipient = await call<string>('lookup', { user: principal })
   if (!recipient && !required) return ''
   if (!recipient) throw new Error(__('This person has not set up Photos yet. Ask them to open Photos and create a passkey or password, then share again.'))
+  await checkContact(principal, recipient, ask)
   return base64(s.crypto_box_seal(requireKey(key), decode(recipient, 32)))
 }
 
-export async function shareAlbumKey(album: string, principal: string, waitRole?: number) {
+const inviteContext = (album: string, principal: string, role: number) => ['invite', album, principal, role].join(':')
+
+async function invitedEpoch(master: VaultKey, { album, principal, role, proof }: Invite) {
+  try {
+    const s = await sodium()
+    return new TextDecoder().decode(open(s, requireKey(master), decode(proof!, 72), inviteContext(album, principal, role)))
+  } catch {
+    return null
+  }
+}
+
+export async function finishInvite(invite: Invite) {
   const master = currentKey()
-  const { epoch } = await call<State>('owner_state', { album })
+  const epoch = await invitedEpoch(master, invite)
+  if (!epoch) return false
+  return (await shareAlbumKey(invite.album, invite.principal, invite.role, epoch)) === 'shared'
+}
+
+export async function shareAlbumKey(album: string, principal: string, waitRole?: number, invited?: string) {
+  const master = currentKey()
+  const { epoch } = await ownerState(album)
+  if (invited && invited !== epoch) return 'changed' as const
   const key = await ownerKey(master, epoch)
   try {
-    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal, !waitRole)
+    const packet = principal === '$PUBLIC' ? '' : await recipientPacket(key, principal, !waitRole, !invited)
     if (currentKey() !== master) throw new Error()
     if (principal !== '$PUBLIC' && !packet) {
-      await call('invite', { album, principal, role: waitRole })
+      const proof = seal(await sodium(), master, new TextEncoder().encode(epoch), inviteContext(album, principal, waitRole!))
+      await call('invite', { album, principal, role: waitRole, proof: base64(proof) })
       return 'waiting' as const
     }
     await call('share', { album, epoch, principal, packet })
@@ -396,13 +478,13 @@ export async function shareAlbumKey(album: string, principal: string, waitRole?:
   }
 }
 
-export type Invite = { album: string; node: string; principal: string; role: number; name: string; image: string | null; ready: boolean }
+export type Invite = { album: string; node: string; principal: string; role: number; name: string; image: string | null; ready: boolean; proof?: string | null }
 export const albumInvites = (album?: string) => call<Invite[]>('invites', album ? { album } : {})
 export const cancelInvite = (album: string, principal: string) => call('cancel_invite', { album, principal })
 
 export async function encryptedAlbumLink(album: string) {
   const master = currentKey()
-  const { epoch, public: enabled } = await call<State>('owner_state', { album })
+  const { epoch, public: enabled } = await ownerState(album)
   if (!enabled) throw new Error(__('Public sharing is off.'))
   const s = await sodium()
   const key = await ownerKey(master, epoch)
@@ -415,7 +497,7 @@ export async function encryptedAlbumLink(album: string) {
   }
 }
 
-export async function revokeAlbumKey(album: string, principal: string) {
+export async function revokeAlbumKey(album: string, principal = '', ask = true) {
   const master = currentKey()
   const state = await call<State>('owner_state', { album })
   const s = await sodium()
@@ -433,6 +515,9 @@ export async function revokeAlbumKey(album: string, principal: string) {
       }
     }
     const keys = await call<Record<string, string>>('recipient_keys', { album })
+    for (const [user, recipient] of Object.entries(keys)) {
+      if (recipient && user !== principal) await checkContact(user, recipient, ask)
+    }
     const packetFor = (user: string) =>
       keys[user] ? base64(s.crypto_box_seal(requireKey(key), decode(keys[user], 32))) : ''
     const recipients: State['recipients'] = Object.create(null)

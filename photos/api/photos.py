@@ -94,6 +94,9 @@ def media_base(
         query = query.where(Metadata.live_of.isnull())
     if check_permission:
         query = query.where(_scope(shared, libraries))
+        if shared:
+            hidden_by_owner = frappe.qb.from_(Hidden).select(Hidden.file).where(Hidden.user == Node.owner)
+            query = query.where((Node.owner == frappe.session.user) | Node.name.notin(hidden_by_owner))
     archived_files = frappe.qb.from_(Archive).select(Archive.file).where(Archive.user == frappe.session.user)
     if archived is not None:
         query = query.where(Node.name.isin(archived_files) if archived else Node.name.notin(archived_files))

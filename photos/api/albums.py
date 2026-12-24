@@ -204,7 +204,8 @@ def save_link_settings(
 
 def can_read(file, album=None):
     if can_access(file, "read"):
-        return True
+        owner = frappe.db.get_value(drive.NODE, file, "owner")
+        return owner == frappe.session.user or not hidden_by_owner(file)
     if not album or not album_access(album)["read"]:
         return False
     member = frappe.db.get_value("Photo Metadata", file, "live_of") or file
@@ -274,8 +275,12 @@ def _lookups_key():
     return frappe.cache.make_key(f"photos-album-lookups:{frappe.local.request_ip}")
 
 
+def too_many_lookups():
+    return cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS
+
+
 def _too_many_lookups(album):
-    return cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS and link_only(album)
+    return too_many_lookups() and link_only(album)
 
 
 def _check_lookups(album):

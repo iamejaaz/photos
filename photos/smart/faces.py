@@ -73,9 +73,11 @@ def scan_file(file_name):
 def _image_faces(path):
     from PIL import Image, ImageOps
 
-    from photos.utils.formats import upright
+    from photos.utils.formats import MAX_PIXELS, upright
 
     with Image.open(path) as image:
+        if image.width * image.height > MAX_PIXELS:
+            return []
         return _detect(upright(image).convert("RGB"))
 
 

@@ -36,13 +36,23 @@ class PhotoAlbum(Document):
 
 
 def open_album_node():
+    from photos.api import albums
+
     request = getattr(frappe.local, "request", None)
     if request is None or request.method not in ("GET", "HEAD"):
         return
     match = re.fullmatch(r"/d/([A-Za-z0-9]+)/?", request.path)
     if not match:
         return
-    album = frappe.db.get_value("Photo Album", {"node": match.group(1)}, "name")
+    node = match.group(1)
+    guest = frappe.session.user == "Guest"
+    if guest and albums.too_many_lookups():
+        return
+    album = frappe.db.get_value("Photo Album", {"node": node}, "name")
+    if guest and album and not albums._has_public_link(album):
+        return
+    if guest and not album and not frappe.db.exists(drive.NODE, node):
+        albums._count_failed_lookup()
     if album:
         raise HTTPException(response=redirect(f"/photos/albums/{album}", code=302))
 
