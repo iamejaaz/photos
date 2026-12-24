@@ -1,7 +1,10 @@
 <template>
   <SettingsHeader :title="__('Security')" />
   <SettingsBody>
-    <p v-if="!unlocked" class="text-p-base text-ink-gray-6">{{ __('Unlock Photos first.') }}</p>
+    <div v-if="!unlocked" class="flex flex-col items-start gap-3">
+      <p class="text-p-base text-ink-gray-6">{{ enrolled === false ? __('Encryption is not set up yet.') : __('Unlock Photos first.') }}</p>
+      <Button :disabled="settling" @click="requestUnlock()">{{ enrolled === false ? __('Set up encryption') : __('Unlock photos') }}</Button>
+    </div>
     <template v-else>
       <SettingsRow
         v-if="native"
@@ -40,17 +43,22 @@
       </SettingsRow>
       <div v-if="linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
         <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
-        <p>{{ __('Type this on your other device within five minutes.') }}</p>
+        <p>{{ __('Type this on your other device within five minutes. If asked, choose Use a code from another device.') }}</p>
         <Button @click="copy">{{ __('Copy code') }}</Button>
       </div>
       <SettingsRow :title="__('Recovery code')" :description="__('Opens your photos if you lose your devices and your password.')">
-        <Button v-if="!code || linkCode" :disabled="busy" :aria-label="__('Show recovery code')" @click="show('recovery')">{{ __('Show') }}</Button>
-        <Button v-else @click="hide">{{ __('Hide') }}</Button>
+        <div class="flex items-center gap-3">
+          <span v-if="unsaved && !saved" class="text-base text-ink-gray-5">{{ __('Not saved yet') }}</span>
+          <Button v-if="!code || linkCode" :disabled="busy" :aria-label="__('Show recovery code')" @click="show('recovery')">{{ __('Show') }}</Button>
+          <Button v-else @click="hide">{{ __('Hide') }}</Button>
+        </div>
       </SettingsRow>
       <div v-if="code && !linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
         <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
         <p>{{ __('Keep it safe. Anyone with this code can open your photos.') }}</p>
+        <p>{{ __('Hides after a minute or when you leave this page.') }}</p>
         <div class="flex flex-wrap gap-2">
+          <Button @click="copy">{{ __('Copy code') }}</Button>
           <Button @click="save">{{ native ? __('Save recovery code') : __('Download recovery code') }}</Button>
           <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
         </div>
@@ -72,10 +80,39 @@
               <Button v-if="row.device === deviceId() && !renaming" variant="ghost" @click="renaming = true; newName = row.name">
                 {{ __('Rename') }}
               </Button>
+              <Button
+                v-else-if="row.device !== deviceId() && row.linked !== undefined"
+                variant="ghost"
+                :aria-label="__('Sign out {0}', [row.name])"
+                @click="leaving = row; asking = true"
+              >
+                {{ __('Sign out') }}
+              </Button>
             </span>
           </li>
         </ul>
       </div>
+      <Dialog
+        v-model:open="asking"
+        :title="leaving?.linked === false ? __('This device cannot be signed out from here') : __('Sign out {0}?', [leaving?.name ?? ''])"
+        size="sm"
+      >
+        <p v-if="leaving?.linked === false" class="text-p-base text-ink-gray-7">
+          {{ __('You can sign it out after Photos is opened and unlocked on it again.') }}
+        </p>
+        <div v-else class="flex flex-col gap-3 text-p-base text-ink-gray-7">
+          <p>{{ __('It is signed out right away. Photos and keys already saved on it may stay there.') }}</p>
+          <p v-if="leaving?.app">{{ __('Its browser may still be logged in to this site.') }}</p>
+          <p v-if="leaving?.backup_unlinked">{{ __('Its backup may keep running until Photos is opened on it.') }}</p>
+          <p>{{ __('If it was lost or stolen, change your login password too.') }}</p>
+        </div>
+        <template #actions>
+          <div class="flex justify-end gap-2">
+            <Button :disabled="signingOut" @click="asking = false">{{ leaving?.linked === false ? __('Close') : __('Cancel') }}</Button>
+            <Button v-if="leaving?.linked" variant="solid" theme="red" :loading="signingOut" @click="signOutDevice">{{ __('Sign out') }}</Button>
+          </div>
+        </template>
+      </Dialog>
     </template>
   </SettingsBody>
 </template>
@@ -85,14 +122,14 @@ import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
-import { Button, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
+import { Button, Dialog, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
-import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
+import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, enrolled, requestUnlock, settling, unlocked } from '../../vault/session'
 import { forgetDevice, remember, trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
-import { deviceId, lastActive, listDevices, registerDevice, renameDevice, type Device } from '../../vault/approval'
+import { deviceId, lastActive, listDevices, registerDevice, removeDevice, renameDevice, type Device } from '../../vault/approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const code = ref('')
@@ -126,6 +163,24 @@ async function rename() {
     busy.value = false
   }
 }
+const leaving = ref<Device | null>(null)
+const asking = ref(false)
+const signingOut = ref(false)
+async function signOutDevice() {
+  const row = leaving.value
+  if (!row || signingOut.value) return
+  signingOut.value = true
+  try {
+    await removeDevice(getSessionUser(), row.device)
+    toast.success(__('Signed out {0}', [row.name]))
+    asking.value = false
+    await loadDevices()
+  } catch {
+    toast.error(__('Could not sign out this device.'))
+  } finally {
+    signingOut.value = false
+  }
+}
 let epoch = 0
 let timer: ReturnType<typeof setTimeout>
 function hide() {
@@ -140,6 +195,17 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', hide)
 })
 
+async function watchLink(user: string, id: string, attempt: number, deadline: number) {
+  while (attempt === epoch) {
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    if (attempt !== epoch) return
+    const waiting = await privateCall<boolean>('photos.api.device_link.status', { user, link_id: id }).catch(() => true)
+    if (waiting || attempt !== epoch) continue
+    hide()
+    if (Date.now() < deadline) toast.success(__('Code used'))
+  }
+}
+
 async function show(kind: 'link' | 'recovery') {
   if (busy.value || !unlocked.value) return
   hide()
@@ -152,17 +218,22 @@ async function show(kind: 'link' | 'recovery') {
     if (!user || key !== currentKey()) throw new Error()
     const bound = await trustScope(siteOrigin(), user, envelope)
     let text: string
+    let linkId = ''
+    const started = Date.now()
     if (kind === 'link') {
       const link = await createLink(key, bound)
       if (attempt !== epoch || key !== currentKey()) return
       await privateCall('photos.api.device_link.offer', { user, link_id: link.id, packet: link.packet })
       text = 'link-' + link.code
+      linkId = link.id
     } else {
       text = await recoveryCode(key, envelope)
     }
     if (attempt !== epoch || key !== currentKey()) return
     code.value = text
-    timer = setTimeout(hide, kind === 'link' ? 300000 : 60000)
+    const deadline = started + 300000
+    timer = setTimeout(hide, kind === 'link' ? deadline - Date.now() : 60000)
+    if (linkId) void watchLink(user, linkId, attempt, deadline)
   } catch {
     toast.error(kind === 'link' ? __('Could not link this device.') : __('Cannot display this code. For older accounts, use your original code or link another device.'))
   } finally {
@@ -175,6 +246,7 @@ const available = ref(false)
 const enabled = ref(false)
 let scope = ''
 const saved = ref(false)
+const unsaved = ref(false)
 const canAdd = ref(false)
 
 async function addPasskey() {
@@ -255,17 +327,28 @@ async function copy() {
   }
 }
 
+const recoveryFile = () =>
+  [
+    __('Photos recovery code'),
+    __('Opens your photos if you lose your devices and your password.'),
+    '',
+    code.value,
+    '',
+    __('Site: {0}', [siteOrigin()]),
+    __('Account: {0}', [getSessionUser() ?? '']),
+  ].join('\n')
+
 async function save() {
   if (!unlocked.value || !code.value || code.value.startsWith('link-')) return
   try {
     currentKey()
     if (native) {
       const { plugin } = await photosShell()
-      if (unlocked.value && code.value && !code.value.startsWith('link-')) await plugin.shareText({ text: code.value })
+      if (unlocked.value && code.value && !code.value.startsWith('link-')) await plugin.shareText({ text: recoveryFile() })
       return
     }
     const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([code.value], { type: 'text/plain' }))
+    link.href = URL.createObjectURL(new Blob([recoveryFile()], { type: 'text/plain' }))
     link.download = 'Photos recovery code.txt'
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
@@ -285,7 +368,7 @@ function confirmSaved() {
 watch(unlocked, async (open) => {
   available.value = false
   hide()
-  canAdd.value = saved.value = false
+  canAdd.value = saved.value = unsaved.value = false
   scope = ''
   if (!open) return
   busy.value = true
@@ -302,12 +385,16 @@ watch(unlocked, async (open) => {
       enabled.value = status.saved && status.biometric
       available.value = status.available && status.saved
     }
-    if (supportsPasskeys()) {
-      const account = await vaultStatus()
-      if (scope !== bound) return
-      canAdd.value = account.envelope === envelope && !usedPasskey(user)
-      hasPassword.value = Boolean(account.password)
-    } else hasPassword.value = Boolean((await vaultStatus()).password)
+    const account = await vaultStatus()
+    if (scope !== bound) return
+    canAdd.value = supportsPasskeys() && account.envelope === envelope && !usedPasskey(user)
+    hasPassword.value = Boolean(account.password)
+    if (account.recovery_saved) saved.value = true
+    else if (account.recovery_saved === false) {
+      if (saved.value) void vaultCall('saved_recovery').catch(() => {})
+      const shows = await recoveryCode(currentKey(), envelope).then(() => true, () => false)
+      if (scope === bound) unsaved.value = shows
+    }
   } catch {
     toast.error(__('Could not check unlock settings.'))
   } finally {

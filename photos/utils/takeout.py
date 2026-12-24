@@ -23,6 +23,7 @@ SUPPLEMENTAL = ".supplemental-metadata"
 SUFFIX = re.compile(r"\.s[a-z-]*$")
 TRUNCATED_AT = 46
 MAX_SIDECAR = 5 * 1024 * 1024
+MAX_MEDIA = 20 * 1024 * 1024 * 1024
 STOP_IMPORT = (vault.PlaintextBlocked, drive.DriveOverQuota, JobTimeoutException)
 
 
@@ -271,23 +272,47 @@ def _sidecar(sidecars, entry):
     if not found:
         return None
     try:
-        return json.loads(found.read())
+        return _used_details(json.loads(found.read()))
     except ValueError:
         return None
 
 
+def _used_details(details):
+    if not isinstance(details, dict):
+        return None
+    used = {
+        "description": str(details.get("description") or "").strip()[:2000],
+        "favorited": bool(details.get("favorited")),
+    }
+    for key, fields in (
+        ("photoTakenTime", ("timestamp",)),
+        ("creationTime", ("timestamp",)),
+        ("geoData", ("latitude", "longitude")),
+        ("geoDataExif", ("latitude", "longitude")),
+    ):
+        values = details.get(key)
+        if isinstance(values, dict):
+            used[key] = {
+                field: values[field] for field in fields if field in values and len(str(values[field])) <= 40
+            }
+    return used
+
+
 def _add(item, favourites, user):
-    from photos.utils.library import add_file
+    from photos.utils.library import add_file, check_quota
 
     entry, details, source, taken = item["entries"][0], item["details"], item["source"], item["taken"]
+    if entry.info.file_size > MAX_MEDIA:
+        raise ValueError("Media file too large")
+    check_quota(user, entry.info.file_size)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / entry.name
         entry.save(path)
         name = add_file(path, user, taken)
 
     updates = {"source": source}
-    if caption := (details.get("description") or "").strip():
-        updates["description"] = caption[:2000]
+    if caption := details.get("description"):
+        updates["description"] = frappe.utils.sanitize_html(caption)
     current = frappe.db.get_value(
         "Photo Metadata", name, ["taken_on", "date_from_file", "latitude", "longitude"], as_dict=True
     )

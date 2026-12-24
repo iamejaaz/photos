@@ -14,6 +14,7 @@ class PhotoPerson(PrivateRow, Document):
         from photos.utils.auto_albums import ALBUM, albums_for
 
         for album in albums_for(self.name):
-            people = json.loads(frappe.db.get_value(ALBUM, album, "auto_people") or "[]")
-            people = [person for person in people if person != self.name]
-            frappe.db.set_value(ALBUM, album, "auto_people", json.dumps(people), update_modified=False)
+            people = json.loads(frappe.db.get_value(ALBUM, album, "auto_people", for_update=True) or "[]")
+            if self.name in people:
+                people = [person for person in people if person != self.name]
+                frappe.db.set_value(ALBUM, album, "auto_people", json.dumps(people), update_modified=False)

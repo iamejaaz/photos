@@ -188,6 +188,7 @@ def status():
         "envelope": envelope,
         "passkeys": json.loads(account.passkey or "[]") if account else [],
         "password": bool(account and account.has_password),
+        "recovery_saved": bool(account and account.recovery_saved),
         "second_way": bool(account and second_way(account)),
     }
 

@@ -21,6 +21,9 @@
               <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.numbers[0]?.number }}</p>
               <p>{{ __('Tap Allow on {0} if it shows this number.', [approval.numbers[0]?.name]) }}</p>
             </template>
+            <p v-for="row in approval.numbers.filter((row) => row.old)" :key="row.number">
+              {{ __('If {0} shows a shorter number, update Photos there and ask again.', [row.name]) }}
+            </p>
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
@@ -88,7 +91,7 @@ import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
 import { remember, restore, trustScope, trustStatus } from './trust'
-import { requestApproval, type Device } from './approval'
+import { requestApproval, type Compared, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
@@ -111,14 +114,14 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: { name: string; number: number }[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: Compared[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
 const askOn = computed(() =>
   approval.value.devices.length === 1
     ? __('Open Photos on {0} and tap Allow.', [approval.value.devices[0].name])
     : __('Open Photos on a device where you are logged in and tap Allow.'))
 const showField = computed(() =>
-  creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
+  creating.value ? !(offerPasskey.value && !typing.value) : typing.value || Boolean(secret.value) || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
   noPassword.value
     ? __('Device code or recovery code')
@@ -138,8 +141,8 @@ const hint = computed(() => {
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
   if (approving.value) return ''
   if (!creating.value) return ''
-  if (!showField.value) return __('Only you can see your photos. A passkey unlocks them with your fingerprint or face.')
-  return __('Only you can see your photos. Choose a Photos password of at least 12 characters. It is separate from your login.')
+  if (!showField.value) return __('Only you can see your photos. A passkey unlocks them with your fingerprint or face. If you lose it and have no recovery code or other device, nobody can open your photos.')
+  return __('Only you can see your photos. Choose a Photos password of at least 12 characters. It is separate from your login. If you forget it and have no recovery code or other device, nobody can open your photos.')
 })
 const focusField = () => nextTick(() => document.querySelector<HTMLInputElement>('.vault-field input')?.focus())
 watch([loading, recovering, resetting, typing, linking], focusField)
@@ -201,10 +204,10 @@ async function askApproval() {
     const result = await requestApproval(
       status.user,
       scope,
-      (update) => (approval.value = { ...approval.value, ...update, state: update.numbers ? 'number' : approval.value.state }),
+      (update) => (approval.value = { ...approval.value, ...update, state: update.numbers ? 'number' : update.devices?.length ? 'waiting' : 'off' }),
       () => current() && !unlocked.value,
     )
-    if (typeof result === 'string') approval.value = { state: result, numbers: [], devices: approval.value.devices }
+    if (typeof result === 'string') approval.value = { state: approval.value.state === 'off' ? 'off' : result, numbers: [], devices: approval.value.devices }
     else if (unlocked.value) result.fill(0)
     else await ready(result, true)
   } catch {
@@ -221,6 +224,15 @@ async function setup(password: string | undefined, passkey?: Awaited<ReturnType<
   creating.value = false
   scope = await trustScope(site, created.user, created.envelope)
   await ready(await restore(site, scope))
+  toast.success(
+    passkey
+      ? __('Passkey saved. Keep a recovery code too, in case you lose it.')
+      : __('Photos password saved. Keep a recovery code too, in case you forget it.'),
+    {
+      duration: 10000,
+      action: { label: __('Get code'), onClick: () => openSettings('security') },
+    },
+  )
 }
 
 let tried = 0
@@ -277,10 +289,6 @@ async function submit() {
     if (creating.value) {
       await setup(input)
       again.value = ''
-      toast.success(__('Photos password saved. Keep a recovery code too, in case you forget it.'), {
-        duration: 10000,
-        action: { label: __('Get code'), onClick: () => openSettings('security') },
-      })
       return
     }
     if (!status.envelope) return

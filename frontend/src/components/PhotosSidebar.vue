@@ -154,7 +154,7 @@ const menuItems = computed(() => [
         label: __('Sign out'),
         icon: 'lucide-log-out',
         onClick: async () => {
-          if (!(await maySignOut())) return
+          if (!(await maySignOut('signOut'))) return
           await forgetDevice()
           clearRecentSearches()
           useSessionStore().logout.submit()

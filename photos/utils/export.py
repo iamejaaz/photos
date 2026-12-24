@@ -7,13 +7,15 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import add_to_date, now_datetime
 
 from photos import drive
 
 JPEG = {".jpg", ".jpeg"}
+ZIP_YEARS = (1980, 1, 1, 0, 0, 0), (2107, 12, 31, 23, 59, 58)
 PROGRESS_SECONDS = 1
 DOWNLOAD_TTL = 60 * 60
+STORED = "photos-stored-exports"
 
 
 STALE_SECONDS = 30 * 60
@@ -108,7 +110,25 @@ def _build(user, files, title, by_album, export_id=None, token=None):
         with open(target, "rb") as handle:
             blob = put_blob(handle, is_private=True, filename=file_name)
     frappe.db.commit()
-    return signed_url_for_blob(blob, file_name, DOWNLOAD_TTL, as_attachment=True), file_name, skipped
+    url = signed_url_for_blob(blob, file_name, DOWNLOAD_TTL, as_attachment=True)
+    frappe.cache.hset(STORED, blob.name, time.time())
+    return url, file_name, skipped
+
+
+def delete_expired():
+    from frappe.storage.gc import delete_blob
+
+    cutoff = add_to_date(now_datetime(), seconds=-DOWNLOAD_TTL)
+    stats = {"bytes_delete_errors": 0}
+    for name, stored in frappe.cache.hgetall(STORED).items():
+        if time.time() - stored <= DOWNLOAD_TTL:
+            continue
+        name = frappe.safe_decode(name)
+        blob = frappe.db.get_value("File Blob", name, ["name", "key", "driver", "is_private"], as_dict=True)
+        if blob:
+            delete_blob(blob, cutoff, frappe.logger("storage"), stats)
+            frappe.db.commit()
+        frappe.cache.hdel(STORED, name)
 
 
 def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
@@ -133,7 +153,8 @@ def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
                 )
             folder_name = by_album or str(row.taken.year)
             arcname = _unique(f"{folder_name}/{safe_name(row.title, row.name)}", used)
-            info = zipfile.ZipInfo(arcname, date_time=row.taken.timetuple()[:6])
+            first, last = ZIP_YEARS
+            info = zipfile.ZipInfo(arcname, date_time=min(max(row.taken.timetuple()[:6], first), last))
             try:
                 if PurePosixPath(row.title).suffix.lower() in JPEG:
                     archive.writestr(info, with_metadata(drive.read_bytes(row.name, system=True), row))

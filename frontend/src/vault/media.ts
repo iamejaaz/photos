@@ -12,7 +12,7 @@ let confirmed = false
 
 type Entry = {
   wrap?: FileWrap
-  scope?: AbortSignal
+  owners?: Set<AbortSignal>
   title: string
   revision?: string
   meta?: Preview
@@ -88,7 +88,7 @@ export async function readEncrypted(kind: 'preview' | 'original' | 'live', name:
     : '/api/method/photos.api.vault.' + kind + '?node='
   const response = await privateFetch(path + encodeURIComponent(name), { signal, priority })
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream')
-    throw new Error(__('Could not load encrypted media.'))
+    throw Object.assign(new Error(__('Could not load encrypted media.')), { status: response.status })
   return response
 }
 
@@ -188,10 +188,15 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   const scoped: string[] = []
   for (const [name, entry] of retained) {
     const existing = entries.get(name)
-    if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta && !existing.scope) continue
+    const owned = keep && request && (!existing || existing.owners)
+    const owners = owned ? new Set(existing?.owners).add(request) : undefined
+    if (owned) scoped.push(name)
+    if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta) {
+      existing.owners = owners
+      continue
+    }
     if (existing && existing !== entry) release(existing)
-    entry.scope = keep ? request : undefined
-    if (entry.scope) scoped.push(name)
+    entry.owners = owners
     entries.set(name, entry)
   }
   if (scoped.length)
@@ -200,7 +205,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       () => {
         for (const name of scoped) {
           const entry = entries.get(name)
-          if (entry && entry.scope === request) {
+          if (entry?.owners?.delete(request) && !entry.owners.size) {
             release(entry)
             entries.delete(name)
           }
@@ -257,7 +262,16 @@ export async function prepareLive(name: string, album?: string) {
 export async function originalFile(photo: Photo) {
   const entries = photo.album ? shared : personal
   const url = await prepareOriginal(photo.name, photo.album)
-  return { name: entries.get(photo.name)!.meta!.name, blob: await (await fetch(url)).blob() }
+  const { name, date, live } = entries.get(photo.name)!.meta!
+  const blob = await (await fetch(url)).blob()
+  const motion = live && (await prepareLive(photo.name, photo.album).catch(() => undefined))
+  return {
+    name,
+    blob,
+    date: new Date(photo.taken || date),
+    clip: motion ? await (await fetch(motion)).blob() : undefined,
+    clipMissed: Boolean(live && !motion),
+  }
 }
 
 export async function saveOriginal(photo: Photo) {

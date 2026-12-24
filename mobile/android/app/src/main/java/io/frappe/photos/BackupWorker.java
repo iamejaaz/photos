@@ -16,6 +16,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
 import androidx.annotation.NonNull;
+import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import androidx.work.ForegroundInfo;
@@ -224,11 +225,8 @@ public class BackupWorker extends Worker {
                     return VaultPhoto.filename(key, hash);
                 });
                 List<String> hashes = results(pool.invokeAll(hashing));
-                JSONArray request = new JSONArray();
-                for (String hash : hashes) if (hash != null) request.put(hash);
-                JSONArray missing = request.length() > 0 ? client.missing(request) : new JSONArray();
-                List<String> wanted = new ArrayList<>();
-                for (int i = 0; missing != null && i < missing.length(); i++) wanted.add(missing.optString(i));
+                List<String> wanted = missing(hashes);
+                if (!wanted.isEmpty() && readsLocation(getApplicationContext())) useStoredCopies(pool, batch, hashes, wanted);
                 List<Callable<Void>> uploads = new ArrayList<>();
                 for (int i = 0; i < batch.size(); i++) {
                     Item item = batch.get(i);
@@ -239,7 +237,7 @@ public class BackupWorker extends Worker {
                         try {
                             if (wanted.contains(hash) || !client.verified(hash, item.size)) {
                                 uploadPhoto(folder, hash, () -> {
-                                    InputStream stream = getApplicationContext().getContentResolver().openInputStream(item.uri);
+                                    InputStream stream = open(getApplicationContext(), item);
                                     if (stream == null) throw new IOException("Could not read photo");
                                     return stream;
                                 }, item.name, item.mime, item.size, item.modified);
@@ -276,6 +274,40 @@ public class BackupWorker extends Worker {
             Thread.currentThread().interrupt();
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    private List<String> missing(List<String> hashes) throws IOException {
+        JSONArray request = new JSONArray();
+        for (String hash : hashes) if (hash != null) request.put(hash);
+        JSONArray missing = request.length() > 0 ? client.missing(request) : new JSONArray();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < missing.length(); i++) names.add(missing.optString(i));
+        return names;
+    }
+
+    @RequiresApi(31)
+    private void useStoredCopies(ExecutorService pool, List<Item> batch, List<String> hashes, List<String> wanted)
+            throws IOException, InterruptedException {
+        List<Callable<String>> hashing = new ArrayList<>();
+        for (int i = 0; i < batch.size(); i++) {
+            Item item = batch.get(i);
+            String original = hashes.get(i);
+            hashing.add(() -> {
+                if (original == null || !wanted.contains(original)) return original;
+                String hash = hashWithoutLocation(getApplicationContext(), item);
+                if (hash == null) return original;
+                return VaultPhoto.filename(key, hash);
+            });
+        }
+        List<String> redacted = results(pool.invokeAll(hashing));
+        List<String> changed = new ArrayList<>();
+        for (int i = 0; i < redacted.size(); i++) {
+            if (redacted.get(i) != null && !redacted.get(i).equals(hashes.get(i))) changed.add(redacted.get(i));
+        }
+        List<String> missing = missing(changed);
+        for (int i = 0; i < redacted.size(); i++) {
+            if (!missing.contains(redacted.get(i))) hashes.set(i, redacted.get(i));
         }
     }
 
@@ -325,9 +357,36 @@ public class BackupWorker extends Worker {
 
     private String hashOf(Item item) { return hashOf(getApplicationContext(), item); }
 
+    private static boolean readsLocation(Context context) {
+        return Build.VERSION.SDK_INT >= 31 && granted(context, Manifest.permission.ACCESS_MEDIA_LOCATION);
+    }
+
+    private static InputStream open(Context context, Item item) throws IOException {
+        ContentResolver resolver = context.getContentResolver();
+        if (readsLocation(context)) {
+            try {
+                return resolver.openInputStream(MediaStore.setRequireOriginal(item.uri));
+            } catch (UnsupportedOperationException ignored) {
+            }
+        }
+        return resolver.openInputStream(item.uri);
+    }
+
+    @RequiresApi(31)
+    private static String hashWithoutLocation(Context context, Item item) {
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            Uri uri = MediaStore.getRedactedUri(resolver, item.uri);
+            InputStream in = uri == null ? null : resolver.openInputStream(uri);
+            return in == null ? null : sha256(in);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     static String hashOf(Context context, Item item) {
         try {
-            InputStream in = context.getContentResolver().openInputStream(item.uri);
+            InputStream in = open(context, item);
             return in == null ? null : sha256(in);
         } catch (IOException | SecurityException e) {
             return null;

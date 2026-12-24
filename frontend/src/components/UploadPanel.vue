@@ -13,9 +13,9 @@
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
       <span class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ title }}</span>
       <Button
-        v-if="!upload.active && (failed || count('cancelled'))"
+        v-if="!upload.active && (retryable || count('cancelled'))"
         variant="ghost"
-        :label="failed ? __('Retry') : __('Resume')"
+        :label="retryable ? __('Retry') : __('Resume')"
         @click="retryUploads"
       />
       <Button v-if="upload.active" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
@@ -42,7 +42,7 @@
         <span class="min-w-0 flex-1">
           <span class="block truncate text-p-sm text-ink-gray-8">{{ item.name }}</span>
           <span v-if="NOTES[item.status]" class="block truncate text-p-xs text-ink-gray-5">
-            {{ (item.status === 'failed' && item.error) || NOTES[item.status] }}
+            {{ item.error || NOTES[item.status] }}
           </span>
         </span>
         <LoadingIndicator v-if="item.status === 'uploading'" class="size-4 shrink-0 text-ink-gray-6" />
@@ -80,6 +80,7 @@ const NOTES: Partial<Record<UploadStatus, string>> = {
 }
 const count = (status: string) => upload.items.filter((item) => item.status === status).length
 const failed = computed(() => count('failed'))
+const retryable = computed(() => upload.items.some((item) => item.status === 'failed' && !item.final))
 const CLOSE_MS = 5000
 let closing: ReturnType<typeof setTimeout> | undefined
 watch(
@@ -117,7 +118,7 @@ const title = computed(() => {
     failed.value && __('{0} failed', [failed.value]),
     cancelled && __('{0} cancelled', [cancelled]),
     skipped && __('{0} already in Photos', [skipped]),
-    unsupported && __('{0} not a photo or video', [unsupported]),
+    unsupported && __('{0} not supported', [unsupported]),
   ].filter(Boolean)
   if (cancelled && !done && others.length === 1) return __('Upload cancelled')
   if (skipped && !done && others.length === 1) return __('Already in Photos')

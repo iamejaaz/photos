@@ -1,7 +1,7 @@
 <template>
-  <PhotosHeader :title="__('Folders')" hide-upload />
+  <PhotosHeader :title="__('Folders')" hide-upload :offer-unlock="folders.length > 0" />
   <LoadFailed v-if="status === 'failed'" :retrying="retrying" @retry="load" />
-  <div v-else-if="status === 'loading'" class="flex justify-center py-16">
+  <div v-else-if="status === 'loading' || (settling && !folders.length)" class="flex justify-center py-16">
     <LoadingIndicator class="size-5" />
   </div>
   <div v-else class="grid grid-cols-2 gap-x-4 gap-y-6 p-3 sm:grid-cols-3 sm:p-5 lg:grid-cols-4 xl:grid-cols-5">
@@ -32,13 +32,14 @@
       </div>
     </router-link>
   </div>
-  <div v-if="status === 'ready' && !folders.length" class="py-24 text-center text-base text-ink-gray-5">
+  <LockedPhotos v-if="status === 'ready' && locked" />
+  <div v-else-if="status === 'ready' && !settling && !folders.length" class="py-24 text-center text-base text-ink-gray-5">
     {{ __('No Drive folders with photos yet.') }}
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { LoadingIndicator, usePageMeta } from 'frappe-ui'
 import LucideFolder from '~icons/lucide/folder'
 
@@ -46,12 +47,17 @@ import { appPageMeta } from '@/platform/page-meta'
 import { type Folder, getFolders } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import LoadFailed from '../components/LoadFailed.vue'
+import LockedPhotos from '../components/LockedPhotos.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { itemCount } from '../utils'
+import { enrolled, settling, unlocked } from '../vault/session'
 
 const folders = ref<Folder[]>([])
 const status = ref<'loading' | 'failed' | 'ready'>('loading')
 const retrying = ref(false)
+const locked = computed(
+  () => enrolled.value === true && !unlocked.value && !settling.value && !folders.value.length,
+)
 
 async function load() {
   retrying.value = status.value === 'failed'

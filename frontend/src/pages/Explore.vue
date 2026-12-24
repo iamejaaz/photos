@@ -1,7 +1,8 @@
 <template>
-  <PhotosHeader account :title="__('Explore')" searchable hide-upload />
+  <PhotosHeader account :title="__('Explore')" searchable hide-upload :hide-unlock="locked" />
   <LoadFailed v-if="failed" :title="__('Could not load Explore')" :retrying="retrying" @retry="load" />
-  <div v-else-if="!data" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
+  <div v-else-if="!data || (settling && empty)" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
+  <LockedPhotos v-else-if="locked" />
   <div v-else-if="empty" class="flex flex-col items-center justify-center gap-3 px-6 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideCompass class="size-6 text-ink-gray-6" />
@@ -168,10 +169,11 @@ import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
 import { type FaceScan, type Person, getPeople, noPeopleText, personLink } from '../resources/people'
 import { type Place, getExplore, getPlaces, getScanPending } from '../resources/photos'
-import { unlocked } from '../vault/session'
+import { enrolled, settling, unlocked } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
+import LockedPhotos from '../components/LockedPhotos.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { itemCount } from '../utils'
 
@@ -208,6 +210,9 @@ const shownPeople = computed(() =>
 const peopleLoaded = ref(false)
 const scan = ref<FaceScan & { enabled?: boolean }>({})
 const looking = computed(() => Boolean(scan.value.total && (scan.value.scanned ?? 0) < scan.value.total))
+const locked = computed(
+  () => Boolean(empty.value) && !looking.value && enrolled.value === true && !unlocked.value && !settling.value,
+)
 const poll = useIntervalFn(load, 10000, { immediate: false })
 const pending = ref(0)
 const active = ref(true)

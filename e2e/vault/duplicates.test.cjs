@@ -49,6 +49,7 @@ test('verify duplicate contents on reselect, retry, conflict and within the same
     './crypto': codec,
   })
   const drive = load('resources/drive', {
+    '@/boot/session': { getSessionUser: () => 'user' },
     '../vault/media': media,
     '../vault/session': session,
     '../vault/crypto': codec,

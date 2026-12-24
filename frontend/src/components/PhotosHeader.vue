@@ -163,7 +163,7 @@
       { label: __('Delete forever'), variant: 'solid', theme: 'red', onClick: deleteSelected },
     ]"
   />
-  <div v-if="account && loggedIn && !hideUnlock" class="flex flex-col"><UnlockBar /></div>
+  <div v-if="loggedIn && (account ? !hideUnlock : offerUnlock && enrolled && !unlocked && !settling)" class="flex flex-col"><UnlockBar /></div>
 </template>
 
 <script setup lang="ts">
@@ -215,7 +215,7 @@ import {
   trash,
 } from '../data/actions'
 import { clearSelection, selection } from '../data/selection'
-import { enrolled } from '../vault/session'
+import { enrolled, settling, unlocked } from '../vault/session'
 import { accountSheet, editMetadata, makeCollage, openShare, makeMovie } from '../data/dialogs'
 import { mediaUrl } from '../resources/media'
 import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
@@ -240,6 +240,7 @@ const props = withDefaults(
     album?: Album
     hideUpload?: boolean
     hideUnlock?: boolean
+    offerUnlock?: boolean
     searchable?: boolean
     account?: boolean
   }>(),

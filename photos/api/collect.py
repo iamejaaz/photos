@@ -119,6 +119,8 @@ def _pixels(content, suffix):
     try:
         with Image.open(BytesIO(content)) as image:
             return image.width * image.height
+    except Image.DecompressionBombError:
+        return MAX_PIXELS + 1
     except Exception:
         return 0
 
@@ -142,7 +144,7 @@ def _looks_valid(content, suffix):
     if suffix not in IMAGE:
         return False
     if suffix in {".heic", ".heif"}:
-        return content[4:8] == b"ftyp"
+        return content[4:8] == b"ftyp" and _pixels(content, suffix) <= MAX_PIXELS
     from io import BytesIO
 
     from PIL import Image

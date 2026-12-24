@@ -1,6 +1,8 @@
 import frappe
+from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
 from photos import drive
+from photos.utils.export import delete_expired
 from photos.utils.formats import derived_path
 
 FILE_ROWS = (
@@ -11,6 +13,7 @@ FILE_ROWS = (
     "Photo Archive",
     "Photo Hidden",
 )
+SHARED_ALBUMS = "photos-shared-albums"
 
 
 def sweep_missing():
@@ -29,6 +32,7 @@ def sweep_missing():
     forget_rows(missing)
     restore_album_folders()
     frappe.db.commit()
+    delete_expired()
     folder = derived_path("x", "").parent
     copies = {path.name.split(".", 1)[0] for path in folder.iterdir()}
     gone = set(missing) | (copies - _existing(copies))
@@ -37,6 +41,7 @@ def sweep_missing():
 
 
 def restore_album_folders():
+    from photos.api.albums import _shares
     from photos.photos.doctype.photo_album.photo_album import create_node
 
     album, node = frappe.qb.DocType("Photo Album"), frappe.qb.DocType("Drive Node")
@@ -48,11 +53,45 @@ def restore_album_folders():
         .select(album.name, album.owner, album.title)
         .run()
     )
+    shared = set(frappe.cache.get_value(SHARED_ALBUMS) or [])
+    waiting = set()
+    restored = {}
     for name, owner, title in rows:
         try:
-            frappe.db.set_value("Photo Album", name, "node", create_node(owner, title), update_modified=False)
+            folder = create_node(owner, title)
+            frappe.db.set_value("Photo Album", name, "node", folder, update_modified=False)
         except Exception:
             frappe.log_error(f"Photos could not restore the folder of album {name}")
+            waiting.add(name)
+            continue
+        if folder and name in shared:
+            restored.setdefault(owner, []).append(name)
+    for owner, names in restored.items():
+        _ask_to_share_again(names, owner)
+    owners = dict(frappe.get_all("Photo Album", fields=["name", "owner"], as_list=True))
+    current = {row.album for row in _shares(None) if row.principal != owners.get(row.album)}
+    frappe.cache.set_value(SHARED_ALBUMS, list(current | (shared & waiting)))
+
+
+def _ask_to_share_again(albums, owner):
+    one = len(albums) == 1
+    enqueue_create_notification(
+        owner,
+        {
+            "type": "Alert",
+            "document_type": "Photo Album",
+            "document_name": albums[0],
+            "link": f"/photos/albums/{albums[0]}" if one else "/photos/albums",
+            "from_user": owner,
+            "subject": frappe._(
+                "The folder of a shared album was deleted in Drive. Share the album again so others can open it."
+            )
+            if one
+            else frappe._(
+                "The folders of {0} shared albums were deleted in Drive. Share the albums again so others can open them."
+            ).format(len(albums)),
+        },
+    )
 
 
 def _existing(names):

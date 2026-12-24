@@ -43,10 +43,15 @@
                 <LucideShare2 class="size-5" />
               </button>
             </Tooltip>
-            <Tooltip v-if="inDrive && canEdit" :text="isVideo(photo) ? __('Trim') : __('Edit')">
+            <Tooltip
+              v-if="inDrive && (canEdit || trimBlocked)"
+              :text="trimBlocked ? TRIM_NOTE : isVideo(photo) ? __('Trim') : __('Edit')"
+            >
               <button
                 class="flex lightbox-button max-sm:hidden"
-                @click="editing = true"
+                :class="{ 'opacity-50': trimBlocked }"
+                :aria-disabled="trimBlocked"
+                @click="edit"
                 :aria-label="isVideo(photo) ? __('Trim') : __('Edit')"
               >
                 <LucideSlidersHorizontal class="size-5" />
@@ -181,7 +186,7 @@
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
-                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
                   <span
                     v-if="photo.encrypted && photo.download === 0 && !broken"
                     class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"
@@ -282,7 +287,13 @@
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
-          <button v-if="inDrive && canEdit" class="viewer-action" @click="editing = true">
+          <button
+            v-if="inDrive && (canEdit || trimBlocked)"
+            class="viewer-action"
+            :class="{ 'opacity-50': trimBlocked }"
+            :aria-disabled="trimBlocked"
+            @click="edit"
+          >
             <LucideSlidersHorizontal class="size-5" />
             {{ isVideo(photo) ? __('Trim') : __('Edit') }}
           </button>
@@ -600,6 +611,7 @@ import LucideX from '~icons/lucide/x'
 import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
+import { isHeic } from '../vault/crypto'
 import { prepareLive, prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
@@ -649,6 +661,16 @@ const canEdit = computed(() => {
   if (current.encrypted) return !isVideo(current) && unlocked.value && current.download !== 0
   return !isVideo(current) || enrolled.value === false
 })
+const TRIM_NOTE = __('Trim is not available when encryption is on')
+const trimBlocked = computed(() => {
+  const current = photo.value
+  if (!current?.write || current.download === 0 || !isVideo(current)) return false
+  return Boolean(current.encrypted || enrolled.value)
+})
+function edit() {
+  if (trimBlocked.value) toast.info(TRIM_NOTE)
+  else editing.value = true
+}
 const loaded = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
@@ -932,8 +954,10 @@ watch(
       }
       try {
         await prepareOriginal(current.name, current.album)
-      } catch {
+      } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
+        if ((error as { status?: number }).status === 403 && current.album && albumActions.value?.album === current.album)
+          albumActions.value.recheck()
         return
       }
       if (photo.value !== current) return

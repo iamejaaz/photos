@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader :title="__('People')" hide-upload>
+  <PhotosHeader :title="__('People')" hide-upload :offer-unlock="people.length > 0">
     <template #actions>
       <Button v-if="data?.enabled && data.people.length" variant="ghost" @click="showHidden = !showHidden">
         {{ showHidden ? __('Hide hidden people') : __('Show hidden people') }}

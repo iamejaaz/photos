@@ -339,9 +339,11 @@ final class BackupClient {
 
     private synchronized void refresh() throws IOException {
         String form;
+        String sent;
         synchronized (BackupStore.class) {
             checkAccount();
-            form = "grant_type=refresh_token&refresh_token=" + encode(store.refreshToken()) + "&client_id=" + encode(store.clientId());
+            sent = store.refreshToken();
+            form = "grant_type=refresh_token&refresh_token=" + encode(sent) + "&client_id=" + encode(store.clientId());
         }
         Response response = postForm(site + TOKEN, form);
         checkAccount();
@@ -351,6 +353,7 @@ final class BackupClient {
             if (response.status == 429) throw new IOException("The site is busy");
             synchronized (BackupStore.class) {
                 checkAccount();
+                if (!sent.equals(store.refreshToken())) return;
                 if (response.status >= 400 || !data.has("access_token")) {
                     store.signOut();
                     throw new SignedOut();

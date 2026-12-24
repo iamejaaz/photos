@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader :title="__('Duplicates')" hide-upload>
+  <PhotosHeader :title="__('Duplicates')" hide-upload :offer-unlock="groups.length > 0">
     <template #actions>
       <Button v-if="groups.length" variant="solid" :loading="busy" @click="cleanAll">
         {{ __('Keep best, trash {0}', [extraCount]) }}
@@ -11,20 +11,17 @@
     {{ __('Checking your encrypted photos: {0} of {1}', [checking.done, checking.total]) }}
   </div>
   <LoadFailed v-if="failed" :retrying="loading" @retry="load" />
-  <div v-else-if="loading || (scanning && !groups.length)" class="flex justify-center py-16">
+  <div v-else-if="loading || ((scanning || settling) && !groups.length)" class="flex justify-center py-16">
     <LoadingIndicator v-if="loading || !checking" class="size-5" />
   </div>
+  <LockedPhotos v-else-if="locked && !groups.length" />
   <div v-else-if="!groups.length" class="flex flex-col items-center gap-3 py-24 text-center">
     <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
       <LucideCopyCheck class="size-6 text-ink-gray-6" />
     </div>
     <div class="text-lg font-medium text-ink-gray-8">{{ __('No duplicates found') }}</div>
     <div class="max-w-sm text-base text-ink-gray-5">
-      {{
-        enrolled && !unlocked
-          ? __('Unlock Photos to check your encrypted photos for copies that look the same.')
-          : __('Photos you uploaded more than once, or resized copies, show up here.')
-      }}
+      {{ __('Photos you uploaded more than once, or resized copies, show up here.') }}
     </div>
   </div>
   <div v-else class="flex flex-col gap-6 p-3 sm:p-5">
@@ -85,8 +82,9 @@ import { appPageMeta } from '@/platform/page-meta'
 import { thumbnailUrl } from '../resources/media'
 import { trashNodes } from '../resources/drive'
 import LoadFailed from '../components/LoadFailed.vue'
+import LockedPhotos from '../components/LockedPhotos.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
-import { enrolled, unlocked } from '../vault/session'
+import { enrolled, settling, unlocked } from '../vault/session'
 
 interface Row {
   name: string
@@ -98,6 +96,7 @@ interface Row {
 }
 
 const groups = ref<Row[][]>([])
+const locked = computed(() => enrolled.value === true && !unlocked.value && !settling.value)
 const loading = ref(true)
 const failed = ref(false)
 const busy = ref(false)

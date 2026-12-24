@@ -15,7 +15,7 @@ test('mobile remembers by default, authenticates mode changes and forgets on log
     vaultTrustStatus: () => ({ available: false, saved: !!record, biometric: record?.biometric }),
     saveVaultKey: (options) => { record = options },
     unlockVaultKey: () => record,
-    forgetVaultKey: () => { record = undefined },
+    forgetVaultKey: ({ scope }) => { if (record?.scope === scope) record = undefined },
   }
   const api = await import('../../frontend/src/vault/crypto.ts')
   const trust = load('vault/trust', {
@@ -29,7 +29,9 @@ test('mobile remembers by default, authenticates mode changes and forgets on log
   storage.set('photos.trust:' + site, 'saving:' + scope)
   assert.equal(trust.hasDeviceKey(site), false)
   await trust.remember(site, scope, key, () => true)
-  await assert.rejects(trust.remember(site, 'other', key, () => true))
+  await trust.remember(site, 'other', key, () => true)
+  assert.equal(record.scope, 'other')
+  await trust.remember(site, scope, key, () => true)
   assert.equal(record.scope, scope)
   assert.equal(record.biometric, false)
   assert.equal((await trust.trustStatus(scope)).saved, true)

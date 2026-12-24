@@ -17,7 +17,7 @@ export function hasDeviceKey(site: string) {
 }
 export const ownsDeviceKey = (site: string) => held(localStorage.getItem(marker(site)))
 
-export async function maySignOut() {
+export async function maySignOut(action: 'lock' | 'signOut' = 'lock', confirmed = false) {
   try {
     if (!hasDeviceKey(siteOrigin())) return true
   } catch { /* Check the account if storage is unavailable. */ }
@@ -32,14 +32,15 @@ export async function maySignOut() {
     )
     return false
   }
-  return confirmForget()
+  const message = confirmed ? '' : reopenWarning()
+  return !message || (await import('./confirmForget')).confirmForget(message, action === 'signOut')
 }
 
-export function confirmForget(site = siteOrigin()) {
+export function reopenWarning(site = siteOrigin()) {
   try {
-    if (!hasDeviceKey(site)) return true
+    if (!hasDeviceKey(site)) return ''
   } catch { /* Show the warning if storage is unavailable. */ }
-  return window.confirm(__('Lock photos on this device? You will need your passkey, your Photos password or another device to open them again.'))
+  return __('You will need your passkey, your Photos password or another device to open your photos again.')
 }
 
 const store = createStore('photos-trust', 'keys')
@@ -101,15 +102,18 @@ export async function forgetDevice(site = siteOrigin()) {
 export async function remember(site: string, scope: string, key: VaultKey, current: () => boolean) {
   // A missing or invalidated device key must not silently drop a biometric requirement.
   const previous = localStorage.getItem(marker(site))
-  if (!current() || (hasDeviceKey(site) && native)) throw new Error()
-  if (previous && previous !== scope && !previous.startsWith(saving)) await remove(previous).catch(() => {})
+  const replaced = native && held(previous) ? previous : null
+  if (!current() || replaced === scope) throw new Error()
+  if (!native && previous && previous !== scope && held(previous)) await remove(previous).catch(() => {})
+  const status = replaced ? await trustStatus(replaced) : null
+  const biometric = !!status && (!status.saved || status.biometric)
   // Only publish the marker after the key write completes. Interrupted first
   // writes may be retried because no registration request has been sent yet.
-  const pending = saving + scope
-  localStorage.setItem(marker(site), pending)
+  const pending = replaced ?? saving + scope
+  if (!replaced) localStorage.setItem(marker(site), pending)
   try {
     if (native) {
-      await (await photosShell()).plugin.saveVaultKey({ scope, key: base64(key), biometric: false })
+      await (await photosShell()).plugin.saveVaultKey({ scope, key: base64(key), biometric })
     } else {
       const wrap = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
       const iv = crypto.getRandomValues(new Uint8Array(12))
@@ -119,10 +123,11 @@ export async function remember(site: string, scope: string, key: VaultKey, curre
     if (!current() || localStorage.getItem(marker(site)) !== pending) throw new Error()
     localStorage.setItem(marker(site), scope)
   } catch (error) {
-    if (localStorage.getItem(marker(site)) === pending) localStorage.removeItem(marker(site))
+    if (!replaced && localStorage.getItem(marker(site)) === pending) localStorage.removeItem(marker(site))
     await remove(scope).catch(() => {})
     throw error
   }
+  if (replaced) await remove(replaced).catch(() => {})
 }
 
 export async function restore(site: string, scope: string) {

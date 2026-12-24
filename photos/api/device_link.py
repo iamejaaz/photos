@@ -30,3 +30,8 @@ def claim(link_id: str, user: str):
     if not packet:
         frappe.throw("Device link expired or already used")
     return packet.decode("ascii")
+
+
+@frappe.whitelist(methods=["POST"])
+def status(link_id: str, user: str):
+    return frappe.cache.get(_slot(link_id, user)) is not None

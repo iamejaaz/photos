@@ -4,6 +4,7 @@ from frappe.utils.password import remove_encrypted_password
 from pypika import functions as fn
 
 from photos import drive
+from photos.utils import lock_user
 from photos.utils.formats import derived_path
 
 DELETION_REQUEST = "Personal Data Deletion Request"
@@ -28,7 +29,10 @@ def delete_library():
 @frappe.whitelist(methods=["POST"])
 def delete_account():
     user = _own_account()
-    if frappe.db.exists(DELETION_REQUEST, {"email": user, "status": ["in", OPEN_REQUEST]}):
+    lock_user(user)
+    if frappe.db.get_value(
+        DELETION_REQUEST, {"email": user, "status": ["in", OPEN_REQUEST]}, "name", for_update=True
+    ):
         return
     try:
         frappe.get_doc({"doctype": DELETION_REQUEST, "email": user}).insert(ignore_permissions=True)

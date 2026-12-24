@@ -7,17 +7,17 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
-from frappe.utils import formatdate, get_datetime, get_url, now_datetime
+from frappe.utils import cint, formatdate, get_datetime, get_url, now_datetime
 from frappe.utils.password import delete_all_passwords_for, get_decrypted_password
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import ACTIVE, GENERAL, PAGE_SIZE, Hidden, media_base, media_query
+from photos.api.photos import ACTIVE, GENERAL, MAX_PAGE_SIZE, PAGE_SIZE, Hidden, media_base, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
 from photos.utils.privacy import impersonating
-from photos.utils import names
+from photos.utils import lock_user, names
 
 ALBUM = "Photo Album"
 Album = frappe.qb.DocType(ALBUM)
@@ -125,17 +125,23 @@ def _has_public_link(album):
 
 @frappe.whitelist(allow_guest=True)
 def album_gate(album: str):
-    doc = frappe.db.get_value(ALBUM, album, ["title", "owner", "link_expires_on"], as_dict=True)
+    _check_lookups(album)
+    doc = frappe.db.get_value(ALBUM, album, ["title", "owner", "link_expires_on", "encrypted"], as_dict=True)
     if not doc:
+        _count_failed_lookup()
         return {"missing": True, "expired": False, "locked": False}
     if not _has_public_link(album):
+        _count_failed_lookup()
         frappe.throw("This album isn't shared with you.", frappe.PermissionError)
     expired = bool(doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on))
     password = get_decrypted_password(ALBUM, album, "link_password", raise_exception=False)
     locked = not expired and bool(password) and not _unlocked(album, password)
     gate = {"expired": expired, "locked": locked}
     if locked:
-        gate |= {"title": doc.title, "owner_name": frappe.db.get_value("User", doc.owner, "full_name")}
+        gate |= {
+            "title": "" if doc.encrypted else doc.title,
+            "owner_name": frappe.db.get_value("User", doc.owner, "full_name"),
+        }
     return gate
 
 
@@ -255,8 +261,32 @@ OTHERS_FIELDS = ("owner", "folder", "latitude", "longitude", "place")
 
 
 def _require(album, ptype):
-    if not album_access(album)[ptype]:
+    _check_lookups(album)
+    access = album_access(album)
+    if not access["read"] and not _has_public_link(album):
+        _count_failed_lookup()
+    if not access[ptype]:
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    return access
+
+
+def _lookups_key():
+    return frappe.cache.make_key(f"photos-album-lookups:{frappe.local.request_ip}")
+
+
+def _too_many_lookups(album):
+    return cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS and link_only(album)
+
+
+def _check_lookups(album):
+    if _too_many_lookups(album):
+        frappe.throw(_("Too many attempts. Try again in a few minutes."), frappe.RateLimitExceededError)
+
+
+def _count_failed_lookup():
+    key = _lookups_key()
+    if frappe.cache.incr(key) == 1:
+        frappe.cache.expire(key, 10 * 60)
 
 
 def _shares(principals, albums=None):
@@ -401,7 +431,16 @@ def set_auto_people(album: str, people: list[str] | str):
     _plain_album(album)
     people = names(people) or []
     owner = frappe.db.get_value(ALBUM, album, "owner")
-    own = set(frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"))
+    lock_user(owner)
+    own = set(
+        frappe.db.get_values(
+            "Photo Person",
+            {"owner": owner, "name": ["in", people or [""]]},
+            order_by="name",
+            pluck=True,
+            for_update=True,
+        )
+    )
     people = [person for person in people if person in own]
     frappe.db.set_value(ALBUM, album, "auto_people", json.dumps(people) if people else None)
     return auto_albums.backfill(album, people)
@@ -499,8 +538,12 @@ def link_preview(path):
     if len(parts) != 3 or parts[:2] != ["photos", "albums"]:
         return None
     album = parts[2]
+    if _too_many_lookups(album):
+        return None
     doc = frappe.db.get_value(ALBUM, album, ["title", "cover", "owner", "link_expires_on", "encrypted"], as_dict=True)
     if not doc or not _has_public_link(album):
+        if not doc or not album_access(album)["read"]:
+            _count_failed_lookup()
         return None
     if doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on):
         return None
@@ -513,7 +556,8 @@ def link_preview(path):
         cover = doc.cover if doc.cover in items else (items[0] if items else None)
     count = _("1 item") if len(items) == 1 else _("{0} items").format(len(items))
     owner = frappe.db.get_value("User", doc.owner, "full_name")
-    preview = {"title": doc.title, "description": _("{0} shared by {1}").format(count, owner)}
+    title = _("Photo album") if doc.encrypted else doc.title
+    preview = {"title": title, "description": _("{0} shared by {1}").format(count, owner)}
     if cover:
         preview["image"] = get_url(
             f"/api/method/photos.api.media.thumbnail?entity_name={cover}&album={album}&large=1"
@@ -551,9 +595,7 @@ def album_upload_access(album: str, operation: str):
 
 @frappe.whitelist(allow_guest=True)
 def get_album(album: str):
-    access = album_access(album)
-    if not access["read"]:
-        frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    access = _require(album, "read")
     summary = _summaries([album])[0]
     summary.access = access
     if summary.encrypted and access["owner"]:
@@ -586,15 +628,14 @@ def album_files(album: str):
 
 @frappe.whitelist(allow_guest=True)
 def album_photos(album: str, start: int = 0, limit: int | None = None, only: list[str] | str | None = None):
-    access = album_access(album)
-    if not access["read"]:
-        frappe.throw("You don't have access to this album.", frappe.PermissionError)
+    access = _require(album, "read")
     from photos.api.album_keys import members
 
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
     can_download = access["download"]
     private = link_only(album)
-    start, limit = int(start or 0), int(limit or PAGE_SIZE)
+    start = max(cint(start), 0)
+    limit = min(max(cint(limit), 0) or PAGE_SIZE, MAX_PAGE_SIZE)
     user = frappe.session.user
     if doc.encrypted:
         query = members(album).select(AlbumItem.wrapped_key.as_("album_key")).orderby(Node.content_modified, order=Order.desc)
@@ -624,11 +665,14 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         filters={"album": album, "type": "Like", "file": ["in", [row["name"] for row in rows] or [""]]},
         fields=["file", "owner"],
     )
+    liked_by = {}
+    for like in likes:
+        liked_by.setdefault(like.file, []).append(like.owner)
     for row in rows:
         row["mine"] = int(user != "Guest" and row["added_by"] == user)
         row["added_by"] = frappe.utils.get_fullname(row["added_by"])
-        row["likes"] = sum(1 for like in likes if like.file == row["name"])
-        row["liked"] = any(like.file == row["name"] and like.owner == user for like in likes)
+        row["likes"] = len(liked_by.get(row["name"], []))
+        row["liked"] = user in liked_by.get(row["name"], [])
         row["file_url"] = None
         row["album"] = album
         if doc.encrypted:
@@ -647,6 +691,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
 
 
 UNLOCK_FAILURES = 60
+FAILED_LOOKUPS = 500
 SELFIE_MAX_SIZE = 15 * 1024 * 1024
 SELFIE_MAX_PIXELS = 50_000_000
 
