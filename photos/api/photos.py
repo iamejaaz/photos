@@ -17,6 +17,7 @@ from photos.utils import names
 
 Node = frappe.qb.DocType(drive.NODE)
 Container = frappe.qb.DocType(drive.NODE).as_("container")
+Clip = frappe.qb.DocType(drive.NODE).as_("clip")
 Favourite = frappe.qb.DocType(drive.FAVOURITE)
 Grant = frappe.qb.DocType(drive.GRANT)
 User = frappe.qb.DocType("User")
@@ -397,6 +398,18 @@ def timeline(
 @frappe.whitelist()
 def recently_added(start: int = 0, limit: int | None = None, encrypted: int = 0):
     query = media_query(encrypted=cint(encrypted), order=Node.creation).select(Node.creation.as_("added"))
+    return page(query, start, limit)
+
+
+@frappe.whitelist()
+def largest(start: int = 0, limit: int | None = None, encrypted: int = 0):
+    space = Node.size + fn.Coalesce(Clip.size, 0)
+    query = (
+        media_query(encrypted=cint(encrypted), shared=False, archived=None, order=space)
+        .left_join(Clip)
+        .on(Clip.name == Metadata.live_video)
+        .select(space.as_("space"))
+    )
     return page(query, start, limit)
 
 
