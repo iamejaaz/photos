@@ -953,8 +953,10 @@ watch(
       }
       try {
         await prepareOriginal(current.name, current.album)
-      } catch {
+      } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
+        if ((error as { status?: number }).status === 403 && current.album && albumActions.value?.album === current.album)
+          albumActions.value.recheck()
         return
       }
       if (photo.value !== current) return

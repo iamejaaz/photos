@@ -88,7 +88,7 @@ export async function readEncrypted(kind: 'preview' | 'original' | 'live', name:
     : '/api/method/photos.api.vault.' + kind + '?node='
   const response = await privateFetch(path + encodeURIComponent(name), { signal, priority })
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream')
-    throw new Error(__('Could not load encrypted media.'))
+    throw Object.assign(new Error(__('Could not load encrypted media.')), { status: response.status })
   return response
 }
 

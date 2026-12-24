@@ -320,7 +320,7 @@ import { openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum } from '.
 import { useAlbumKey } from '../vault/media'
 import { currentKey, enrolled, requestUnlock, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
-import { albumActions, openLightbox } from '../data/viewer'
+import { albumActions, lightbox, openLightbox } from '../data/viewer'
 import { startExport } from '../data/imports'
 import { itemCount, sharedWith } from '../utils'
 
@@ -803,7 +803,12 @@ async function useAsCover(file: string) {
   loadAlbums()
 }
 
-albumActions.value = { album: props.album, remove: removeItems, cover: useAsCover }
+async function recheck() {
+  await refresh()
+  if (wall.value) lightbox.open = false
+}
+
+albumActions.value = { album: props.album, remove: removeItems, cover: useAsCover, recheck }
 onBeforeUnmount(() => albumActions.value?.album === props.album && (albumActions.value = null))
 
 usePageMeta(() => appPageMeta(album.value?.title, 'Photos'))

@@ -27,6 +27,7 @@ export const albumActions = shallowRef<{
   album: string
   remove: (files: string[]) => unknown
   cover: (file: string) => unknown
+  recheck: () => unknown
 } | null>(null)
 export const memoriesVersion = ref(0)
 export const memoryStory = reactive<{ open: boolean; memories: Memory[]; memory: number; index: number }>({
