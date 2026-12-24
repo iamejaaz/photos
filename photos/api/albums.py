@@ -486,15 +486,20 @@ def link_preview(path):
     if len(parts) != 3 or parts[:2] != ["photos", "albums"]:
         return None
     album = parts[2]
-    doc = frappe.db.get_value(ALBUM, album, ["title", "cover", "owner", "link_expires_on"], as_dict=True)
+    doc = frappe.db.get_value(ALBUM, album, ["title", "cover", "owner", "link_expires_on", "encrypted"], as_dict=True)
     if not doc or not _has_public_link(album):
         return None
     if doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on):
         return None
     if get_decrypted_password(ALBUM, album, "link_password", raise_exception=False):
         return None
-    items = visible_files(album, Order.desc)
-    cover = doc.cover if doc.cover in items else (items[0] if items else None)
+    from photos.api.album_keys import members
+
+    if doc.encrypted:
+        items, cover = members(album).select(Node.name).run(pluck=True), None
+    else:
+        items = visible_files(album, Order.desc)
+        cover = doc.cover if doc.cover in items else (items[0] if items else None)
     count = _("1 item") if len(items) == 1 else _("{0} items").format(len(items))
     owner = frappe.db.get_value("User", doc.owner, "full_name")
     preview = {"title": doc.title, "description": _("{0} shared by {1}").format(count, owner)}
