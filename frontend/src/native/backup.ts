@@ -8,6 +8,7 @@ export type BackupStatus = {
   wifiOnly: boolean
   network: 'wifi' | 'mobile' | 'none'
   includeVideos: boolean
+  skippedFolders: string[]
   permission: 'granted' | 'partial' | 'denied' | 'prompt'
   asksNotifications?: boolean
   running: boolean
@@ -20,6 +21,8 @@ export type BackupStatus = {
   site: string
   user: string
 }
+
+export type BackupFolder = { id: string; name?: string; count?: number }
 
 export type PhotosBackupPlugin = {
   setVaultKey(options: { key: string; site: string; user: string }): Promise<void>
@@ -37,7 +40,9 @@ export type PhotosBackupPlugin = {
     enabled?: boolean
     wifiOnly?: boolean
     includeVideos?: boolean
+    skippedFolders?: string[]
   }): Promise<BackupStatus>
+  getFolders(): Promise<{ folders: BackupFolder[] }>
   requestPermission(): Promise<BackupStatus>
   openSettings(): Promise<void>
   runNow(): Promise<void>

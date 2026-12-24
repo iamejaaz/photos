@@ -22,6 +22,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private var wifiAvailable: Bool?
     private var runningWifiOnly = false
     private var runningBrief = false
+    private var runningSkippedFolders = Set<String>()
     private var task: Task<Void, Never>?
     private var watching = false
     private var changed: DispatchWorkItem?
@@ -154,7 +155,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         let wifiOnly = store.wifiOnly
         if let task = task {
             // Recreate the session when the user changes its network policy.
-            if runningWifiOnly != wifiOnly {
+            if runningWifiOnly != wifiOnly || runningSkippedFolders != store.skippedFolders {
                 changedWhileRunning = true
                 task.cancel()
             }
@@ -176,6 +177,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         guard !wifiOnly || wifiAvailable != false else { return nil }
         runningWifiOnly = wifiOnly
         runningBrief = brief
+        runningSkippedFolders = store.skippedFolders
         let run = Task { @MainActor in
             // A cold scheduled launch can precede the monitor's first callback.
             while wifiOnly && self.wifiAvailable == nil && !Task.isCancelled {
@@ -329,18 +331,61 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         return (resource, resource.originalFilename)
     }
 
-    func assets() -> [PHAsset] {
+    private func mediaOptions() -> PHFetchOptions {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let types: [PHAssetMediaType] = store.includeVideos ? [.image, .video] : [.image]
         options.predicate = NSPredicate(format: "mediaType IN %@", types.map { $0.rawValue })
-        let result = PHAsset.fetchAssets(with: options)
+        return options
+    }
+
+    private func albums() -> [PHAssetCollection] {
+        var found: [PHAssetCollection] = []
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil).enumerateObjects { album, _, _ in
+            if album.assetCollectionSubtype != .albumCloudShared && album.assetCollectionSubtype != .albumMyPhotoStream { found.append(album) }
+        }
+        return found
+    }
+
+    func folders() -> [[String: Any]] {
+        let options = mediaOptions()
+        let rows: [[String: Any]] = albums().compactMap { album in
+            let count = PHAsset.fetchAssets(in: album, options: options).count
+            return count > 0 ? ["id": album.localIdentifier, "name": album.localizedTitle ?? "", "count": count] : nil
+        }
+        return [["id": "none"], ["id": "screenshots"]] + rows
+    }
+
+    private func chosen(_ assets: [PHAsset]) -> [PHAsset] {
+        let skipped = store.skippedFolders
+        guard !skipped.isEmpty else { return assets }
+        let screenshotsOff = skipped.contains("screenshots")
+        guard permission == "granted" else {
+            return assets.filter { !screenshotsOff || !$0.mediaSubtypes.contains(.photoScreenshot) }
+        }
+        var on = Set<String>(), off = Set<String>()
+        for album in albums() {
+            let kept = !skipped.contains(album.localIdentifier)
+            PHAsset.fetchAssets(in: album, options: mediaOptions()).enumerateObjects { asset, _, stop in
+                if Task.isCancelled { stop.pointee = true; return }
+                if kept { on.insert(asset.localIdentifier) } else { off.insert(asset.localIdentifier) }
+            }
+        }
+        return assets.filter { asset in
+            if on.contains(asset.localIdentifier) { return true }
+            if asset.mediaSubtypes.contains(.photoScreenshot) { return !screenshotsOff }
+            return !off.contains(asset.localIdentifier) && !skipped.contains("none")
+        }
+    }
+
+    func assets() -> [PHAsset] {
+        let result = PHAsset.fetchAssets(with: mediaOptions())
         var assets: [PHAsset] = []
         result.enumerateObjects { asset, _, stop in
             if Task.isCancelled { stop.pointee = true; return }
             assets.append(asset)
         }
-        return assets
+        return chosen(assets)
     }
 
     func key(_ asset: PHAsset) -> String {

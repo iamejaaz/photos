@@ -8,6 +8,9 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKeys;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.Callable;
 
 final class BackupStore {
@@ -82,6 +85,7 @@ final class BackupStore {
     boolean enabled() { return prefs.getBoolean("enabled", false); }
     boolean wifiOnly() { return prefs.getBoolean("wifi_only", true); }
     boolean includeVideos() { return prefs.getBoolean("include_videos", true); }
+    Set<String> skippedFolders() { return new HashSet<>(prefs.getStringSet("skipped_folders", Collections.emptySet())); }
     long lastRun() { return prefs.getLong("last_run", 0); }
     String lastError() { return prefs.getString("last_error", ""); }
     int total() { return prefs.getInt("total", 0); }
@@ -121,11 +125,12 @@ final class BackupStore {
             .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).commit();
     }
 
-    void setOptions(Boolean enabled, Boolean wifiOnly, Boolean includeVideos) {
+    void setOptions(Boolean enabled, Boolean wifiOnly, Boolean includeVideos, Set<String> skippedFolders) {
         SharedPreferences.Editor editor = prefs.edit();
         if (enabled != null) editor.putBoolean("enabled", enabled);
         if (wifiOnly != null) editor.putBoolean("wifi_only", wifiOnly);
         if (includeVideos != null) editor.putBoolean("include_videos", includeVideos);
+        if (skippedFolders != null) editor.putStringSet("skipped_folders", skippedFolders);
         editor.apply();
     }
 

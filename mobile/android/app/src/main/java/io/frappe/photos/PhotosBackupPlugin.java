@@ -38,6 +38,10 @@ import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
@@ -107,6 +111,7 @@ public class PhotosBackupPlugin extends Plugin {
         status.put("wifiOnly", store.wifiOnly());
         status.put("network", network(context));
         status.put("includeVideos", store.includeVideos());
+        status.put("skippedFolders", new JSArray(store.skippedFolders()));
         status.put("permission", permission(context, store));
         status.put("running", BackupWorker.running);
         status.put("total", store.total());
@@ -174,10 +179,36 @@ public class PhotosBackupPlugin extends Plugin {
     public void setOptions(PluginCall call) {
         BackupStore store = requireStore(call);
         if (store == null) return;
-        store.setOptions(call.getBoolean("enabled"), call.getBoolean("wifiOnly"), call.getBoolean("includeVideos"));
+        JSArray folders = call.getArray("skippedFolders");
+        Set<String> skipped = folders == null ? null : new HashSet<>();
+        for (int i = 0; folders != null && i < folders.length(); i++) skipped.add(folders.optString(i));
+        store.setOptions(call.getBoolean("enabled"), call.getBoolean("wifiOnly"), call.getBoolean("includeVideos"), skipped);
         BackupScheduler.schedule(getContext(), store);
         emit(getContext());
         call.resolve(current(store));
+    }
+
+    @PluginMethod
+    public void getFolders(PluginCall call) {
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        Map<String, String> names = new LinkedHashMap<>();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (BackupWorker.Item item : BackupWorker.items(getContext(), store)) {
+            names.putIfAbsent(item.folder, item.folderName);
+            counts.merge(item.folder, 1, Integer::sum);
+        }
+        JSArray folders = new JSArray();
+        for (String id : names.keySet()) {
+            JSObject folder = new JSObject();
+            folder.put("id", id);
+            folder.put("name", names.get(id));
+            folder.put("count", counts.get(id));
+            folders.put(folder);
+        }
+        JSObject result = new JSObject();
+        result.put("folders", folders);
+        call.resolve(result);
     }
 
     @PluginMethod

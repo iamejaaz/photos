@@ -37,6 +37,10 @@ final class BackupStore {
         get { defaults.object(forKey: "photos.backup.includeVideos") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "photos.backup.includeVideos") }
     }
+    var skippedFolders: Set<String> {
+        get { Set(defaults.stringArray(forKey: "photos.backup.skippedFolders") ?? []) }
+        set { defaults.set(Array(newValue), forKey: "photos.backup.skippedFolders") }
+    }
     var total: Int { defaults.integer(forKey: "photos.backup.total") }
     var done: Int { defaults.integer(forKey: "photos.backup.done") }
     var lastRun: Double { defaults.double(forKey: "photos.backup.lastRun") }
