@@ -1,46 +1,61 @@
 <template>
   <SettingsHeader :title="__('Security')" />
   <SettingsBody>
-    <SettingsRow v-if="native"
-      :title="__('Biometric unlock')"
-      :description="__('Require biometrics to unlock encrypted photos when Photos starts. Background backup continues independently.')"
-    >
-      <Switch :model-value="enabled" :disabled="busy || !available || !unlocked" @update:model-value="change" />
-    </SettingsRow>
     <p v-if="!unlocked" class="text-p-base text-ink-gray-6">{{ __('Unlock Photos first.') }}</p>
-    <p v-else-if="native && !busy && !available" class="text-p-base text-ink-gray-6">
-      {{ __('Set up biometrics in your device settings and unlock Photos on this device first.') }}
-    </p>
-    <div v-if="unlocked" class="flex flex-col items-start gap-3 py-4 text-p-base">
-      <Button v-if="canAdd" :disabled="busy" @click="addPasskey">{{ __('Create a passkey') }}</Button>
-      <p>{{ __('Link another logged-in device without sharing your recovery code.') }}</p>
-      <Button :disabled="busy" @click="show('link')">{{ __('Link a device') }}</Button>
-      <Button v-if="!changing" :class="{ invisible: hasPassword === null }" :disabled="busy" @click="changing = true">
-        {{ hasPassword ? __('Change Photos password') : __('Set a Photos password') }}
-      </Button>
-      <form v-else class="flex w-full max-w-sm flex-col gap-2" @submit.prevent="changePhotosPassword">
-        <p>{{ __('Choose a Photos password of at least 12 characters. Your other devices will ask for it or for your passkey once.') }}</p>
-        <Password v-model="newPassword" autocomplete="off" :aria-label="__('New Photos password')" :placeholder="__('New Photos password')" />
+    <template v-else>
+      <SettingsRow
+        v-if="native"
+        :title="__('Biometric unlock')"
+        :description="busy || available ? __('Ask for your fingerprint or face when Photos opens.') : __('Set up a fingerprint or face on this phone first.')"
+      >
+        <Switch :model-value="enabled" :disabled="busy || !available" @update:model-value="change" />
+      </SettingsRow>
+      <SettingsRow v-if="canAdd" :title="__('Passkey')" :description="__('Unlock your photos with your fingerprint or face.')">
+        <Button :disabled="busy" :aria-label="__('Create a passkey')" @click="addPasskey">{{ __('Create') }}</Button>
+      </SettingsRow>
+      <SettingsRow :title="__('Photos password')" :description="__('Unlocks your photos on a new device.')">
+        <Button
+          v-if="!changing"
+          :class="{ invisible: hasPassword === null }"
+          :disabled="busy"
+          :aria-label="hasPassword ? __('Change Photos password') : __('Set a Photos password')"
+          @click="changing = true"
+        >
+          {{ hasPassword ? __('Change') : __('Set') }}
+        </Button>
+      </SettingsRow>
+      <form v-if="changing" class="flex w-full max-w-sm flex-col gap-2 pb-4" @submit.prevent="changePhotosPassword">
+        <Password v-model="newPassword" autocomplete="off" :aria-label="__('New Photos password')" :placeholder="__('New password, at least 12 characters')" />
         <Password v-model="newPasswordAgain" autocomplete="off" :aria-label="__('Type it again')" :placeholder="__('Type it again')" />
         <ErrorMessage :message="passwordError" />
+        <p class="text-p-sm text-ink-gray-6">{{ __('Your other devices will ask you to unlock once.') }}</p>
         <div class="flex gap-2">
           <Button type="submit" variant="solid" :loading="busy" :disabled="!newPassword">{{ __('Save password') }}</Button>
           <Button type="button" :disabled="busy" @click="cancelChange">{{ __('Cancel') }}</Button>
         </div>
       </form>
-      <p v-if="!saved && (!code || code.startsWith('link-'))">{{ __('Keep a recovery code somewhere safe. If you lose all your devices, Photos cannot restore your encrypted files without it.') }}</p>
-      <Button v-if="!code || code.startsWith('link-')" :disabled="busy" @click="show('recovery')">{{ __('Show recovery code') }}</Button>
-      <template v-if="code">
-        <p>{{ code.startsWith('link-') ? __('Type this on your other device within five minutes.') : __('Anyone with this code can open your photos.') }}</p>
-        <code class="select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
-        <Button v-if="code.startsWith('link-')" @click="copy">{{ __('Copy code') }}</Button>
-        <template v-if="!code.startsWith('link-')">
+      <SettingsRow :title="__('Link a device')" :description="__('Open your photos on another device with a code.')">
+        <Button v-if="!linkCode" :disabled="busy" @click="show('link')">{{ __('Get code') }}</Button>
+        <Button v-else @click="hide">{{ __('Hide') }}</Button>
+      </SettingsRow>
+      <div v-if="linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
+        <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
+        <p>{{ __('Type this on your other device within five minutes.') }}</p>
+        <Button @click="copy">{{ __('Copy code') }}</Button>
+      </div>
+      <SettingsRow :title="__('Recovery code')" :description="__('Opens your photos if you lose your devices and your password.')">
+        <Button v-if="!code || linkCode" :disabled="busy" :aria-label="__('Show recovery code')" @click="show('recovery')">{{ __('Show') }}</Button>
+        <Button v-else @click="hide">{{ __('Hide') }}</Button>
+      </SettingsRow>
+      <div v-if="code && !linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
+        <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
+        <p>{{ __('Keep it safe. Anyone with this code can open your photos.') }}</p>
+        <div class="flex flex-wrap gap-2">
           <Button @click="save">{{ native ? __('Save recovery code') : __('Download recovery code') }}</Button>
           <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
-        </template>
-        <Button @click="hide">{{ __('Hide') }}</Button>
-      </template>
-      <template v-if="devices.length">
+        </div>
+      </div>
+      <div v-if="devices.length" class="flex flex-col gap-3 py-4 text-p-base">
         <p class="font-medium text-ink-gray-8">{{ __('Devices that opened your photos') }}</p>
         <ul class="flex w-full flex-col gap-1">
           <li v-for="row in devices" :key="row.device" class="flex items-center justify-between gap-3">
@@ -60,15 +75,15 @@
             </span>
           </li>
         </ul>
-      </template>
-    </div>
+      </div>
+    </template>
   </SettingsBody>
 </template>
 
 <script setup lang="ts">
 import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
 import { Button, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
@@ -81,6 +96,7 @@ import { deviceId, lastActive, listDevices, registerDevice, renameDevice, type D
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const code = ref('')
+const linkCode = computed(() => code.value.startsWith('link-'))
 const devices = ref<Device[]>([])
 const loadDevices = () =>
   unlocked.value &&
