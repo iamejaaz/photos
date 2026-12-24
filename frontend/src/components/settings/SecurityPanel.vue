@@ -1,7 +1,10 @@
 <template>
   <SettingsHeader :title="__('Security')" />
   <SettingsBody>
-    <p v-if="!unlocked" class="text-p-base text-ink-gray-6">{{ __('Unlock Photos first.') }}</p>
+    <div v-if="!unlocked" class="flex flex-col items-start gap-3">
+      <p class="text-p-base text-ink-gray-6">{{ enrolled === false ? __('Encryption is not set up yet.') : __('Unlock Photos first.') }}</p>
+      <Button :disabled="settling" @click="requestUnlock()">{{ enrolled === false ? __('Set up encryption') : __('Unlock photos') }}</Button>
+    </div>
     <template v-else>
       <SettingsRow
         v-if="native"
@@ -90,7 +93,7 @@ import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
-import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, unlocked } from '../../vault/session'
+import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, enrolled, requestUnlock, settling, unlocked } from '../../vault/session'
 import { forgetDevice, remember, trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
 import { deviceId, lastActive, listDevices, registerDevice, renameDevice, type Device } from '../../vault/approval'
 
