@@ -135,6 +135,23 @@ def revoke_family(user, family):
     frappe.db.set_value("OAuth Bearer Token", filters, "status", "Revoked")
 
 
+def _other_phones():
+    token = app_token()
+    return [family for family in active_tokens(frappe.session.user) if not token or family != token_family(token)]
+
+
+@frappe.whitelist()
+def signed_in_phones():
+    return len(_other_phones())
+
+
+@frappe.whitelist(methods=["POST"])
+def sign_out_phones():
+    for family in _other_phones():
+        revoke_family(frappe.session.user, family)
+    return True
+
+
 @frappe.whitelist(allow_guest=True)
 def get_client_id():
     return {
