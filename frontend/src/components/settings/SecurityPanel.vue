@@ -101,7 +101,8 @@
           {{ __('You can sign it out after Photos is opened and unlocked on it again.') }}
         </p>
         <div v-else class="flex flex-col gap-3 text-p-base text-ink-gray-7">
-          <p>{{ __('Photos is signed out on it. Photos and keys already saved on it may stay there, and its browser may still be logged in to this site.') }}</p>
+          <p>{{ __('It is signed out right away. Photos and keys already saved on it may stay there.') }}</p>
+          <p v-if="leaving?.app">{{ __('Its browser may still be logged in to this site.') }}</p>
           <p v-if="leaving?.backup_unlinked">{{ __('Its backup may keep running until Photos is opened on it.') }}</p>
           <p>{{ __('If it was lost or stolen, change your login password too.') }}</p>
         </div>

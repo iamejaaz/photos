@@ -5,7 +5,7 @@ import { privateCall } from './transport'
 import { siteOrigin } from '../native/site'
 import { nativePlatform } from '../native/platform'
 
-export type Device = { device: string; name: string; ago: number; first?: string | null; linked?: boolean; backup_unlinked?: boolean }
+export type Device = { device: string; name: string; ago: number; first?: string | null; linked?: boolean; app?: boolean; backup_unlinked?: boolean }
 export type Compared = { name: string; number: number; old: boolean }
 export type Request = Compared & { answer(allow: boolean): Promise<void> }
 type Sodium = Awaited<ReturnType<typeof sodium>>

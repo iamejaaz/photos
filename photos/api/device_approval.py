@@ -93,6 +93,7 @@ def devices(user: str):
             "first": row.get("first"),
             "ago": max(0, int(frappe.utils.time_diff_in_seconds(now, row["seen"]))),
             "linked": bool(row.get("link")),
+            "app": (row.get("link") or "").startswith("token:"),
             "backup_unlinked": tokens[(row.get("link") or "").removeprefix("token:")] == 1,
         }
         for device, row in _devices(user).items()
