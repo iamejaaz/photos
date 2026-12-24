@@ -15,7 +15,7 @@ test('mobile remembers by default, authenticates mode changes and forgets on log
     vaultTrustStatus: () => ({ available: false, saved: !!record, biometric: record?.biometric }),
     saveVaultKey: (options) => { record = options },
     unlockVaultKey: () => record,
-    forgetVaultKey: () => { record = undefined },
+    forgetVaultKey: ({ scope }) => { if (record?.scope === scope) record = undefined },
   }
   const api = await import('../../frontend/src/vault/crypto.ts')
   const trust = load('vault/trust', {
