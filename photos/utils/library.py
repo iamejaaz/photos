@@ -26,12 +26,22 @@ def store_file(path, owner, parent=None, modified=None, *, album_owner=None):
     try:
         return drive.store(parent, path.name, path, content_modified=modified, user=owner)
     except drive.DriveOverQuota:
-        frappe.throw(
-            "There is not enough storage left for this file. Free up some space and try again.",
-            drive.DriveOverQuota,
-        )
+        _over_quota()
     finally:
         frappe.flags.photos_inline_extract = False
+
+
+def check_quota(user, size):
+    usage = drive.storage_usage(user)
+    if usage["quota"] and usage["used"] + size > usage["quota"]:
+        _over_quota()
+
+
+def _over_quota():
+    frappe.throw(
+        "There is not enough storage left for this file. Free up some space and try again.",
+        drive.DriveOverQuota,
+    )
 
 
 def _claim_key(user, source):
