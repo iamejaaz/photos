@@ -3,6 +3,7 @@ import json
 import re
 
 import frappe
+from frappe.rate_limiter import rate_limit
 
 from photos.api.vault import _user
 
@@ -75,6 +76,7 @@ def devices(user: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=20, seconds=10 * 60, user_based=True)
 def ask(user: str, request: str, commit: str, name: str, multi: bool = False):
     _stage(user, request, "key")
     _packet(commit, 32)
