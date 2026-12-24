@@ -101,9 +101,13 @@ async function save() {
     open.value = false
     emit('saved')
     toast.success(
-      added
-        ? __('Added {0} photos to this album', [added])
-        : __('This album will now add them automatically'),
+      added === 1
+        ? __('Added 1 photo to this album')
+        : added
+          ? __('Added {0} photos to this album', [added])
+          : picked.value.size
+            ? __('This album will now add them automatically')
+            : __('Saved'),
     )
   } catch (error) {
     toast.error(errorText(error) || __('Could not save'))

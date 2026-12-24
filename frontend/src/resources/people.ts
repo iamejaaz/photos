@@ -52,14 +52,9 @@ export const getPeople = async (includeHidden = false) => {
     people: [...people.filter((row) => row.person_name), ...people.filter((row) => !row.person_name)],
   }
 }
-export function noPeopleText({ scanned = 0, total }: FaceScan, stalled = false) {
+export function noPeopleText({ scanned = 0, total }: FaceScan) {
   if (total === undefined) return __('People show up here once photos with faces are processed.')
   if (!total) return __('Add photos with faces and the people in them show up here.')
-  if (scanned < total && stalled)
-    return __('This is taking longer than usual. We will keep checking. {0} of {1} photos checked.', [
-      scanned,
-      total,
-    ])
   if (scanned < total) return __('Looking for faces: {0} of {1} photos checked.', [scanned, total])
   return __('A person shows up here once their face is found in 3 photos.')
 }

@@ -1,6 +1,7 @@
 <template>
   <Dialog v-model:open="open" :title="__('Hide faces from memories')" size="lg">
-    <div class="grid grid-cols-4 gap-3 sm:grid-cols-6">
+    <div v-if="!preferences" class="flex justify-center py-8"><LoadingIndicator class="size-5" /></div>
+    <div v-else class="grid grid-cols-4 gap-3 sm:grid-cols-6">
       <button
         v-for="person in people"
         :key="person.name"
@@ -29,7 +30,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Dialog, toast } from 'frappe-ui'
+import { Dialog, LoadingIndicator, toast } from 'frappe-ui'
 import LucideEyeOff from '~icons/lucide/eye-off'
 
 import { type Preferences, getPreferences, savePreferences } from '../resources/settings'
@@ -43,9 +44,18 @@ const open = defineModel<boolean>('open', { default: false })
 const preferences = ref<Preferences | null>(null)
 const hidden = computed(() => new Set(preferences.value?.memory_hidden_people ?? []))
 
-watch(open, (value) => value && getPreferences().then((data) => (preferences.value = data)), {
-  immediate: true,
-})
+watch(
+  open,
+  (value) =>
+    value &&
+    getPreferences()
+      .then((data) => (preferences.value = data))
+      .catch(() => {
+        open.value = false
+        toast.error(__('Could not load'))
+      }),
+  { immediate: true },
+)
 
 async function toggle(name: string) {
   if (!preferences.value) return
