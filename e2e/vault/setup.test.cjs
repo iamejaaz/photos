@@ -14,7 +14,7 @@ test('enrolment verifies local storage first and retries a lost response without
   const user = 'test@example.com'
   let device, envelope = null, writes = 0, broken = true
   const trust = {
-    hasDeviceKey: () => !!device,
+    ownsDeviceKey: () => !!device,
     trustScope: async (_site, _user, wrapped) => wrapped,
     remember: async (_site, scope, key) => { device = { scope, key: key.slice() } },
     restore: async (_site, scope) => {
