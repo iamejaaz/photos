@@ -54,10 +54,9 @@ import {
   finishGoogle,
   googlePickingDone,
   googleStatus,
-  importGooglePicked,
   startGooglePicking,
 } from '../../resources/google'
-import { googleImport } from '../../data/imports'
+import { googleImport, startGoogleImport } from '../../data/imports'
 import { openSettings } from '../../data/dialogs'
 import { errorText } from '../../resources/drive'
 
@@ -140,11 +139,7 @@ async function pick() {
       }
       if (await googlePickingDone(session.id).catch(() => false)) {
         googleImport.picking = false
-        googleImport.running = true
-        googleImport.done = 0
-        googleImport.total = 0
-        await importGooglePicked(session.id)
-        return
+        return startGoogleImport(session.id)
       }
       timer = setTimeout(poll, Math.max(2, session.poll_seconds) * 1000)
     }

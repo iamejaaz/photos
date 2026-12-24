@@ -218,19 +218,31 @@ def run_import(session_id, user):
     import tempfile
 
     from photos.utils.library import add_file, claim_import, release_import
+    from photos.utils.takeout import _existing
 
     frappe.set_user(user)
     if vault.enrolled(user):
         frappe.publish_realtime("photos-google-import", {"finished": True}, user=user)
         return
-    token = _access_token(user)
-    headers = {"Authorization": f"Bearer {token}"}
-    items = _picked_items(session_id, headers)
+    try:
+        headers = {"Authorization": f"Bearer {_access_token(user)}"}
+        items = _picked_items(session_id, headers)
+    except Exception:
+        frappe.db.rollback()
+        frappe.log_error("Photos Google import could not start")
+        frappe.publish_realtime("photos-google-import-failed", user=user)
+        return
     imported = skipped = failed = 0
     for index, item in enumerate(items, 1):
         source = SOURCE.format(item["id"])
-        if frappe.db.exists("Photo Metadata", {"source": source, "owner": user}) or not claim_import(user, source):
+        claimed = claim_import(user, source)
+        frappe.db.commit()
+        if _existing([source], user):
             skipped += 1
+            if claimed:
+                release_import(user, source)
+        elif not claimed:
+            failed += 1
         else:
             try:
                 vault.check_plaintext(user)
@@ -248,6 +260,7 @@ def run_import(session_id, user):
                         name = add_file(target, user, _taken(item))
                 frappe.db.set_value("Photo Metadata", name, "source", source, update_modified=False)
                 frappe.db.commit()
+                release_import(user, source)
                 imported += 1
             except vault.PlaintextBlocked:
                 frappe.db.rollback()
