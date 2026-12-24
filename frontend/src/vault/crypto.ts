@@ -253,7 +253,9 @@ async function frame(
 
 async function thumbnail(file: File): Promise<Visual> {
   if (file.type.startsWith('image/')) {
-    const image = await createImageBitmap(file)
+    const image = await createImageBitmap(file).catch(() => {
+      throw new Error('Invalid media')
+    })
     try {
       return await frame(image, image.width, image.height)
     } finally {

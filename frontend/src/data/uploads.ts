@@ -127,7 +127,10 @@ export async function uploadPhotos(files: File[], album?: string, known?: string
     if (!window.confirm(__('Album uploads are unencrypted and readable on the server. Continue?'))) return []
   }
   const media = files.filter((file) => supportedMime(file.type))
-  if (media.length !== files.length) toast.warning(__('Unsupported files were not uploaded.'))
+  if (media.length !== files.length) {
+    const rejected = files.filter((file) => !supportedMime(file.type))
+    toast.warning(rejected.every((file) => isHeic(file.name)) ? heicError() : __('Unsupported files were not uploaded.'))
+  }
   if (!media.length || (!album && !(await requestUnlock()))) return []
   if (!upload.active) {
     Object.assign(upload, { active: true, done: 0, total: 0, bytes: 0, totalBytes: 0, items: [] })
