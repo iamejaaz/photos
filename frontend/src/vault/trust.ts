@@ -2,13 +2,18 @@ import { createStore, del, get, set } from 'idb-keyval'
 import { photosShell } from '../native/shell'
 import { siteOrigin } from '../native/site'
 import { base64, decode, type VaultKey } from './crypto'
+import { getSessionUser } from '@/boot/session'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
-const marker = (site: string) => 'photos.trust:' + site
+const shared = (site: string) => 'photos.trust:' + site
+const marker = (site: string) => {
+  const user = native ? null : getSessionUser()
+  return user ? shared(site) + '|' + user : shared(site)
+}
 const saving = 'saving:'
+const held = (value: string | null) => !!value && !value.startsWith(saving)
 export function hasDeviceKey(site: string) {
-  const value = localStorage.getItem(marker(site))
-  return !!value && !value.startsWith(saving)
+  return held(localStorage.getItem(marker(site))) || held(localStorage.getItem(shared(site)))
 }
 
 export async function maySignOut() {
@@ -47,7 +52,12 @@ export async function trustScope(site: string, user: string, envelope: string) {
 
 export async function trustStatus(scope: string) {
   try {
-    const saved = localStorage.getItem(marker(siteOrigin())) === scope
+    const site = siteOrigin()
+    if (marker(site) !== shared(site) && localStorage.getItem(shared(site)) === scope) {
+      localStorage.setItem(marker(site), scope)
+      localStorage.removeItem(shared(site))
+    }
+    const saved = localStorage.getItem(marker(site)) === scope
     if (!native) return { available: !!window.indexedDB, saved, biometric: false }
     const status = await (await photosShell()).plugin.vaultTrustStatus({ scope })
     return {
