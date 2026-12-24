@@ -124,7 +124,7 @@
       {{ wall.action }}
     </Button>
   </div>
-  <LoadFailed v-else-if="failed" :title="__('Could not load this album')" :retrying="retrying" @retry="retry" />
+  <LoadFailed v-else-if="failed" :title="__('Could not load this album')" :hint="limited ? __('Too many attempts. Try again in a few minutes.') : ''" :retrying="retrying" @retry="retry" />
   <div v-else-if="!album" class="flex justify-center py-24"><LoadingIndicator class="size-5" /></div>
   <div v-else class="flex min-h-full">
     <div class="min-w-0 flex-1">
@@ -447,6 +447,7 @@ function openPhoto(file: string) {
 }
 
 const failed = ref(false)
+const limited = ref(false)
 const retrying = ref(false)
 const denied = (e: unknown) => {
   const { exc_type, status } = e as { exc_type?: string; status?: number }
@@ -527,6 +528,7 @@ async function refresh() {
     if (request !== revision) return
     if (!denied(e)) {
       if (!album.value) failed.value = true
+      limited.value = (e as { status?: number }).status === 429
       return
     }
     failed.value = false
