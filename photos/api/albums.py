@@ -7,12 +7,12 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
-from frappe.utils import formatdate, get_datetime, get_url, now_datetime
+from frappe.utils import cint, formatdate, get_datetime, get_url, now_datetime
 from frappe.utils.password import delete_all_passwords_for, get_decrypted_password
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import ACTIVE, GENERAL, PAGE_SIZE, Hidden, media_base, media_query
+from photos.api.photos import ACTIVE, GENERAL, MAX_PAGE_SIZE, PAGE_SIZE, Hidden, media_base, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
@@ -607,7 +607,8 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
     can_download = access["download"]
     private = link_only(album)
-    start, limit = int(start or 0), int(limit or PAGE_SIZE)
+    start = max(cint(start), 0)
+    limit = min(max(cint(limit), 0) or PAGE_SIZE, MAX_PAGE_SIZE)
     user = frappe.session.user
     if doc.encrypted:
         query = members(album).select(AlbumItem.wrapped_key.as_("album_key")).orderby(Node.content_modified, order=Order.desc)
@@ -637,11 +638,14 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
         filters={"album": album, "type": "Like", "file": ["in", [row["name"] for row in rows] or [""]]},
         fields=["file", "owner"],
     )
+    liked_by = {}
+    for like in likes:
+        liked_by.setdefault(like.file, []).append(like.owner)
     for row in rows:
         row["mine"] = int(user != "Guest" and row["added_by"] == user)
         row["added_by"] = frappe.utils.get_fullname(row["added_by"])
-        row["likes"] = sum(1 for like in likes if like.file == row["name"])
-        row["liked"] = any(like.file == row["name"] and like.owner == user for like in likes)
+        row["likes"] = len(liked_by.get(row["name"], []))
+        row["liked"] = user in liked_by.get(row["name"], [])
         row["file_url"] = None
         row["album"] = album
         if doc.encrypted:
