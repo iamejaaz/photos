@@ -43,9 +43,11 @@ def add_files(album, files):
 
 
 def backfill(album, people):
+    if not people:
+        return 0
     files = frappe.get_all(
         "Photo Face",
-        filters={"person": ["in", people or [""]]},
+        filters={"person": ["in", people]},
         pluck="file",
         distinct=True,
     )
