@@ -440,6 +440,8 @@ def _own_face(face):
 
 @frappe.whitelist()
 def face_thumbnail(face: str):
+    from photos.api.albums import can_read
+
     row = frappe.db.get_value(
         "Photo Face", face, ["name", "file", "x", "y", "width", "height", "timestamp"], as_dict=True
     )

@@ -10,8 +10,9 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from photos import drive
+from photos.utils.permissions import can_access
 
-JPEG = {".jpg", ".jpeg"}
+MAX_JPEG = 100 * 1024 * 1024
 ZIP_YEARS = (1980, 1, 1, 0, 0, 0), (2107, 12, 31, 23, 59, 58)
 PROGRESS_SECONDS = 1
 DOWNLOAD_TTL = 60 * 60
