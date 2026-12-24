@@ -5,11 +5,7 @@
   />
   <SettingsBody>
     <div v-if="preferences" class="flex flex-col gap-6 pt-2">
-      <SettingsRow :title="__('Show memories')" :description="
-          enrolled
-            ? __('Photos from this week in past years. Memories use only photos that are not encrypted yet.')
-            : __('Photos from this week in past years.')
-        ">
+      <SettingsRow :title="__('Show memories')" :description="__('Photos from this week in past years.')">
         <Switch :model-value="preferences.memories" @update:model-value="save({ memories: !!$event })" />
       </SettingsRow>
       <SettingsRow
@@ -47,7 +43,6 @@ import { type Preferences, getPreferences, savePreferences } from '../../resourc
 import { memoriesVersion } from '../../data/viewer'
 import HideFacesDialog from '../HideFacesDialog.vue'
 import LoadFailed from '../LoadFailed.vue'
-import { enrolled } from '../../vault/session'
 
 const preferences = ref<Preferences | null>(null)
 const people = ref<Person[]>([])
