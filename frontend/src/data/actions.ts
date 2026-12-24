@@ -258,11 +258,11 @@ async function downloadZip(photos: Photo[], title: string, library?: Library) {
   if (part && files.length) await flush()
   else if (files.length) await saveZip(files, `${title}.zip`)
   const saved = photos.length - left
-  if (missed) toast.warning(__('{0} items could not be opened and are not in the download', [missed]))
+  if (missed) toast.warning(countLabel('1 item could not be opened and is not in the download', '{0} items could not be opened and are not in the download', missed))
   else if (saved)
     toast.success(part > 1 ? __('{0} items saved in {1} zip files', [saved, part]) : __('{0} items saved as a zip file', [saved]))
   if (clipsMissed)
-    toast.warning(__('{0} motion clips could not be opened and are not in the download', [clipsMissed]))
+    toast.warning(countLabel('1 motion clip could not be opened and is not in the download', '{0} motion clips could not be opened and are not in the download', clipsMissed))
 }
 
 const LIBRARY_PART = 1024 ** 3
