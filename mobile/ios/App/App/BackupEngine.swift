@@ -12,10 +12,12 @@ import UIKit
 final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let shared = BackupEngine()
     static let taskIdentifier = "io.frappe.photos.backup"
+    private static let maxDropsInRow = 3
     private let staging = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-v2", isDirectory: true)
 
     private let store = BackupStore.shared
     private let monitor = NWPathMonitor()
+    private var online: Bool?
     private var wifiAvailable: Bool?
     private var runningWifiOnly = false
     private var task: Task<Void, Never>?
@@ -38,20 +40,22 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private override init() {
         super.init()
         monitor.pathUpdateHandler = { [weak self] path in
-            self?.networkChanged(wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive)
+            self?.networkChanged(online: path.status == .satisfied, wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive)
         }
         monitor.start(queue: .main)
     }
 
-    private func networkChanged(wifiAvailable available: Bool) {
-        let previous = wifiAvailable
-        wifiAvailable = available
-        guard store.wifiOnly else { return }
+    private func networkChanged(online: Bool, wifiAvailable: Bool) {
+        let wifiOnly = store.wifiOnly
+        let previous = wifiOnly ? self.wifiAvailable : self.online
+        let available = wifiOnly ? wifiAvailable : online
+        self.online = online
+        self.wifiAvailable = wifiAvailable
         if !available {
-            task?.cancel()
+            if wifiOnly { task?.cancel() }
         } else if previous == false && !backgrounded {
             if task == nil { start() }
-            else if task?.isCancelled == true { changedWhileRunning = true }
+            else if !wifiOnly || task?.isCancelled == true { changedWhileRunning = true }
         }
     }
 
@@ -197,12 +201,13 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             }
         }
         var skipped: String?
+        var dropsInRow = 0
         do {
             let manager = FileManager.default
             if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
             try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
             defer { try? manager.removeItem(at: staging) }
-            let folder = try await client.uploadFolder()
+            let folder = try await client.retrying { _ in try await client.uploadFolder() }
             try Task.checkCancellation()
             let items = assets()
             let pending = try items.filter {
@@ -233,7 +238,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                     if asset.mediaType == .video { break }
                 }
                 if batch.isEmpty { continue }
-                var wanted = try await client.missing(batch.map { $0.title })
+                let titles = batch.map { $0.title }
+                var wanted = try await client.retrying { _ in try await client.missing(titles) }
                 for (asset, file, name, mime, title, size) in batch {
                     guard client.active else { return }
                     if asset.mediaType == .video && !store.includeVideos { continue }
@@ -249,11 +255,18 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                                 date: taken, title: title, key: vault,
                                 width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
                             try manager.removeItem(at: file)
-                            try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: target)
+                            try await client.retrying { tried in
+                                var stored = false
+                                if tried > 0 { stored = try await client.missing([title]).isEmpty }
+                                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+                            }
                             wanted.remove(title)
                         } else {
-                            try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
+                            try await client.retrying { _ in
+                                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
+                            }
                         }
+                        dropsInRow = 0
                         try client.ifActive {
                             store.markDone(key(asset), hash: title)
                             done += 1
@@ -262,6 +275,10 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                         emit()
                     } catch BackupError.rejected(let message) {
                         skipped = message
+                    } catch where BackupClient.retryable(error) {
+                        dropsInRow += 1
+                        if dropsInRow >= Self.maxDropsInRow { throw error }
+                        skipped = "Some items did not upload. Backup will try them again."
                     }
                 }
             }

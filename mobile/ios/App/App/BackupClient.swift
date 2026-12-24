@@ -6,12 +6,14 @@ enum BackupError: LocalizedError {
     case signedOut
     case rejected(String)
     case failed(String)
+    case unavailable(Int)
 
     var errorDescription: String? {
         switch self {
         case .conflict: return "File name conflict"
         case .signedOut: return "Sign in to Frappe Photos again to keep backing up"
         case .rejected(let message), .failed(let message): return message
+        case .unavailable(let status): return "The site is not answering (HTTP \(status))"
         }
     }
 }
@@ -78,6 +80,7 @@ private final class BackupDownload: NSObject, URLSessionDownloadDelegate {
 final class BackupClient {
     private static let chunkSize = 16 * 1024 * 1024
     private static let drive = "/api/suite/drive/"
+    private static let retries = 3
     private let store: BackupStore
     private let session: URLSession
 
@@ -111,6 +114,26 @@ final class BackupClient {
         defer { store.accountLock.unlock() }
         guard currentAccount, evenIfCancelled || !Task.isCancelled else { throw BackupError.signedOut }
         body()
+    }
+
+    static func retryable(_ error: Error) -> Bool {
+        if case BackupError.unavailable = error { return true }
+        guard let error = error as? URLError else { return false }
+        return error.code != .cancelled
+    }
+
+    private static func retryable(_ status: Int) -> Bool { status == 408 || status == 429 || status >= 500 }
+
+    func retrying<T>(_ attempt: (Int) async throws -> T) async throws -> T {
+        var tried = 0
+        while true {
+            do {
+                return try await attempt(tried)
+            } catch where tried < Self.retries && Self.retryable(error) {
+                try await Task.sleep(nanoseconds: 2_000_000_000 << UInt64(tried))
+                tried += 1
+            }
+        }
     }
 
     func uploadFolder() async throws -> String {
@@ -162,6 +185,7 @@ final class BackupClient {
             if http.statusCode == 403 {
                 throw BackupError.rejected("Access denied. Unlock hidden photos to verify this item.")
             }
+            if Self.retryable(http.statusCode) { throw BackupError.unavailable(http.statusCode) }
             guard http.statusCode == 200 else { throw BackupError.failed("Could not read backup") }
             do {
                 try VaultPhoto.verify(file, title: name, size: size, key: key)
@@ -238,6 +262,7 @@ final class BackupClient {
         let (_, response) = try await session.upload(for: request, fromFile: body)
         guard active else { throw BackupError.signedOut }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if Self.retryable(status) { throw BackupError.unavailable(status) }
         if status < 200 || status >= 300 { throw BackupError.failed("Storage refused the file") }
     }
 
@@ -270,6 +295,7 @@ final class BackupClient {
         }
         if status == 409 { throw BackupError.conflict }
         if [400, 413, 415, 417].contains(status) { throw BackupError.rejected("The site rejected an item (HTTP \(status))") }
+        if Self.retryable(status) { throw BackupError.unavailable(status) }
         if !(200..<300).contains(status) { throw BackupError.failed("The site refused backup (HTTP \(status))") }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
@@ -302,7 +328,7 @@ final class BackupClient {
         let (data, response) = try await session.data(for: request)
         guard active else { throw BackupError.signedOut }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status >= 500 || status == 429 { throw BackupError.failed("The site is not answering") }
+        if Self.retryable(status) { throw BackupError.unavailable(status) }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard status == 200, let access = json["access_token"] as? String, PhotosTransport.validToken(access) else {
             if status == 401 || status == 400 { try ifActive { store.signOut() } }
