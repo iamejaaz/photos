@@ -17,7 +17,7 @@ from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
 from photos.utils.privacy import impersonating
-from photos.utils import names
+from photos.utils import lock_user, names
 
 ALBUM = "Photo Album"
 Album = frappe.qb.DocType(ALBUM)
@@ -404,7 +404,16 @@ def set_auto_people(album: str, people: list[str] | str):
     _plain_album(album)
     people = names(people) or []
     owner = frappe.db.get_value(ALBUM, album, "owner")
-    own = set(frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"))
+    lock_user(owner)
+    own = set(
+        frappe.db.get_values(
+            "Photo Person",
+            {"owner": owner, "name": ["in", people or [""]]},
+            order_by="name",
+            pluck=True,
+            for_update=True,
+        )
+    )
     people = [person for person in people if person in own]
     frappe.db.set_value(ALBUM, album, "auto_people", json.dumps(people) if people else None)
     return auto_albums.backfill(album, people)
