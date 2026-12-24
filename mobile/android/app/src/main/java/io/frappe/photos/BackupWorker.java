@@ -296,10 +296,7 @@ public class BackupWorker extends Worker {
             hashing.add(() -> {
                 if (original == null || !wanted.contains(original)) return original;
                 String hash = hashWithoutLocation(getApplicationContext(), item);
-                if (hash == null) {
-                    skipped = "Could not read a photo";
-                    return null;
-                }
+                if (hash == null) return original;
                 return VaultPhoto.filename(key, hash);
             });
         }
