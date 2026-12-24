@@ -377,6 +377,7 @@ def _undo_key(token):
 def remove_photos(person: str, files: list[str] | str):
     _own(person)
     files = json.loads(files) if isinstance(files, str) else files
+    engine.lock_people([person])
     frappe.db.set_value(
         "Photo Face", {"person": person, "file": ["in", files or [""]]}, "person", None, update_modified=False
     )
@@ -387,6 +388,7 @@ def remove_photos(person: str, files: list[str] | str):
 def remove_face(face: str):
     person = frappe.db.get_value("Photo Face", face, "person")
     _own(person)
+    engine.lock_people([person])
     frappe.db.set_value("Photo Face", face, "person", None, update_modified=False)
     engine.recompute(person)
 
@@ -407,6 +409,8 @@ def move_face(face: str, person: str | None = None, person_name: str | None = No
             }
         ).insert(ignore_permissions=True)
         person = doc.name
+    if person not in engine.lock_people({previous, person} - {None}):
+        frappe.throw("This person is no longer in your library.", frappe.DoesNotExistError)
     frappe.db.set_value("Photo Face", face, {"person": person, "not_a_face": 0}, update_modified=False)
     auto_albums.add_face(person, frappe.db.get_value("Photo Face", face, "file"))
     for name in {previous, person} - {None}:
@@ -417,6 +421,7 @@ def move_face(face: str, person: str | None = None, person_name: str | None = No
 @frappe.whitelist(methods=["POST"])
 def not_a_face(face: str):
     previous = _own_face(face)
+    engine.lock_people([previous] if previous else [])
     frappe.db.set_value("Photo Face", face, {"person": None, "not_a_face": 1}, update_modified=False)
     if previous:
         engine.recompute(previous)

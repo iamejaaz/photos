@@ -353,7 +353,10 @@ def _cover_score(face, centroid):
 def recompute(person):
     import numpy as np
 
-    faces = frappe.get_all("Photo Face", filters={"person": person}, fields=["name", "embedding", "quality"])
+    lock_people([person])
+    faces = frappe.db.get_values(
+        "Photo Face", {"person": person}, ["name", "embedding", "quality"], as_dict=True, for_update=True
+    )
     if not faces:
         frappe.delete_doc("Photo Person", person, ignore_permissions=True, force=True)
         return
@@ -543,16 +546,19 @@ def regroup(owner):
 
 
 def lock_people(names):
-    for name in sorted(set(names)):
-        frappe.db.get_value("Photo Person", name, "name", for_update=True)
+    return [
+        name
+        for name in sorted(set(names))
+        if frappe.db.get_value("Photo Person", name, "name", for_update=True)
+    ]
 
 
 def merge_person(source, target):
     owner = frappe.db.get_value("Photo Person", target, "owner")
     lock_user(owner)
     lock_people([source, target])
-    frappe.db.set_value("Photo Face", {"person": source}, "person", target, update_modified=False)
     auto_albums.replace_person(source, target)
+    frappe.db.set_value("Photo Face", {"person": source}, "person", target, update_modified=False)
     _carry_preferences(source, target, owner)
     frappe.delete_doc("Photo Person", source, ignore_permissions=True, force=True)
     dismissed = dismissed_pairs(owner, fresh=True)
