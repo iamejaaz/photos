@@ -229,6 +229,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             }
         }
         var skipped: String?
+        var dropped = false
         var dropsInRow = 0
         do {
             let manager = FileManager.default
@@ -305,6 +306,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                     } catch BackupError.rejected(let message) {
                         skipped = message
                     } catch where BackupClient.retryable(error) {
+                        dropped = true
                         dropsInRow += 1
                         if dropsInRow >= Self.maxDropsInRow { throw error }
                         skipped = "Some items did not upload. Backup will try them again."
@@ -312,6 +314,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 }
             }
             try client.ifActive { store.finished(skipped) }
+            if dropped { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.start() } }
         } catch {
             if client.active && !brief { store.finished("Backup paused. Check your connection and available space.") }
         }
