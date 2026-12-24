@@ -313,7 +313,8 @@ async function wrapFiles(master: VaultKey, epoch: string, files: string[], key: 
   const s = await sodium()
   const items: Packets = Object.create(null)
   try {
-    for (const node of new Set(files)) {
+    const waiting = [...new Set(files)]
+    const wrapNode = async (node: string) => {
       let bytes = preview
       let header = null
       if (!bytes) {
@@ -333,6 +334,16 @@ async function wrapFiles(master: VaultKey, epoch: string, files: string[], key: 
         fileKey.fill(0)
       }
     }
+    const worker = async () => {
+      for (let node = waiting.shift(); node; node = waiting.shift())
+        await wrapNode(node).catch((error) => {
+          waiting.length = 0
+          throw error
+        })
+    }
+    const done = await Promise.allSettled(Array.from({ length: Math.min(6, waiting.length) }, worker))
+    const failed = done.find((result) => result.status === 'rejected')
+    if (failed) throw failed.reason
     return items
   } finally {
     key.fill(0)
