@@ -256,13 +256,13 @@ def share(album: str, epoch: str, principal: str, packet: str):
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=30, seconds=10 * 60, user_based=True)
-def invite(album: str, principal: str, role: int = drive.READ):
+def invite(album: str, principal: str, role: int = drive.READ, proof: str | None = None):
     doc = _owner(album)
     role = frappe.utils.cint(role)
     _check(principal != doc.owner and not principal.startswith("$") and role in (drive.READ, drive.UPLOAD))
     _check(frappe.db.get_value("User", principal, "enabled") and not _sharing_key(principal))
     waiting = json.loads(doc.pending_shares or "{}")
-    waiting[principal] = role
+    waiting[principal] = {"role": role, "proof": _packet(proof, 72)} if proof else role
     _check(len(waiting) <= MAX_WAITING)
     frappe.db.set_value(ALBUM, album, "pending_shares", json.dumps(waiting))
     return True
@@ -286,11 +286,12 @@ def invites(album: str | None = None):
         filters["name"] = album
     rows = []
     for doc in frappe.get_all(ALBUM, filters=filters, fields=["name", "node", "pending_shares"], limit=200):
-        for principal, role in json.loads(doc.pending_shares or "{}").items():
+        for principal, entry in json.loads(doc.pending_shares or "{}").items():
+            entry = entry if isinstance(entry, dict) else {"role": entry, "proof": None}
             person = frappe.db.get_value("User", principal, ["full_name", "user_image", "enabled"], as_dict=True)
             if person and person.enabled:
                 rows.append({
-                    "album": doc.name, "node": doc.node, "principal": principal, "role": role,
+                    "album": doc.name, "node": doc.node, "principal": principal, **entry,
                     "name": person.full_name or principal, "image": person.user_image, "ready": bool(_sharing_key(principal)),
                 })
     return rows
@@ -304,8 +305,8 @@ def _disabled(users):
 def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, recipients: dict, title: str):
     doc = _owner(album, epoch)
     grants = _active(album, doc)
-    _check(principal in grants and _epoch(new_epoch) != epoch)
-    del grants[principal]
+    _check((not principal or principal in grants) and _epoch(new_epoch) != epoch)
+    grants.pop(principal, None)
     kept = set(grants) - {PUBLIC}
     _check(set(recipients) <= kept and set(items) == set(_items(album)))
     for user in kept:
@@ -321,7 +322,8 @@ def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, 
             grants[user] = _packet(packet, 80)
     for file, wrapped in items.items():
         frappe.db.set_value(ITEM, {"album": album, "file": file}, "wrapped_key", _packet(wrapped, 72))
-    drive.revoke(doc.node, principal)
+    if principal:
+        drive.revoke(doc.node, principal)
     frappe.db.set_value(ALBUM, album, {"key_epoch": new_epoch, "key_grants": json.dumps(grants), "key_title": _title(title)})
     return True
 

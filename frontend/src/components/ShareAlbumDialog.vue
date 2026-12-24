@@ -107,8 +107,11 @@
           <Avatar size="xl" :image="person.image ?? undefined" :label="person.name" />
           <div class="min-w-0 flex-1">
             <div class="truncate text-base font-medium text-ink-gray-8">{{ person.name }}</div>
-            <div class="text-sm text-ink-gray-5">{{ __('Gets the album once they set up Photos') }}</div>
+            <div class="text-sm text-ink-gray-5">{{ person.ready ? __('Has set up Photos') : __('Gets the album once they set up Photos') }}</div>
           </div>
+          <Button v-if="person.ready" :disabled="Boolean(busy)" :loading="busy === person.principal" @click="shareWaiting(person)">
+            {{ __('Share now') }}
+          </Button>
           <Button
             variant="ghost"
             :aria-label="__('Cancel sharing with {0}', [person.name])"
@@ -255,6 +258,8 @@ async function cancelWaiting(principal: string) {
     toast.error(errorText(error) || __('Could not save. Try again.'))
   }
 }
+const shareWaiting = (person: Invite) =>
+  write(person.principal, () => grants.value.put(person.principal, { role: person.role, notify: true }), false, person.role)
 const url = ref('')
 let generation = 0
 async function load() {

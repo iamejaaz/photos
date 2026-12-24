@@ -21,7 +21,7 @@
       <span v-if="album && !album.access?.owner" class="hidden truncate text-sm text-ink-gray-5 sm:inline">
         {{ __('by {0}', [album.owner_name]) }}
       </span>
-      <span v-if="album?.auto_people_names?.length" class="hidden truncate text-sm text-ink-gray-5 sm:inline">
+      <span v-if="album?.auto_people_names?.length && !album.people_unconfirmed" class="hidden truncate text-sm text-ink-gray-5 sm:inline">
         {{ __('Adds {0} automatically', [album.auto_people_names.join(', ')]) }}
       </span>
     </template>
@@ -150,6 +150,13 @@
           <component :is="album.general === 'public' ? LucideGlobe : LucideUsers" class="size-3.5" />
           {{ sharedLabel }}
         </button>
+      </div>
+      <div v-if="album.people_unconfirmed && !found" class="flex flex-wrap items-center gap-2 px-4 pt-3 sm:px-5">
+        <span class="min-w-0 flex-1 basis-full text-base text-ink-gray-8 sm:basis-0">
+          {{ __('Keep adding photos of {0} to this album?', [album.auto_people_names!.join(', ')]) }}
+        </span>
+        <Button variant="solid" :loading="savingRule" @click="saveRule(true)">{{ __('Keep adding') }}</Button>
+        <Button variant="subtle" :disabled="savingRule" @click="saveRule(false)">{{ __('Stop') }}</Button>
       </div>
       <div v-if="found" class="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-5">
         <span class="min-w-0 flex-1 basis-full text-base font-medium text-ink-gray-8 sm:basis-0">
@@ -316,7 +323,7 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum } from '../vault/albums'
+import { confirmPeopleRule, openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum, ruleConfirmed, stopPeopleRule } from '../vault/albums'
 import { useAlbumKey } from '../vault/media'
 import { currentKey, enrolled, requestUnlock, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
@@ -454,6 +461,22 @@ const denied = (e: unknown) => {
   return ['PermissionError', 'DoesNotExistError'].includes(exc_type ?? '') || status === 403 || status === 404
 }
 
+const savingRule = ref(false)
+async function saveRule(keep: boolean) {
+  const current = album.value
+  if (!current?.people_rule || savingRule.value) return
+  savingRule.value = true
+  try {
+    if (keep) await confirmPeopleRule(current.name, current.people_rule)
+    else await stopPeopleRule(current.name)
+    await refresh()
+  } catch (e) {
+    toast.error(errorText(e) || __('Could not save. Try again.'))
+  } finally {
+    savingRule.value = false
+  }
+}
+
 async function retry() {
   retrying.value = true
   await refresh()
@@ -512,6 +535,7 @@ async function refresh() {
       if (next.people_rule && next.access?.owner && unlocked.value) {
         const profiles = await peopleRule(currentKey(), next.name, next.people_rule).catch(() => [])
         next.auto_people_names = profiles.map(profile => profile.name)
+        next.people_unconfirmed = profiles.length > 0 && !ruleConfirmed(next.people_rule)
       }
       if (request !== revision) {
         access.key.fill(0)

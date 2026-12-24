@@ -73,6 +73,7 @@ test('recovery changes the password without replacing the account or losing the 
   let master = key
   let saved
   const album = load('vault/albums', {
+    './contacts': { checkContact: async () => {}, checkAlbumOwner() {} },
     './crypto': api,
     './session': { currentKey: () => master },
     './transport': { privateCall: async (_, packet) => saved ??= packet },

@@ -35,6 +35,14 @@ def _pending():
 
 
 @frappe.whitelist(methods=["POST"])
+def set_rule(album: str, rule: str):
+    album_keys._owner(album)
+    album_keys._check(not rule or (rule.startswith("k:") and len(rule) <= 1024 * 1024))
+    frappe.db.set_value(ALBUM, album, "people_rule", rule or None, update_modified=False)
+    return True
+
+
+@frappe.whitelist(methods=["POST"])
 def pending(after: str = ""):
     rules = _rules(vault._user())
     if not rules:

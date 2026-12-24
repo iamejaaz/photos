@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval'
-import { peopleRule, wrapMatch } from './albums'
+import { peopleRule, ruleConfirmed, wrapMatch } from './albums'
 import { decryptPreview } from './crypto'
 import { readEncrypted } from './media'
 import { currentKey } from './session'
@@ -56,6 +56,7 @@ async function scan(signal: AbortSignal) {
     while (!signal.aborted && !document.hidden && currentKey() === key) {
       const batch = await privateCall<Batch>(api + 'pending', { after })
       if (!batch.files.length || signal.aborted) break
+      if (batch.rules.some(rule => !ruleConfirmed(rule.people_rule) || rule.key_epoch.startsWith('m:'))) break
       const rules = await Promise.all(batch.rules.map(async rule => ({
         ...rule, profiles: await peopleRule(key, rule.name, rule.people_rule),
       })))
