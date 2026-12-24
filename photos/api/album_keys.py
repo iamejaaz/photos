@@ -7,6 +7,7 @@ import secrets
 import re
 
 import frappe
+from frappe.rate_limiter import rate_limit
 from suite import drive as storage
 
 from photos import drive
@@ -139,7 +140,12 @@ def confirm(proof: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=300, seconds=10 * 60, user_based=True)
 def lookup(user: str):
+    return _sharing_key(user)
+
+
+def _sharing_key(user):
     _check(vault.enrolled(vault._user()) and user != "Guest" and not user.startswith("$"))
     if not frappe.db.get_value("User", user, "enabled"):
         return ""
@@ -221,14 +227,15 @@ def owner_state(album: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=60, seconds=10 * 60, user_based=True)
 def share(album: str, epoch: str, principal: str, packet: str):
     doc = _owner(album, epoch)
     _check(principal != doc.owner)
     if principal == PUBLIC:
         _check(packet == "")
     else:
-        _check(lookup(principal))
         _packet(packet, 80)
+        _check(_sharing_key(principal))
     grants = json.loads(doc.key_grants or "{}")
     grants[principal] = packet
     drive.grant(doc.node, principal, drive.READ)
@@ -239,11 +246,12 @@ def share(album: str, epoch: str, principal: str, packet: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=30, seconds=10 * 60, user_based=True)
 def invite(album: str, principal: str, role: int = drive.READ):
     doc = _owner(album)
     role = frappe.utils.cint(role)
     _check(principal != doc.owner and not principal.startswith("$") and role in (drive.READ, drive.UPLOAD))
-    _check(frappe.db.get_value("User", principal, "enabled") and not lookup(principal))
+    _check(frappe.db.get_value("User", principal, "enabled") and not _sharing_key(principal))
     waiting = json.loads(doc.pending_shares or "{}")
     waiting[principal] = role
     _check(len(waiting) <= MAX_WAITING)
@@ -274,7 +282,7 @@ def invites(album: str | None = None):
             if person and person.enabled:
                 rows.append({
                     "album": doc.name, "node": doc.node, "principal": principal, "role": role,
-                    "name": person.full_name or principal, "image": person.user_image, "ready": bool(lookup(principal)),
+                    "name": person.full_name or principal, "image": person.user_image, "ready": bool(_sharing_key(principal)),
                 })
     return rows
 
