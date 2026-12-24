@@ -8,9 +8,22 @@
     <LoadFailed v-else :retrying="checking" @retry="check" />
   </SettingsBody>
   <SettingsBody v-else-if="enrolled">
-    <p class="text-p-base text-ink-gray-7">
-      {{ __('Import does not work with encrypted photos. Download your photos from Google and upload them from this device.') }}
+    <ol class="list-decimal space-y-2 pl-5 text-p-base text-ink-gray-7">
+      <li>
+        {{ __('Open') }}
+        <a href="https://takeout.google.com" target="_blank" rel="noopener" class="text-ink-gray-9 underline">Google Takeout</a>
+        {{ __('and export only Google Photos as zip files.') }}
+      </li>
+      <li>{{ native ? __('Unzip the files. This is easier on a computer.') : __('Unzip the files on this device.') }}</li>
+      <li>{{ __('Upload the photos and videos here.') }}</li>
+    </ol>
+    <p class="mt-4 text-p-base text-ink-gray-5">
+      {{ __('Albums, captions and dates that Google keeps in separate files are not carried over.') }}
     </p>
+    <Button class="mt-4" variant="solid" @click="uploadUnzipped">
+      <template #prefix><LucideUpload class="size-4" /></template>
+      {{ __('Upload photos') }}
+    </Button>
   </SettingsBody>
   <SettingsBody v-else>
     <GooglePicker class="border-b border-outline-gray-1 py-6" />
@@ -169,7 +182,8 @@ import GooglePicker from './GooglePicker.vue'
 import LoadFailed from '../LoadFailed.vue'
 import { discardImport, loadImport, runImport, startTakeout, takeout } from '../../data/imports'
 import { checkEnrollment, enrolled } from '../../vault/session'
-import { chooseFiles } from '../../data/uploads'
+import { settings } from '../../data/dialogs'
+import { chooseFiles, pickAndUpload } from '../../data/uploads'
 
 const job = computed(() => takeout.job)
 const items = computed(() => job.value?.summary?.items ?? [])
@@ -283,6 +297,11 @@ async function start() {
   } finally {
     starting.value = false
   }
+}
+
+function uploadUnzipped() {
+  settings.open = false
+  pickAndUpload()
 }
 
 function pick() {
