@@ -21,6 +21,9 @@
               <p class="text-6xl font-semibold tabular-nums text-ink-gray-9">{{ approval.numbers[0]?.number }}</p>
               <p>{{ __('Tap Allow on {0} if it shows this number.', [approval.numbers[0]?.name]) }}</p>
             </template>
+            <p v-for="row in approval.numbers.filter((row) => row.old)" :key="row.number">
+              {{ __('If {0} shows a shorter number, update Photos there and ask again.', [row.name]) }}
+            </p>
           </template>
           <template v-else-if="approval.state === 'waiting'">
             <LoadingIndicator class="size-4 text-ink-gray-5" />
@@ -88,7 +91,7 @@ import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, unlockVault, type VaultKey } from './crypto'
 import { remember, restore, trustScope, trustStatus } from './trust'
-import { requestApproval, type Device } from './approval'
+import { requestApproval, type Compared, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const site = siteOrigin()
@@ -111,7 +114,7 @@ const typing = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
-const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: { name: string; number: number }[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
+const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'denied' | 'expired'; numbers: Compared[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
 const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
 const askOn = computed(() =>
   approval.value.devices.length === 1

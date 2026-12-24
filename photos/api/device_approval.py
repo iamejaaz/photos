@@ -77,10 +77,16 @@ def devices(user: str):
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=20, seconds=10 * 60, user_based=True)
-def ask(user: str, request: str, commit: str, name: str, multi: bool = False):
+def ask(user: str, request: str, commit: str, name: str, multi: bool = False, version: int = 0):
     _stage(user, request, "key")
     _packet(commit, 32)
-    record = {"id": request, "commit": commit, "name": (name or "")[:60], "multi": int(bool(frappe.utils.cint(multi)))}
+    record = {
+        "id": request,
+        "commit": commit,
+        "name": (name or "")[:60],
+        "multi": int(bool(frappe.utils.cint(multi))),
+        "version": frappe.utils.cint(version),
+    }
     frappe.cache.set(_slot(user), json.dumps(record), ex=LIFETIME)
     return devices(user)
 
@@ -103,7 +109,11 @@ def pending(user: str, device: str, name: str):
 def poll(user: str, request: str):
     state = {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by")}
     state["keys"] = [
-        {"name": row["name"], "key": key}
+        {
+            "name": row["name"],
+            "key": key,
+            "version": frappe.utils.cint(_read(_stage(user, request, "version:" + device))),
+        }
         for device, row in _devices(user).items()
         if (key := _read(_stage(user, request, "key:" + device)))
     ]
@@ -111,7 +121,7 @@ def poll(user: str, request: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def send(user: str, request: str, part: str, packet: str, device: str = ""):
+def send(user: str, request: str, part: str, packet: str, device: str = "", version: int = 0):
     if part not in SIZES:
         frappe.throw("Invalid device request")
     if not (part == "answer" and packet == "denied"):
@@ -127,6 +137,9 @@ def send(user: str, request: str, part: str, packet: str, device: str = ""):
         if won and name:
             frappe.cache.set(_stage(user, request, "by"), name.encode().hex(), ex=LIFETIME)
         if name and json.loads(record).get("multi"):
+            frappe.cache.set(
+                _stage(user, request, "version:" + device), frappe.utils.cint(version), nx=True, ex=LIFETIME
+            )
             frappe.cache.set(_stage(user, request, "key:" + device), packet, nx=True, ex=LIFETIME)
             return True
     return won

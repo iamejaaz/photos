@@ -5,6 +5,9 @@
         {{ __('{0} wants to open your photos. Allow it only if that device shows this number.', [request.name]) }}
       </p>
       <p class="approve-number py-2 text-center text-6xl font-semibold tabular-nums text-ink-gray-9">{{ request.number }}</p>
+      <p v-if="request.old" class="text-base text-ink-gray-6">
+        {{ __('If {0} shows a shorter number, update Photos there and ask again.', [request.name]) }}
+      </p>
       <Button variant="solid" size="md" :loading="busy" @click="answer(true)">{{ __('Allow') }}</Button>
       <Button size="md" :disabled="busy" @click="answer(false)">{{ __('Deny') }}</Button>
     </div>

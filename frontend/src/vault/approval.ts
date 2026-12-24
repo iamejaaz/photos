@@ -6,9 +6,10 @@ import { siteOrigin } from '../native/site'
 import { nativePlatform } from '../native/platform'
 
 export type Device = { device: string; name: string; ago: number; first?: string | null }
-export type Request = { name: string; number: number; answer(allow: boolean): Promise<void> }
+export type Compared = { name: string; number: number; old: boolean }
+export type Request = Compared & { answer(allow: boolean): Promise<void> }
 type Sodium = Awaited<ReturnType<typeof sodium>>
-type Record = { id: string; name: string; commit: string; key: string | null; opening: string | null; answer: string | null }
+type Record = { id: string; name: string; version?: number; commit: string; key: string | null; opening: string | null; answer: string | null }
 
 dayjs.extend(relativeTime)
 
@@ -16,6 +17,7 @@ const call = <T>(method: string, data: object) => privateCall<T>('photos.api.dev
 const random = (size: number) => crypto.getRandomValues(new Uint8Array(size))
 const hex = (bytes: Uint8Array) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('')
 const GATHER = 5000
+const NUMBER_VERSION = 1
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function join(...parts: Uint8Array[]) {
@@ -84,7 +86,7 @@ export const listDevices = (user: string) => call<Device[]>('devices', { user })
 export async function requestApproval(
   user: string,
   scope: string,
-  update: (state: { devices?: Device[]; numbers?: { name: string; number: number }[] }) => void,
+  update: (state: { devices?: Device[]; numbers?: Compared[] }) => void,
   alive: () => boolean,
 ): Promise<VaultKey | 'denied' | 'expired'> {
   const s = await sodium()
@@ -93,7 +95,7 @@ export async function requestApproval(
   const request = hex(random(16))
   try {
     const devices = await call<Device[]>('ask', {
-      user, request, commit: base64(hash(s, 'commit', scope, opening)), name: deviceName(), multi: 1,
+      user, request, commit: base64(hash(s, 'commit', scope, opening)), name: deviceName(), multi: 1, version: NUMBER_VERSION,
     })
     update({ devices: devices.filter((row) => row.device !== deviceId()).sort((a, b) => a.ago - b.ago) })
     let peers: Uint8Array[] | undefined
@@ -101,15 +103,15 @@ export async function requestApproval(
     const end = Date.now() + 280000
     while (alive() && Date.now() < end) {
       await sleep(peers ? 1500 : 2500)
-      const state = await call<{ answer: string | null; keys: { name: string; key: string }[] }>('poll', { user, request }).catch(() => null)
+      const state = await call<{ answer: string | null; keys: { name: string; key: string; version?: number }[] }>('poll', { user, request }).catch(() => null)
       if (!state || !alive()) continue
       if (!peers && state.keys.length) {
         first ||= Date.now()
         if (Date.now() - first < GATHER) continue
-        const found = state.keys.map((row) => ({ name: row.name, key: decode(row.key, 32) }))
+        const found = state.keys.map((row) => ({ name: row.name, key: decode(row.key, 32), old: row.version === 0 }))
         peers = found.map((row) => row.key)
         await call('send', { user, request, part: 'opening', packet: base64(opening) })
-        update({ numbers: found.map((row) => ({ name: row.name, number: number(s, scope, opening, row.key) })) })
+        update({ numbers: found.map((row) => ({ name: row.name, number: number(s, scope, opening, row.key), old: row.old })) })
       }
       if (peers && state.answer) {
         if (state.answer === 'denied') return 'denied'
@@ -158,7 +160,7 @@ export function watchApprovals(
       if (record.key) return
       const pair = s.crypto_box_keypair()
       const won = await call<boolean>('send', {
-        user, request: record.id, part: 'key', packet: base64(pair.publicKey), device: deviceId(),
+        user, request: record.id, part: 'key', packet: base64(pair.publicKey), device: deviceId(), version: NUMBER_VERSION,
       })
       if (won && !stopped) mine = { id: record.id, open: pair.publicKey, secret: pair.privateKey, shown: false }
       else pair.privateKey.fill(0)
@@ -173,6 +175,7 @@ export function watchApprovals(
     show({
       name: record.name,
       number: number(s, bound, opening, current.open),
+      old: record.version === 0,
       async answer(allow) {
         let packet = 'denied'
         if (allow) {
