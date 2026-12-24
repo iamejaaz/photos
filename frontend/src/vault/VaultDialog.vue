@@ -201,10 +201,10 @@ async function askApproval() {
     const result = await requestApproval(
       status.user,
       scope,
-      (update) => (approval.value = { ...approval.value, ...update, state: update.numbers ? 'number' : approval.value.state }),
+      (update) => (approval.value = { ...approval.value, ...update, state: update.numbers ? 'number' : update.devices?.length ? 'waiting' : 'off' }),
       () => current() && !unlocked.value,
     )
-    if (typeof result === 'string') approval.value = { state: result, numbers: [], devices: approval.value.devices }
+    if (typeof result === 'string') approval.value = { state: approval.value.state === 'off' ? 'off' : result, numbers: [], devices: approval.value.devices }
     else if (unlocked.value) result.fill(0)
     else await ready(result, true)
   } catch {
