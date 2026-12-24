@@ -95,7 +95,7 @@ def _build(user, files, title, by_album, export_id=None, token=None):
     by_album = by_album and safe_name(by_album, "Album")
     rows = frappe.db.sql(
         """
-        select node.name, node.title,
+        select node.name, node.title, node.mime, node.size,
             coalesce(meta.taken_on, node.content_modified, node.creation) as taken,
             meta.latitude, meta.longitude, meta.description
         from `tabDrive Node` node left join `tabPhoto Metadata` meta on meta.file = node.name
@@ -159,7 +159,7 @@ def _write_zip(target, rows, user, by_album, export_id, file_name, token=None):
             first, last = ZIP_YEARS
             info = zipfile.ZipInfo(arcname, date_time=min(max(row.taken.timetuple()[:6], first), last))
             try:
-                if PurePosixPath(row.title).suffix.lower() in JPEG:
+                if row.mime == "image/jpeg" and (row.size or 0) <= MAX_JPEG:
                     archive.writestr(info, with_metadata(drive.read_bytes(row.name, system=True), row))
                 else:
                     with (
