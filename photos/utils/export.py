@@ -104,6 +104,9 @@ def _build(user, files, title, by_album, export_id=None, token=None):
         {"files": files or [""]},
         as_dict=True,
     )
+    for row in rows:
+        if not can_access(row.name, "read"):
+            row.latitude = row.longitude = None
     with tempfile.TemporaryDirectory() as folder:
         target = Path(folder) / "export.zip"
         skipped = _write_zip(target, rows, user, by_album, export_id, file_name, token)
