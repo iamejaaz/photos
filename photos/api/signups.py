@@ -4,7 +4,7 @@ from frappe.desk.doctype.notification_log.notification_log import enqueue_create
 from frappe.rate_limiter import rate_limit
 from frappe.utils import escape_html
 
-from photos.utils.managers import is_manager, managers, only_managers
+from photos.utils.managers import has_extra_roles, is_manager, managers, only_managers
 
 QUEUE = "Email Queue"
 DAYS = 30
@@ -69,7 +69,14 @@ def signup_link(user: str):
     only_managers()
     problem = next((p for p in signup_problems() if p["user"] == user), None)
     doc = frappe.get_doc("User", user)
-    if not problem or problem["last_login"] or doc.user_type != "Website User" or is_manager(doc.name):
+    if (
+        not problem
+        or problem["last_login"]
+        or doc.user_type != "Website User"
+        or doc.owner != "Guest"
+        or is_manager(doc.name)
+        or has_extra_roles(doc.name)
+    ):
         frappe.throw(_("A link can only be made for people who signed up."), frappe.PermissionError)
     return doc._reset_password(send_email=False)
 
