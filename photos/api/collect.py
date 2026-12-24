@@ -1,15 +1,20 @@
 import hashlib
 import tempfile
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import frappe
 from frappe.rate_limiter import rate_limit
+from redis.exceptions import LockError
 from photos import drive
 from photos.api.albums import ALBUM, _broadcast, _require, _require_plaintext_upload
 from photos.utils.formats import MAX_PIXELS
 
 MAX_SIZE = 100 * 1024 * 1024
 GUEST_DAILY_LIMIT = 500
+INLINE_PIXELS = 25_000_000
+LARGE_WAIT_SECONDS = 20
+LARGE_LOCK_SECONDS = 300
 IMAGE = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif"}
 VIDEO = {".mp4", ".mov", ".m4v"}
 
@@ -75,12 +80,46 @@ def _store(content, file_name, album, owner, album_owner=None):
     if frappe.session.user != owner:
         frappe.set_user(owner)
     folder = _upload_folder(album)
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / file_name
-        path.write_bytes(content)
-        name = store_file(path, owner, folder, album_owner=album_owner)
-    extract(name)
+    with _one_large_at_a_time(content, Path(file_name).suffix.lower()):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / file_name
+            path.write_bytes(content)
+            name = store_file(path, owner, folder, album_owner=album_owner)
+        extract(name)
     return name
+
+
+@contextmanager
+def _one_large_at_a_time(content, suffix):
+    if _pixels(content, suffix) <= INLINE_PIXELS:
+        yield
+        return
+    lock = frappe.cache.lock(
+        f"photos:collect-large:{frappe.local.site}",
+        timeout=LARGE_LOCK_SECONDS,
+        blocking_timeout=LARGE_WAIT_SECONDS,
+    )
+    if not lock.acquire():
+        frappe.throw("The server is busy with other large photos. Try again in a minute.")
+    try:
+        yield
+    finally:
+        with suppress(LockError):
+            lock.release()
+
+
+def _pixels(content, suffix):
+    if suffix not in IMAGE:
+        return 0
+    from io import BytesIO
+
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(content)) as image:
+            return image.width * image.height
+    except Exception:
+        return 0
 
 
 def _guest_uploads_today(album):
