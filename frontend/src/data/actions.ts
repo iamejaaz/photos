@@ -5,7 +5,7 @@ import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resour
 import { hydrate, originalFile, saveOriginal } from '../vault/media'
 import { ZIP_LIMIT, zipFiles } from '../zip'
 import { downloadUrl } from '../resources/media'
-import { setHidden } from '../resources/hidden'
+import { HIDDEN_PHOTOS, hiddenState, setHidden } from '../resources/hidden'
 import { undoMerge } from '../resources/people'
 import { exportFiles } from '../resources/export'
 import { startExport } from './imports'
@@ -236,17 +236,42 @@ const LIBRARY_CHUNK = 60
 
 export async function downloadLibrary(progress: (done: number, total: number) => void, signal: AbortSignal) {
   const photos: Photo[] = []
-  for (let start = 0, more = true; more; ) {
-    const page = (await call('photos.api.photos.timeline', { start, limit: 2000, encrypted: 1, local_search: 1 })) as {
-      rows: (Photo & { own?: number })[]; has_next: boolean; next_start: number
+  const sources: { method: string; args: object }[] = [{ method: 'photos.api.photos.timeline', args: { local_search: 1 } }]
+  if ((await hiddenState().catch(() => null))?.unlocked) sources.push({ method: HIDDEN_PHOTOS, args: {} })
+  for (const { method, args } of sources)
+    for (let start = 0, more = true; more; ) {
+      const page = (await call(method, { ...args, start, limit: 2000, encrypted: 1 })) as {
+        rows: (Photo & { own?: number })[]; has_next: boolean; next_start: number
+      }
+      photos.push(...page.rows.filter((row) => row.encrypted && row.own))
+      more = page.has_next
+      start = page.next_start
     }
-    photos.push(...page.rows.filter((row) => row.encrypted && row.own))
-    more = page.has_next
-    start = page.next_start
-  }
   if (!photos.length) return toast.info(__('You have no encrypted photos to download'))
   progress(0, photos.length)
-  await downloadZip(photos, __('Photos library'), { progress: (done) => progress(done, photos.length), signal })
+  const library = { progress: (done: number) => progress(done, photos.length), signal }
+  if (import.meta.env.VITE_NATIVE) await saveToPhone(photos, library)
+  else await downloadZip(photos, __('Photos library'), library)
+}
+
+async function saveToPhone(photos: Photo[], library: { progress: (done: number) => void; signal: AbortSignal }) {
+  let missed = 0
+  for (let at = 0; at < photos.length; at += LIBRARY_CHUNK) {
+    const chunk = photos.slice(at, at + LIBRARY_CHUNK)
+    const scope = new AbortController()
+    try {
+      await hydrate(chunk, scope.signal, () => true)
+      for (const [index, photo] of chunk.entries()) {
+        if (library.signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+        await saveOriginal(photo).catch(() => missed++)
+        library.progress(at + index + 1)
+      }
+    } finally {
+      scope.abort()
+    }
+  }
+  if (missed) toast.warning(__('{0} items could not be saved to your phone', [missed]))
+  else toast.success(__('{0} items saved to your phone', [photos.length]))
 }
 
 export const download = async (photos: Photo[], title = __('Photos')): Promise<void> => {

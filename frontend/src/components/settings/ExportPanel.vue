@@ -1,20 +1,20 @@
 <template>
   <SettingsHeader
     :title="__('Export')"
-    :description="enrolled ? __('Encrypted photos are opened on this device and saved as zip files of about 1 GB each. Photos that are not encrypted come as a separate export.') : __('Get one zip file with all your photos and videos.')"
+    :description="enrolled ? native ? __('Encrypted photos are opened on this phone and saved to its gallery. Photos that are not encrypted come as a separate export.') : __('Encrypted photos are opened on this device and saved as zip files of about 1 GB each. Hidden photos are included while Hidden is open. Photos that are not encrypted come as a separate export.') : __('Get one zip file with all your photos and videos.')"
   />
   <SettingsBody>
     <div class="flex flex-col gap-4 pt-2">
-      <div v-if="enrolled && !native" class="flex flex-col gap-2">
+      <div v-if="enrolled" class="flex flex-col gap-2">
         <div>
           <Button v-if="!running" variant="solid" :disabled="!unlocked" @click="start">
             <template #prefix><LucideDownload class="size-4" /></template>
-            {{ __('Download encrypted photos') }}
+            {{ native ? __('Save encrypted photos to phone') : __('Download encrypted photos') }}
           </Button>
           <Button v-else @click="stop">{{ __('Stop') }}</Button>
         </div>
         <div v-if="running" class="text-base text-ink-gray-7" role="status">
-          {{ total ? __('Saved {0} of {1}. Keep this tab open.', [done, total]) : __('Getting the list of your photos') }}
+          {{ total ? (native ? __('Saved {0} of {1}. Keep Photos open.', [done, total]) : __('Saved {0} of {1}. Keep this tab open.', [done, total])) : __('Getting the list of your photos') }}
         </div>
         <div v-else-if="!unlocked" class="text-base text-ink-gray-5">{{ __('Unlock Photos to download them.') }}</div>
       </div>
