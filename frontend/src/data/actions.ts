@@ -176,7 +176,7 @@ export async function hide(names: string[], value = true) {
     names,
     (count) =>
       tip
-        ? __('Hidden. To see it again, open Hidden and unlock it with the password you sign in with or a code we email you.')
+        ? __('Moved to Hidden. Unlock Hidden to view.')
         : (value ? hiddenLabel : backLabel)(count),
     (all) => setHidden(all, !value),
     value ? backLabel : hiddenLabel,
@@ -290,7 +290,7 @@ export const download = async (photos: Photo[], title = __('Photos')): Promise<v
   }
   if (!import.meta.env.VITE_NATIVE) {
     if (photos.length === 1) {
-      toast.success(__('Downloading {0}. Your browser shows the progress.', [photos[0].file_name]))
+      toast.success(__('Download started'))
       return window.location.assign(downloadUrl(photos[0].name, photos[0].album))
     }
     await startExport(() =>

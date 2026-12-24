@@ -4,7 +4,7 @@
       <Textarea
         v-model="description"
         :rows="3"
-        :placeholder="__('What went wrong? This is optional, the screenshot often says enough.')"
+        :placeholder="__('What went wrong? (optional)')"
       />
       <div
         v-if="problemReport.capturing"
@@ -30,7 +30,7 @@
       </Button>
       <input ref="picker" type="file" accept="image/*" class="hidden" @change="pick" />
       <p class="text-sm text-ink-gray-5">
-        {{ __('We also send the page you were on, the app version and recent errors to help fix it.') }}
+        {{ __('The page, app version and recent errors are sent too.') }}
       </p>
     </div>
     <template #actions>
