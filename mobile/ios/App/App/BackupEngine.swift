@@ -65,11 +65,21 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: .main) { task in
             guard let task = task as? BGProcessingTask else { return task.setTaskCompleted(success: false) }
             self.schedule()
-            let run = self.start(scheduled: true)
-            task.expirationHandler = { run?.cancel() }
-            Task {
+            var expired = false
+            var run = self.runningBrief ? self.task : nil
+            task.expirationHandler = {
+                DispatchQueue.main.async {
+                    expired = true
+                    run?.cancel()
+                }
+            }
+            Task { @MainActor in
                 await run?.value
-                task.setTaskCompleted(success: run != nil && run?.isCancelled == false && self.store.lastError.isEmpty)
+                if !expired {
+                    run = self.start(scheduled: true)
+                    await run?.value
+                }
+                task.setTaskCompleted(success: !expired && run != nil && run?.isCancelled == false && self.store.lastError.isEmpty)
             }
         }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshIdentifier, using: .main) { task in
