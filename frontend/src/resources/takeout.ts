@@ -6,7 +6,7 @@ export interface ImportJob {
   summary: { albums: string[]; items: [number[], number, number, number, number][] } | null
   done: number
   total: number
-  result: { imported: number; skipped: number; albums: number } | null
+  result: { imported: number; skipped: number; failed?: number; albums: number } | null
   error: string | null
 }
 export interface ImportOptions {
