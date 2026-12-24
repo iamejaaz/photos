@@ -17,7 +17,7 @@ export function hasDeviceKey(site: string) {
 }
 export const ownsDeviceKey = (site: string) => held(localStorage.getItem(marker(site)))
 
-export async function maySignOut() {
+export async function maySignOut(action: 'lock' | 'signOut' = 'lock', confirmed = false) {
   try {
     if (!hasDeviceKey(siteOrigin())) return true
   } catch { /* Check the account if storage is unavailable. */ }
@@ -32,14 +32,34 @@ export async function maySignOut() {
     )
     return false
   }
-  return confirmForget()
+  return confirmed || confirmForget(action)
 }
 
-export function confirmForget(site = siteOrigin()) {
+export function reopenWarning(site = siteOrigin()) {
   try {
-    if (!hasDeviceKey(site)) return true
+    if (!hasDeviceKey(site)) return ''
   } catch { /* Show the warning if storage is unavailable. */ }
-  return window.confirm(__('Lock photos on this device? You will need your passkey, your Photos password or another device to open them again.'))
+  return __('You will need your passkey, your Photos password or another device to open your photos again.')
+}
+
+async function confirmForget(action: 'lock' | 'signOut') {
+  const message = reopenWarning()
+  if (!message) return true
+  const { dialog } = await import('frappe-ui')
+  const signOut = action === 'signOut'
+  return new Promise<boolean>((resolve) =>
+    dialog.confirm({
+      title: signOut ? __('Sign out?') : __('Lock photos on this device?'),
+      message,
+      icon: signOut ? 'lucide-log-out' : 'lucide-lock',
+      theme: signOut ? 'red' : undefined,
+      size: 'sm',
+      confirmLabel: signOut ? __('Sign out') : __('Lock'),
+      cancelLabel: __('Cancel'),
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+    }),
+  )
 }
 
 const store = createStore('photos-trust', 'keys')

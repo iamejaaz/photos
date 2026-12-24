@@ -86,7 +86,7 @@
     v-if="native"
     v-model:open="confirmSignOut"
     :title="__('Sign out of this site?')"
-    :message="__('Backup of this phone stops until you sign in again.')"
+    :message="[__('Backup of this phone stops until you sign in again.'), reopenWarning()].join(' ').trim()"
     icon="lucide-log-out"
     theme="red"
     size="sm"
@@ -101,9 +101,12 @@
     :title="__('Remove this site?')"
     :message="
       removing
-        ? __('This signs you out of {0} on this phone. To use it again, add the site and sign in.', [
-            hostOf(removing.url),
-          ])
+        ? [
+            __('This signs you out of {0} on this phone. To use it again, add the site and sign in.', [
+              hostOf(removing.url),
+            ]),
+            reopenWarning(removing.url),
+          ].join(' ').trim()
         : ''
     "
     icon="lucide-log-out"
@@ -118,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { confirmForget, forgetDevice, maySignOut } from '../vault/trust'
+import { forgetDevice, maySignOut, reopenWarning } from '../vault/trust'
 import { computed, ref, watch } from 'vue'
 import { Avatar, BottomSheet, Button, Dialog } from 'frappe-ui'
 import LucideLogOut from '~icons/lucide/log-out'
@@ -177,7 +180,7 @@ async function switchTo(account: Account) {
 async function remove() {
   const account = removing.value
   removing.value = null
-  if (!account || !confirmForget(account.url)) return
+  if (!account) return
   const [{ forgetAccount }, { signOut }] = await Promise.all([
     import('../native/sites'),
     import('../native/auth'),
@@ -203,7 +206,7 @@ function openPhotoSettings() {
 }
 
 async function signOut() {
-  if (!(await maySignOut())) return
+  if (!(await maySignOut('signOut', native))) return
   signingOut.value = true
   clearRecentSearches()
   if (native) {
