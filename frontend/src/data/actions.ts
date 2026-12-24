@@ -1,8 +1,10 @@
+import { reactive, watch } from 'vue'
 import { call, toast } from 'frappe-ui'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
 import { hydrate, originalFile, saveOriginal } from '../vault/media'
+import { unlocked } from '../vault/session'
 import { ZIP_LIMIT, type ZipFile, zipFiles } from '../zip'
 import { downloadUrl } from '../resources/media'
 import { HIDDEN_PHOTOS, hiddenState, setHidden } from '../resources/hidden'
@@ -232,7 +234,7 @@ async function downloadZip(photos: Photo[], title: string, library?: Library) {
         try {
           file = await originalFile(photo)
         } catch (error) {
-          if (!library) throw error
+          if (!library || library.signal.aborted) throw error
           if (await hiddenClosed(photo, library)) {
             left = library.hidden.size
             if (files.length) await flush()
@@ -264,7 +266,29 @@ async function downloadZip(photos: Photo[], title: string, library?: Library) {
 const LIBRARY_PART = 1024 ** 3
 const LIBRARY_CHUNK = 60
 
-export async function downloadLibrary(progress: (done: number, total: number) => void, signal: AbortSignal) {
+export const libraryDownload = reactive({ running: false, done: 0, total: 0 })
+let libraryJob: AbortController | undefined
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault()
+
+export const stopLibraryDownload = () => libraryJob?.abort()
+watch(unlocked, (open) => open || stopLibraryDownload(), { flush: 'sync' })
+
+export async function startLibraryDownload() {
+  if (libraryDownload.running) return
+  const { signal } = (libraryJob = new AbortController())
+  Object.assign(libraryDownload, { running: true, done: 0, total: 0 })
+  window.addEventListener('beforeunload', warnBeforeLeaving)
+  try {
+    await downloadLibrary((done, total) => Object.assign(libraryDownload, { done, total }), signal)
+  } catch {
+    if (!signal.aborted || !unlocked.value) toast.error(__('Could not finish the download. Try again.'))
+  } finally {
+    libraryDownload.running = false
+    window.removeEventListener('beforeunload', warnBeforeLeaving)
+  }
+}
+
+async function downloadLibrary(progress: (done: number, total: number) => void, signal: AbortSignal) {
   const photos: Photo[] = []
   const hidden = new Set<string>()
   const sources: { method: string; args: object }[] = [{ method: 'photos.api.photos.timeline', args: { local_search: 1 } }]
@@ -301,7 +325,8 @@ async function saveToPhone(photos: Photo[], library: Library) {
         try {
           await saveOriginal(photo)
           library.hidden.delete(photo.name)
-        } catch {
+        } catch (error) {
+          if (library.signal.aborted) throw error
           if (await hiddenClosed(photo, library)) left = library.hidden.size
           else missed++
         }
