@@ -26,7 +26,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { LOADS: "populated", FAILS: "failed" },
 		},
 		failed: {
-			meta: { description: "The timeline request failed: a cloud icon, “Couldn't load this”, a hint to check the connection and a Try again button." },
+			meta: { description: "The timeline request failed: a cloud icon, “Could not load this”, a hint to check the connection and a Try again button." },
 			on: { RETRY: "populated" },
 		},
 		populated: {
@@ -71,14 +71,14 @@ export const timeline = defineFlow<Event>({
 		},
 		async FAILS(scene) {
 			await holds.get(scene)?.abort();
-			await expect(scene.page.getByText("Couldn't load this")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load this")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async RETRY(scene) {
 			await holds.get(scene)?.release();
 			await scene.page.getByRole("button", { name: "Try again" }).tap();
 			await expectTiles(scene);
-			await expect(scene.page.getByText("Couldn't load this")).toHaveCount(0);
+			await expect(scene.page.getByText("Could not load this")).toHaveCount(0);
 		},
 		async SELECT_TWO(scene) {
 			const tiles = scene.page.locator("img[src*='thumbnail']");

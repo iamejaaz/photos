@@ -42,7 +42,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { LOADS: "listPopulated", FAILS: "listFailed" },
 		},
 		listFailed: {
-			meta: { description: "The albums request failed: Couldn't load albums, a line to check the connection, and Try again." },
+			meta: { description: "The albums request failed: Could not load albums, a line to check the connection, and Try again." },
 		},
 		listPopulated: {
 			meta: { description: "Maya's albums as cover tiles with title and count, newest activity first, with a sort control." },
@@ -114,7 +114,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			meta: { description: "The album request is still out: a spinner under a header with no title and no actions yet." },
 		},
 		albumFailed: {
-			meta: { description: "The album request failed with a server error: Couldn't load this album, with Try again." },
+			meta: { description: "The album request failed with a server error: Could not load this album, with Try again." },
 		},
 		albumNotFound: {
 			meta: { description: "An album link that does not exist: This link is no longer available, with Go to albums." },
@@ -206,7 +206,7 @@ export const albums = defineFlow<Event>({
 		},
 		async FAILS(scene) {
 			await holds.get(scene)?.abort();
-			await expect(scene.page.getByText("Couldn't load albums")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load albums")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async OPEN_EMPTY_LIBRARY(scene) {
@@ -231,7 +231,7 @@ export const albums = defineFlow<Event>({
 		async OPEN_ADD(scene) {
 			await scene.page.getByRole("button", { name: "Add photos" }).tap();
 			const dialog = scene.page.getByRole("dialog");
-			await expect(dialog.getByText("0 selected")).toBeVisible();
+			await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
 			await expect(dialog.locator("img[src*='thumbnail']").nth(8)).toBeVisible();
 		},
 		async PICK_THREE(scene) {
@@ -267,7 +267,7 @@ export const albums = defineFlow<Event>({
 		},
 		async OPEN_DELETE(scene) {
 			await menuItem(scene, "Delete album");
-			await expect(scene.page.getByText("Also move the photos to trash")).toBeVisible();
+			await expect(scene.page.getByText("Also move photos you added to trash")).toBeVisible();
 		},
 		async DELETE(scene) {
 			await scene.page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).tap();
@@ -299,7 +299,7 @@ export const albums = defineFlow<Event>({
 			const hold = await scene.hold(GET_ALBUM);
 			await hold.abort();
 			await tile(scene, seeded.get(scene)?.title ?? "").tap();
-			await expect(scene.page.getByText("Couldn't load this album")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load this album")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async OPEN_MISSING(scene) {

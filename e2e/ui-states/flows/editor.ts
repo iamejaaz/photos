@@ -31,7 +31,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { IMAGE_LOADS: "ready", IMAGE_FAILS: "imageFailed" },
 		},
 		imageFailed: {
-			meta: { description: "The original failed to download: Couldn't load this photo with Try again, Save copy disabled." },
+			meta: { description: "The original failed to download: Could not load this photo with Try again, Save copy disabled." },
 		},
 		ready: {
 			meta: { description: "The original loaded on the Crop tab: the whole photo inside a free crop frame, ratio and rotate controls below." },
@@ -55,7 +55,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			meta: { description: "The copy uploaded: the editor closes back to the viewer with a Saved a copy next to the original toast." },
 		},
 		saveFailed: {
-			meta: { description: "The upload failed: Couldn't save the copy toast, the editor stays open with the edits." },
+			meta: { description: "The upload failed: Could not save the copy toast, the editor stays open with the edits." },
 		},
 		discardConfirm: {
 			meta: { description: "Close with unsaved edits: the Discard edits? confirm over the editor." },
@@ -133,7 +133,7 @@ export const editor = defineFlow<Event>({
 			await imageHolds.get(scene)?.abort();
 			await scene.settle(3_000);
 			await expect(saveButton(scene)).toBeDisabled();
-			await expect(panel(scene).getByText("Couldn't load this photo")).toBeVisible();
+			await expect(panel(scene).getByText("Could not load this photo")).toBeVisible();
 		},
 		async PICK_SQUARE(scene) {
 			const square = panel(scene).getByRole("button", { name: "Square", exact: true });

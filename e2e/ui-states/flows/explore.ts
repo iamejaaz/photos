@@ -32,7 +32,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 			on: { LOADS: "populated", FAILS: "failed" },
 		},
 		failed: {
-			meta: { description: "The requests failed: Couldn't load Explore, a line to check the connection, and Try again." },
+			meta: { description: "The requests failed: Could not load Explore, a line to check the connection, and Try again." },
 		},
 		populated: {
 			meta: { description: "The top of Explore: a row of people, the places map and named places with their counts." },
@@ -139,7 +139,7 @@ export const explore = defineFlow<Event>({
 			const failed = scene.page.waitForResponse((response) => LOADS.test(response.url()) && response.status() >= 500);
 			await holds.get(scene)?.abort();
 			await failed;
-			await expect(scene.page.getByText("Couldn't load Explore")).toBeVisible({ timeout: 30_000 });
+			await expect(scene.page.getByText("Could not load Explore")).toBeVisible({ timeout: 30_000 });
 			await expect(scene.page.getByRole("button", { name: "Try again" })).toBeVisible();
 		},
 		async SCROLL_DOWN(scene) {

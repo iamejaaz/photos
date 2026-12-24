@@ -56,7 +56,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 		failed: {
 			meta: {
 				description:
-					"The worker could not make the movie, or sent nothing for 10 minutes: “Couldn't make …” with a close button. Not captured: only a failing render job on the server shows it.",
+					"The worker could not make the movie, or sent nothing for 10 minutes: “Could not make …” with a close button. Not captured: only a failing render job on the server shows it.",
 				transient: true,
 			},
 		},

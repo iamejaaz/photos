@@ -97,7 +97,7 @@ const machine = setup({ types: { events: {} as Event } }).createMachine({
 		sharingEmpty: {
 			meta: {
 				description:
-					"A new person's Sharing page: Nothing shared with you yet. Shaped: albums shared with the whole site reach every user here, so the shared list is emptied in the browser.",
+					"A new person's Sharing page: Nothing shared yet. Shaped: albums shared with the whole site reach every user here, so the shared list is emptied in the browser.",
 			},
 		},
 	},
@@ -283,7 +283,7 @@ export const sharing = defineFlow<Event>({
 				route.fulfill({ contentType: "application/json", body: JSON.stringify({ message: [] }) }),
 			);
 			await scene.goto("/sharing");
-			await expect(scene.page.getByText("Nothing shared with you yet")).toBeVisible();
+			await expect(scene.page.getByText("Nothing shared yet")).toBeVisible();
 		},
 	},
 });
