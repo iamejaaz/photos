@@ -421,16 +421,19 @@ export async function revokeAlbumKey(album: string, principal: string) {
         fileKey.fill(0)
       }
     }
+    const keys = await call<Record<string, string>>('recipient_keys', { album })
+    const packetFor = (user: string) =>
+      keys[user] ? base64(s.crypto_box_seal(requireKey(key), decode(keys[user], 32))) : ''
     const recipients: State['recipients'] = Object.create(null)
     for (const [user, grant] of Object.entries(state.recipients)) {
       if (user === principal) continue
       if (typeof grant === 'string') {
-        const packet = await recipientPacket(key, user, false)
+        const packet = packetFor(user)
         if (packet) recipients[user] = packet
       } else {
         const packets: Packets = Object.create(null)
         for (const member of Object.keys(grant)) {
-          const packet = await recipientPacket(key, member, false)
+          const packet = packetFor(member)
           if (packet) packets[member] = packet
         }
         recipients[user] = packets
