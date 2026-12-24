@@ -121,7 +121,7 @@ const askOn = computed(() =>
     ? __('Open Photos on {0} and tap Allow.', [approval.value.devices[0].name])
     : __('Open Photos on a device where you are logged in and tap Allow.'))
 const showField = computed(() =>
-  creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
+  creating.value ? !(offerPasskey.value && !typing.value) : typing.value || Boolean(secret.value) || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
   noPassword.value
     ? __('Device code or recovery code')
