@@ -241,17 +241,18 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                         guard size > 0 else {
                             throw BackupError.rejected("Cannot check source size")
                         }
+                        let taken = asset.creationDate ?? Date()
                         if wanted.contains(title) {
                             let target = staging.appendingPathComponent(UUID().uuidString)
                             defer { try? manager.removeItem(at: target) }
                             try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
-                                date: asset.creationDate ?? Date(), title: title, key: vault,
+                                date: taken, title: title, key: vault,
                                 width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
                             try manager.removeItem(at: file)
-                            try await client.confirm(folder: folder, name: title, size: size, upload: target)
+                            try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: target)
                             wanted.remove(title)
                         } else {
-                            try await client.confirm(folder: folder, name: title, size: size, upload: nil)
+                            try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
                         }
                         try client.ifActive {
                             store.markDone(key(asset), hash: title)

@@ -109,7 +109,7 @@ final class FixtureSession {
         let size = bytes.count
         func check(upload: URL?, valid: Bool) async throws {
             do {
-                try await client.confirm(folder: "photos", name: fixture.title, size: size, upload: upload)
+                try await client.confirm(folder: "photos", name: fixture.title, size: size, taken: Date(), upload: upload)
                 try client.ifActive { precondition(valid, "Unverified backup reached completion") }
             } catch {
                 if valid { throw error }
@@ -118,7 +118,7 @@ final class FixtureSession {
         fixture.bytes = original
         fixture.status = 403
         do {
-            try await client.confirm(folder: "photos", name: fixture.title, size: size, upload: nil)
+            try await client.confirm(folder: "photos", name: fixture.title, size: size, taken: Date(), upload: nil)
             fatalError("Denied duplicate reached completion")
         } catch BackupError.rejected(let reason) {
             precondition(reason.contains("hidden"))

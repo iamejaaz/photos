@@ -367,6 +367,7 @@ export async function encryptMedia(
     const parts = await processStream(s, state, file)
     return new File([header, id, wrapped, preview, stream as BlobPart, ...parts], name, {
       type: 'application/octet-stream',
+      lastModified: date,
     })
   } finally {
     fileKey.fill(0)

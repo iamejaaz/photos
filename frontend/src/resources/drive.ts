@@ -89,7 +89,11 @@ async function sendFile(
     }
   }
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-  const node = await drive<Uploaded>('POST', `uploads/${id}/finish`, { parent_node: parent, title: file.name }, signal)
+  const node = await drive<Uploaded>('POST', `uploads/${id}/finish`, {
+    parent_node: parent,
+    title: file.name,
+    content_modified: new Date(file.lastModified).toISOString(),
+  }, signal)
   if (!node?.name || node.title !== file.name || node.parent_node !== parent || node.size !== file.size)
     throw new Error(__('Could not verify the upload.'))
   onProgress(file.size)

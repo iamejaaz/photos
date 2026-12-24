@@ -166,7 +166,7 @@ public class BackupWorker extends Worker {
             } catch (IOException | RuntimeException e) {
                 throw new BackupClient.Rejected("Could not encrypt this media file");
             }
-            client.upload(folder, filename, file.length(), size, (offset, length) -> readFile(file, offset, length));
+            client.upload(folder, filename, file.length(), size, modified, (offset, length) -> readFile(file, offset, length));
         } finally {
             file.delete();
         }

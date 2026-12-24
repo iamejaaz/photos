@@ -127,10 +127,10 @@ final class BackupClient {
         return Set(missing)
     }
 
-    func confirm(folder: String, name: String, size: Int, upload: URL?) async throws {
+    func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws {
         if let upload {
             do {
-                try await sendMedia(folder: folder, name: name, file: upload)
+                try await sendMedia(folder: folder, name: name, taken: taken, file: upload)
                 return
             } catch BackupError.conflict {
                 try Task.checkCancellation()
@@ -173,7 +173,7 @@ final class BackupClient {
         }
     }
 
-    private func sendMedia(folder: String, name: String, file: URL) async throws {
+    private func sendMedia(folder: String, name: String, taken: Date, file: URL) async throws {
         let mime = "application/octet-stream"
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
         let session = try Self.data(try await call(Self.drive + "uploads", json: [
@@ -197,7 +197,9 @@ final class BackupClient {
                 offset = received
             }
         } else { throw BackupError.failed("Unknown upload mode") }
-        let node = try Self.data(try await call(path + "/finish", json: ["parent_node": folder, "title": name]))
+        let node = try Self.data(try await call(path + "/finish", json: [
+            "parent_node": folder, "title": name, "content_modified": ISO8601DateFormatter().string(from: taken),
+        ]))
         guard let result = node["name"] as? String, !result.isEmpty, node["title"] as? String == name, node["parent_node"] as? String == folder, node["size"] as? Int == size else { throw BackupError.failed("Upload did not return a file") }
     }
 

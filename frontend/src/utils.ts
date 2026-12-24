@@ -9,8 +9,7 @@ export const itemCount = (count: number) => (count === 1 ? __('1 item') : __('{0
 export const UNREAD = 'unread'
 export const isUnread = (photo: Photo) => photo.metadata === null
 
-// The server can only order encrypted rows by upload time. Keep pagination
-// in server coordinates and sort the loaded set using the grid's date parser.
+// Keep pagination in server coordinates and sort the loaded set using the grid's date parser.
 export function captureOrder(rows: Photo[]) {
   return rows
     .map((row) => ({ row, time: dayjs(row.taken).valueOf() }))
