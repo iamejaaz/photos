@@ -162,9 +162,10 @@ def _mark(file, sha1):
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=20, seconds=60 * 60)
 def device_token():
-    from photos.api.native import SETTINGS, _usable_client, from_app
+    from photos.api.native import SETTINGS, _usable_client, app_token, next_token_name
 
-    if frappe.session.user == "Guest" or not from_app():
+    caller = app_token() if frappe.session.user != "Guest" else None
+    if not caller:
         raise frappe.PermissionError
     client = _usable_client(frappe.db.get_single_value(SETTINGS, "oauth_client"))
     if not client:
@@ -181,7 +182,7 @@ def device_token():
             "expires_in": 3600,
             "status": "Active",
         }
-    ).insert(ignore_permissions=True)
+    ).insert(ignore_permissions=True, set_name=next_token_name(caller))
     return {
         "access_token": access_token,
         "refresh_token": refresh_token,

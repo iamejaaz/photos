@@ -1,5 +1,6 @@
 import json
 import re
+from collections import Counter
 from urllib.parse import urlencode
 
 import frappe
@@ -74,24 +75,64 @@ def drop_cookies(response=None, request=None):
 
 
 def from_app():
+    return bool(app_token())
+
+
+def app_token():
     from frappe.integrations.doctype.oauth_bearer_token.oauth_bearer_token import get_oauth_token_hash
 
     scheme, _, token = (frappe.get_request_header("Authorization") or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
-        return False
+        return None
     row = frappe.db.get_value(
         "OAuth Bearer Token",
         {"access_token": get_oauth_token_hash(token.strip()), "status": "Active"},
-        ["client", "user", "expiration_time"],
+        ["name", "client", "user", "expiration_time"],
         as_dict=True,
     )
-    return bool(
+    if (
         row
         and row.user == frappe.session.user
         and row.client == frappe.db.get_single_value(SETTINGS, "oauth_client")
         and row.expiration_time
         and row.expiration_time > frappe.utils.now_datetime()
+    ):
+        return row.name
+
+
+def token_family(name):
+    return name.partition("-")[0]
+
+
+def next_token_name(name):
+    return f"{token_family(name)}-{frappe.generate_hash(length=10)}"
+
+
+def keep_token_family(doc, method=None):
+    from frappe.integrations.doctype.oauth_bearer_token.oauth_bearer_token import get_oauth_token_hash
+
+    request = getattr(frappe.local, "request", None)
+    refresh_token = request.form.get("refresh_token") if request else None
+    if not refresh_token or doc.client != frappe.db.get_single_value(SETTINGS, "oauth_client"):
+        return
+    previous = frappe.db.get_value(
+        "OAuth Bearer Token", {"refresh_token": get_oauth_token_hash(refresh_token), "client": doc.client}
     )
+    if not previous:
+        return
+    if frappe.db.get_value("OAuth Bearer Token", previous, "status", for_update=True) != "Active":
+        raise frappe.AuthenticationError
+    doc.name = next_token_name(previous)
+
+
+def active_tokens(user):
+    filters = {"client": frappe.db.get_single_value(SETTINGS, "oauth_client"), "user": user, "status": "Active"}
+    return Counter(token_family(name) for name in frappe.get_all("OAuth Bearer Token", filters=filters, pluck="name"))
+
+
+def revoke_family(user, family):
+    filters = {"name": ["like", family + "%"], "user": user, "status": "Active"}
+    frappe.db.set_value("OAuth Bearer Token", filters, "status", "Revoked")
 
 
 @frappe.whitelist(allow_guest=True)
@@ -149,6 +190,7 @@ def boot():
     if frappe.session.user == "Guest":
         raise frappe.PermissionError
     user = frappe.get_cached_doc("User", frappe.session.user)
+    token = app_token()
     return {
         "user": user.name,
         "full_name": user.full_name,
@@ -158,6 +200,7 @@ def boot():
         "photos_version": photos.__version__.split(".")[0],
         "socketio_port": frappe.conf.get("socketio_port") or 9000,
         "csrf_token": frappe.sessions.get_csrf_token(),
+        "backup_linked": bool(token and active_tokens(user.name)[token_family(token)] > 1),
     }
 
 

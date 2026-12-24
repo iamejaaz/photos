@@ -80,10 +80,39 @@
               <Button v-if="row.device === deviceId() && !renaming" variant="ghost" @click="renaming = true; newName = row.name">
                 {{ __('Rename') }}
               </Button>
+              <Button
+                v-else-if="row.device !== deviceId() && row.linked !== undefined"
+                variant="ghost"
+                :aria-label="__('Sign out {0}', [row.name])"
+                @click="leaving = row"
+              >
+                {{ __('Sign out') }}
+              </Button>
             </span>
           </li>
         </ul>
       </div>
+      <Dialog
+        :open="Boolean(leaving)"
+        :title="leaving?.linked === false ? __('This device cannot be signed out from here') : __('Sign out {0}?', [leaving?.name ?? ''])"
+        size="sm"
+        @update:open="(open) => !open && (leaving = null)"
+      >
+        <p v-if="leaving?.linked === false" class="text-p-base text-ink-gray-7">
+          {{ __('You can sign it out after Photos is opened and unlocked on it again.') }}
+        </p>
+        <div v-else class="flex flex-col gap-3 text-p-base text-ink-gray-7">
+          <p>{{ __('It loses access right away. Photos and keys already saved on it may stay there.') }}</p>
+          <p v-if="leaving?.backup_unlinked">{{ __('Its backup may keep running until Photos is opened on it.') }}</p>
+          <p>{{ __('If it was lost or stolen, change your login password too.') }}</p>
+        </div>
+        <template #actions>
+          <div class="flex justify-end gap-2">
+            <Button :disabled="signingOut" @click="leaving = null">{{ leaving?.linked === false ? __('Close') : __('Cancel') }}</Button>
+            <Button v-if="leaving?.linked" variant="solid" theme="red" :loading="signingOut" @click="signOutDevice">{{ __('Sign out') }}</Button>
+          </div>
+        </template>
+      </Dialog>
     </template>
   </SettingsBody>
 </template>
@@ -93,14 +122,14 @@ import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
 import { privateCall } from '../../vault/transport'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
-import { Button, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
+import { Button, Dialog, ErrorMessage, Password, SettingsHeader, SettingsBody, SettingsRow, Switch, TextInput, toast } from 'frappe-ui'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../../native/site'
 import { photosShell } from '../../native/shell'
 import { createPasskey, supportsPasskeys, usedPasskey } from '../../vault/passkey'
 import { activate, provisionBackup, vaultCall, vaultStatus, activeEnvelope, currentKey, enrolled, requestUnlock, settling, unlocked } from '../../vault/session'
 import { forgetDevice, remember, trustScope, trustStatus, changeBiometrics } from '../../vault/trust'
-import { deviceId, lastActive, listDevices, registerDevice, renameDevice, type Device } from '../../vault/approval'
+import { deviceId, lastActive, listDevices, registerDevice, removeDevice, renameDevice, type Device } from '../../vault/approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const code = ref('')
@@ -132,6 +161,22 @@ async function rename() {
     toast.error(__('Could not rename this device.'))
   } finally {
     busy.value = false
+  }
+}
+const leaving = ref<Device | null>(null)
+const signingOut = ref(false)
+async function signOutDevice() {
+  if (!leaving.value || signingOut.value) return
+  signingOut.value = true
+  try {
+    await removeDevice(getSessionUser(), leaving.value.device)
+    toast.success(__('Signed out {0}', [leaving.value.name]))
+    leaving.value = null
+    await loadDevices()
+  } catch {
+    toast.error(__('Could not sign out this device.'))
+  } finally {
+    signingOut.value = false
   }
 }
 let epoch = 0

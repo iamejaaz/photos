@@ -5,7 +5,7 @@ import { privateCall } from './transport'
 import { siteOrigin } from '../native/site'
 import { nativePlatform } from '../native/platform'
 
-export type Device = { device: string; name: string; ago: number; first?: string | null }
+export type Device = { device: string; name: string; ago: number; first?: string | null; linked?: boolean; backup_unlinked?: boolean }
 export type Compared = { name: string; number: number; old: boolean }
 export type Request = Compared & { answer(allow: boolean): Promise<void> }
 type Sodium = Awaited<ReturnType<typeof sodium>>
@@ -48,6 +48,8 @@ export function deviceId() {
 const nameSlot = () => 'photos.deviceName:' + siteOrigin()
 
 export const registerDevice = (user: string) => call('pending', { user, device: deviceId(), name: deviceName() })
+
+export const removeDevice = (user: string, device: string) => call('remove_device', { user, device })
 
 export async function renameDevice(user: string, name: string) {
   if (name.trim()) localStorage.setItem(nameSlot(), name.trim().slice(0, 60))

@@ -22,6 +22,7 @@ type Boot = {
   sitename: string
   socketio_port: number
   csrf_token: string
+  backup_linked?: boolean
 }
 
 const cookieJar = new Map<string, string>()
@@ -106,11 +107,11 @@ export async function startNative(): Promise<boolean> {
   import('./back').then(({ watchBackButton }) => watchBackButton())
   import('./open').then(({ watchOpenLinks }) => watchOpenLinks())
   trimMediaCache()
-  connectBackup(site, boot.user).catch(() => {})
+  connectBackup(site, boot).catch(() => {})
   return true
 }
 
-async function connectBackup(site: Site, user: string) {
+async function connectBackup(site: Site, { user, backup_linked }: Boot) {
   const { plugin } = await photosBackup()
   let running = false
   plugin.addListener('status', (status) => {
@@ -119,7 +120,10 @@ async function connectBackup(site: Site, user: string) {
   })
   const status = await plugin.getStatus().catch(() => null)
   if (!status || status.storageUnavailable) return
-  if (status.signedIn && status.site === site.url && status.user === user) return
+  if (status.signedIn && status.site === site.url && status.user === user) {
+    if (backup_linked === false) await configureBackup(site, user)
+    return
+  }
   await moveBackupHere(site, user)
 }
 
@@ -127,6 +131,11 @@ export async function moveBackupHere(site: Site, user: string) {
   const { plugin } = await photosBackup()
   if (!accessToken()) return
   await plugin.signOut()
+  await configureBackup(site, user)
+}
+
+async function configureBackup(site: Site, user: string) {
+  const { plugin } = await photosBackup()
   const response = await fetch('/api/method/photos.api.backup.device_token', { method: 'POST' })
   if (!response.ok) return
   const token = (await response.json()).message

@@ -28,6 +28,9 @@ doc_events = {
     "Drive Node": {
         "after_insert": ["photos.api.vault.register_upload", "photos.utils.metadata.enqueue_extract"],
     },
+    "OAuth Bearer Token": {
+        "autoname": "photos.api.native.keep_token_family",
+    },
     "Personal Data Deletion Request": {
         "on_change": "photos.api.account.after_account_deletion",
     },
