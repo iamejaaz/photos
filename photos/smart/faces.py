@@ -480,8 +480,10 @@ def _frame(file_name, timestamp):
 def regroup(owner):
     import numpy as np
 
+    lock_user(owner)
     for person in frappe.get_all("Photo Person", filters={"owner": owner}, pluck="name"):
         recompute(person)
+    frappe.db.commit()
     while True:
         lock_user(owner)
         dismissed = dismissed_pairs(owner)
@@ -507,6 +509,7 @@ def regroup(owner):
         keep, drop = sorted(pair, key=lambda row: -(row.face_count or 0))
         _absorb(keep, drop)
         frappe.db.commit()
+    lock_user(owner)
     for row in frappe.get_all(
         "Photo Person",
         filters={"owner": owner, "face_count": 1, "person_name": ["is", "not set"]},
