@@ -90,12 +90,13 @@ export function backupLabel(value: BackupStatus) {
   if (value.storageUnavailable) return __('Backup paused')
   if (!value.enabled) return __('Backup is off')
   if (!canBackUp(value)) return __('Allow photo access')
-  if (value.running && value.done < value.total) return __('Backing up {0} of {1}', [value.done, value.total])
+  if (value.running && value.done < value.total) return __('{0} of {1}', [value.done, value.total])
   if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
-  if (waitingFor(value) === 'internet') return __('No internet')
+  if (waitingFor(value) === 'internet') return __("You're offline")
   if (value.lastError) return __('Backup paused')
   if (value.done < value.total) return __('{0} items waiting', [value.total - value.done])
-  if (value.permission === 'partial') return __('Some photos backed up')
+  if (!value.lastRun || (value.running && !value.total)) return __('Starting…')
+  if (value.permission === 'partial') return __('Some backed up')
   return ''
 }
 

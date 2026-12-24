@@ -5,10 +5,10 @@ const load = require('./load-client.cjs')
 test('only a finished backup has an empty status label', () => {
   const { backupLabel } = load('native/backup', { './platform': { nativePlugin: () => null } })
   assert.equal(backupLabel({ storageUnavailable: true }), 'Backup paused')
-  const active = { enabled: true, permission: 'granted', network: 'wifi', total: 10, done: 9 }
+  const active = { enabled: true, permission: 'granted', network: 'wifi', total: 10, done: 9, lastRun: 1 }
   assert.match(backupLabel(active), /items waiting/)
   assert.equal(backupLabel({ ...active, lastError: 'Interrupted' }), 'Backup paused')
-  assert.match(backupLabel({ ...active, running: true }), /Backing up/)
+  assert.match(backupLabel({ ...active, running: true }), /\{0\} of \{1\}/)
   assert.equal(backupLabel({ ...active, done: 10 }), '')
 })
 
