@@ -59,7 +59,7 @@
         <LoadingIndicator v-if="status === 'loading'" class="size-6" />
         <div v-else-if="status === 'failed'" class="flex flex-col items-center gap-3 text-center">
           <LucideCloudOff class="size-6 text-white/60" />
-          <div class="text-base text-white/80">{{ __("Couldn't load this photo") }}</div>
+          <div class="text-base text-white/80">{{ __("Could not load this photo") }}</div>
           <Button @click="load">{{ __('Try again') }}</Button>
         </div>
       </div>
@@ -463,7 +463,7 @@ async function save() {
     emit('close')
     emit('saved', name)
   } catch {
-    toast.error(__("Couldn't save the copy. Try again."))
+    toast.error(__('Could not save the copy. Try again.'))
   } finally {
     saving.value = false
   }

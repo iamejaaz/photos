@@ -231,7 +231,7 @@ async function save() {
       type: 'image/jpeg',
     })
     if (!(await savePersonalCopy(file))) return
-    toast.success(__('Collage saved to your Photos folder'))
+    toast.success(__('Saved to Photos'))
     collage.open = false
     clearSelection()
     notifyUploaded()

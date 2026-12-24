@@ -310,7 +310,7 @@
           </template>
           <button v-else-if="albumEdit" class="viewer-action" @click="albumEdit.remove([photo.name])">
             <LucideImageMinus class="size-5" />
-            <span class="max-w-20 text-center leading-tight">{{ __('Remove from album') }}</span>
+            {{ __('Remove') }}
           </button>
           <button v-else-if="photo.write" class="viewer-action" @click="removeCurrent">
             <LucideTrash2 class="size-5" />
@@ -467,11 +467,7 @@
                 {{ __('Edited copy') }}
               </div>
               <dl class="flex flex-col gap-3">
-                <InfoRow
-                  :icon="LucideImage"
-                  :title="details.original.file_name"
-                  :subtitle="__('The original is kept unchanged')"
-                >
+                <InfoRow :icon="LucideImage" :title="details.original.file_name">
                   <template #action>
                     <Button size="sm" @click="openOriginal">{{ __('Open original') }}</Button>
                   </template>
@@ -511,7 +507,7 @@
           <LoadFailed
             v-else-if="detailsFailed"
             class="!py-10"
-            :title="__('Couldn\'t load details')"
+            :title="__('Could not load details')"
             :retrying="retryingDetails"
             @retry="retryDetails"
           />
@@ -534,7 +530,7 @@
     <Dialog
       v-model:open="confirmForever"
       :title="__('Delete forever?')"
-      :message="__('This item will be removed from your library for good. This cannot be undone.')"
+      :message="__('This cannot be undone.')"
       icon="lucide-trash-2"
       theme="red"
       size="sm"
@@ -663,7 +659,7 @@ const moreOpen = ref(false)
 const inHidden = computed(() => feed.value?.feed.method === HIDDEN_PHOTOS)
 const moreActions = computed(() => {
   const items: SheetOption[] = [{ label: __('Slideshow'), icon: LucidePlay, onClick: () => (lightbox.slideshow = true) }]
-  if (photo.value?.download !== 0)
+  if (photo.value?.download !== 0 && inDrive.value)
     items.push({
       label: downloadLabel(),
       icon: LucideDownload,
@@ -843,9 +839,11 @@ const inDrive = computed(
     !trashed.value &&
     (details.value
       ? Boolean(details.value.folder)
-      : detailsFailed.value
-        ? Boolean(photo.value?.folder)
-        : lastInDrive.value),
+      : photo.value?.folder
+        ? true
+        : detailsFailed.value
+          ? false
+          : lastInDrive.value),
 )
 const confirmForever = ref(false)
 const photoAlbums = computed(() =>
@@ -869,13 +867,9 @@ const takenSubtitle = computed(() => {
 })
 const sizeLine = computed(() => {
   if (!photo.value) return ''
-  const parts = [photo.value.encrypted ? __('End-to-end encrypted') : __('Readable on server')]
+  const parts = photo.value.encrypted ? [__('End-to-end encrypted')] : enrolled.value ? [__('Not encrypted')] : []
   if (isVideo(photo.value) && meta.value?.duration) parts.push(formatTime(meta.value.duration))
-  if (meta.value?.width) {
-    const megapixels = (meta.value.width * meta.value.height) / 1e6
-    if (!isVideo(photo.value)) parts.push(`${megapixels.toFixed(1)} MP`)
-    parts.push(`${meta.value.width} × ${meta.value.height}`)
-  }
+  if (meta.value?.width) parts.push(`${meta.value.width} × ${meta.value.height}`)
   parts.push(formatBytes(details.value?.file_size || 0))
   return parts.join('  ·  ')
 })

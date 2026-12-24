@@ -7,7 +7,7 @@
   >
     <div class="flex flex-col gap-4">
       <p class="text-base text-ink-gray-6">
-        {{ __('{0} photos, each with a slow zoom and a fade into the next.', [movie.files.length]) }}
+        {{ __('{0} photos', [movie.files.length]) }}
       </p>
       <FormControl v-model="title" type="text" :label="__('Title')" :placeholder="__('Movie')" />
       <FormControl v-model="seconds" type="select" :label="__('Each photo')" :options="speeds" />

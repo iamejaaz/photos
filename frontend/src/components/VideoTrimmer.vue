@@ -133,7 +133,7 @@
                 ? selected === null
                   ? __('Tap a part to select it')
                   : ''
-                : __('Drag the ends to trim, or Split at the white line')
+                : __('Drag the ends, or split at the white line')
             }}
           </p>
         </div>
@@ -496,7 +496,7 @@ async function save() {
   saving.value = true
   try {
     await trimVideo(props.photo.name, kept.value, muted.value, props.album)
-    toast.success(__('Saving your video. The new copy will appear in Photos when it is ready.'))
+    toast.success(__('Saving your video'))
     emit('close')
   } catch (error) {
     toast.error(errorText(error) || __('Could not trim this video'))

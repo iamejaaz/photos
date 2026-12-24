@@ -17,7 +17,7 @@
         <FormControl v-model="direction" type="select" :options="directions" />
       </div>
       <div class="text-sm text-ink-gray-5">
-        {{ __('Only Photos changes. The original files stay as they are.') }}
+        {{ __('The original files stay as they are.') }}
       </div>
     </div>
   </Dialog>

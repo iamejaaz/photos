@@ -73,13 +73,13 @@
           </div>
         </div>
         <div class="mt-3 flex items-center justify-between">
-          <div>
-            <div class="text-base font-semibold">
+          <div class="min-w-0">
+            <div class="truncate text-base font-semibold">
               {{ memory.years_ago === 1 ? __('1 year ago') : __('{0} years ago', [memory.years_ago]) }}
             </div>
             <div class="text-xs text-white/80">{{ takenLabel }}</div>
           </div>
-          <div class="flex items-center gap-1" @pointerdown.stop @pointerup.stop>
+          <div class="flex shrink-0 items-center" @pointerdown.stop @pointerup.stop>
             <button class="story-button" :aria-label="paused ? __('Play') : __('Pause')" @click="held = !paused">
               <component :is="paused ? LucidePlay : LucidePause" class="size-5 fill-current" />
             </button>
@@ -93,7 +93,7 @@
             </button>
             <button
               class="story-button"
-              :aria-label="photo.is_favourite ? __('Remove from favourites') : __('Add to favourites')"
+              :aria-label="photo.is_favourite ? __('Remove from favourites') : __('Favourite')"
               @click="toggleFavourite([photo])"
             >
               <LucideStar class="size-5" :class="{ 'fill-current': photo.is_favourite }" />
@@ -498,7 +498,7 @@ onBeforeUnmount(() => cancelAnimationFrame(frame))
 .story-button {
   display: flex;
   height: 2.5rem;
-  width: 2.5rem;
+  width: 2.25rem;
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
