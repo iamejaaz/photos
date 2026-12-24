@@ -11,7 +11,7 @@
           {{
             cancellable
               ? __('Enter the address of another site. You stay signed in to your current one.')
-              : __('Enter the address of your site to sign in.')
+              : __('Enter your site address to sign in.')
           }}
         </p>
       </div>
@@ -28,11 +28,7 @@
       />
       <ErrorMessage v-if="error" :message="error" />
       <p v-if="!cancellable" class="text-sm text-ink-gray-5">
-        {{
-          __(
-            'This is the address where you open Frappe Photos in a browser. No site yet? Ask whoever set up Frappe Photos for you.',
-          )
-        }}
+        {{ __('The address you use for Frappe Photos in a browser. No site yet? Ask your administrator.') }}
       </p>
       <Button
         variant="solid"
@@ -44,9 +40,6 @@
       >
         {{ __('Continue') }}
       </Button>
-      <p v-if="ios" class="text-balance text-sm text-ink-gray-5">
-        {{ __('iOS then asks to let Frappe Photos open your site to sign in.') }}
-      </p>
       <div v-if="others.length" class="flex w-full flex-col gap-2 pt-2">
         <div class="text-sm text-ink-gray-5">{{ __('Or go to a site you are signed in to') }}</div>
         <button
@@ -78,7 +71,6 @@ import { useEventListener } from '@vueuse/core'
 import { Avatar, Button, ErrorMessage, TextInput } from 'frappe-ui'
 
 import { isCancelledSignIn, signIn } from './auth'
-import { nativePlatform } from './platform'
 import { secureSite } from './site'
 import { clearOfflineData } from './offline'
 import { tokenStore } from './auth'
@@ -103,7 +95,6 @@ const error = ref(props.notice ?? '')
 const busy = ref(false)
 const others = ref<Account[]>([])
 const hostOf = (url: string) => new URL(url).host
-const ios = nativePlatform() === 'ios'
 const pan = ref(0)
 useEventListener(window.visualViewport, ['resize', 'scroll'], () => {
   pan.value = window.visualViewport?.offsetTop ?? 0
