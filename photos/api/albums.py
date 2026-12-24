@@ -263,7 +263,7 @@ OTHERS_FIELDS = ("owner", "folder", "latitude", "longitude", "place")
 def _require(album, ptype):
     _check_lookups(album)
     access = album_access(album)
-    if not access["read"]:
+    if not access["read"] and not _has_public_link(album):
         _count_failed_lookup()
     if not access[ptype]:
         frappe.throw("You don't have access to this album.", frappe.PermissionError)
@@ -274,8 +274,12 @@ def _lookups_key():
     return frappe.cache.make_key(f"photos-album-lookups:{frappe.local.request_ip}")
 
 
+def _too_many_lookups(album):
+    return cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS and link_only(album)
+
+
 def _check_lookups(album):
-    if cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS and link_only(album):
+    if _too_many_lookups(album):
         frappe.throw(_("Too many attempts. Try again in a few minutes."), frappe.RateLimitExceededError)
 
 
@@ -534,8 +538,12 @@ def link_preview(path):
     if len(parts) != 3 or parts[:2] != ["photos", "albums"]:
         return None
     album = parts[2]
+    if _too_many_lookups(album):
+        return None
     doc = frappe.db.get_value(ALBUM, album, ["title", "cover", "owner", "link_expires_on", "encrypted"], as_dict=True)
     if not doc or not _has_public_link(album):
+        if not doc or not album_access(album)["read"]:
+            _count_failed_lookup()
         return None
     if doc.link_expires_on and now_datetime() > get_datetime(doc.link_expires_on):
         return None
