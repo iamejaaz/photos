@@ -28,6 +28,7 @@ Year = CustomFunction("YEAR", ["date"])
 Month = CustomFunction("MONTH", ["date"])
 DayOfMonth = CustomFunction("DAYOFMONTH", ["date"])
 
+GENERAL = "$GENERAL"
 ACTIVE = "Active"
 TRASHED = "Trashed"
 PAGE_SIZE = 120
@@ -114,23 +115,45 @@ def _scope(shared=True, libraries=False):
     criterion = Node.root == (drive.personal_root(create=False) or "")
     if not shared:
         return criterion
+    user = frappe.session.user
+    rows = _shared_grants()
+    roots = list({row.name if row.kind == "root" else row.root for row in rows})
+    if roots:
+        rows += _shared_grants(site_roots=roots)
     granted, denied = [], []
     shown = None if libraries else timeline_libraries()
-    for row in _shared_grants():
-        if shown is not None and _is_library(row) and row.name not in shown:
+    for row in rows:
+        if row.role >= drive.READ and shown is not None and _is_library(row) and row.name not in shown:
             continue
         if row.kind == "file":
-            term = Node.name == row.name
+            row.term = Node.name == row.name
         elif row.kind == "root":
-            term = Node.root == row.name
+            row.term = Node.root == row.name
         else:
-            term = (Node.root == row.root) & Node.path.like(f"{row.path or '/'}{row.name}/%")
-        (granted if row.role >= drive.READ else denied).append(term)
-    if granted:
-        criterion = criterion | Criterion.any(granted)
-    if denied:
-        criterion = criterion & ~Criterion.any(denied)
+            row.term = (Node.root == row.root) & Node.path.like(f"{row.path or '/'}{row.name}/%")
+        row.chain = [row.root, *filter(None, (row.path or "").split("/")), row.name]
+        if row.kind == "root":
+            row.chain = [row.name]
+        row.tier = 0 if row.principal == user else 1 if row.principal != GENERAL else 2
+        (granted if row.role >= drive.READ else denied).append(row)
+    named = [row for row in granted if row.tier < 2]
+    terms = []
+    for row in granted:
+        if row.tier == 2 and not any(_inside(row, other) for other in named):
+            continue
+        blocked = [
+            other.term
+            for other in denied
+            if _inside(other, row) and (len(other.chain) > len(row.chain) or other.tier <= row.tier)
+        ]
+        terms.append(row.term & ~Criterion.any(blocked) if blocked else row.term)
+    if terms:
+        criterion = criterion | Criterion.any(terms)
     return criterion
+
+
+def _inside(row, other):
+    return row.chain[: len(other.chain)] == other.chain
 
 
 def _is_library(row):
@@ -143,16 +166,16 @@ def timeline_libraries():
     return set(get_preferences()["timeline_libraries"])
 
 
-def _shared_grants():
+def _shared_grants(site_roots=None):
     user = frappe.session.user
     if user == "Guest":
         return []
-    principals = [user] + [
+    principals = [GENERAL] if site_roots else [user] + [
         f"$GROUP:{group}"
         for group in frappe.get_all("User Group Member", filters={"user": user}, pluck="parent")
     ]
     root = drive.personal_root(user, create=False) or ""
-    return (
+    query = (
         frappe.qb.from_(Grant)
         .join(Node)
         .on(Node.name == Grant.node)
@@ -174,9 +197,10 @@ def _shared_grants():
         .where(Node.kind.isin(["file", "folder", "root"]))
         .where(Node.name != root)
         .where(Node.root.isnull() | (Node.root != root))
-        .limit(5000)
-        .run(as_dict=True)
     )
+    if site_roots:
+        query = query.where(Node.root.isin(site_roots) | Node.name.isin(site_roots))
+    return query.limit(5000).run(as_dict=True)
 
 
 def _relative_dates():
@@ -472,7 +496,10 @@ def _set_timeline_library(folder, show):
 @frappe.whitelist(methods=["POST"])
 def leave_library(folder: str):
     user = frappe.session.user
-    if not any(row.name == folder and _is_library(row) and row.principal == user for row in _shared_grants()):
+    if not any(
+        row.name == folder and _is_library(row) and row.principal == user and row.role >= drive.READ
+        for row in _shared_grants()
+    ):
         return
     with drive.as_user("Administrator"):
         drive.revoke(folder, user)
@@ -549,6 +576,8 @@ def empty_trash(encrypted: int = 0):
             user=frappe.session.user,
             encrypted=cint(encrypted),
             include_hidden=include_hidden,
+            job_id=f"photos-empty-trash-{frappe.session.user}-{cint(encrypted)}-{int(include_hidden)}",
+            deduplicate=True,
         )
         return {"count": len(names), "queued": True}
     count = delete_trashed(names, frappe.session.user, encrypted, include_hidden)
@@ -844,7 +873,7 @@ def save_to_library(files: list[str] | str, album: str | None = None):
 
 @frappe.whitelist(allow_guest=True)
 def get_details(name: str, album: str | None = None):
-    from photos.api.albums import can_read, readable_albums
+    from photos.api.albums import can_read, link_only, readable_albums
 
     if not can_read(name, album):
         frappe.throw("You don't have access.", frappe.PermissionError)
@@ -889,6 +918,8 @@ def get_details(name: str, album: str | None = None):
     )
     if frappe.session.user == "Guest" or not photo_access(name).get("read"):
         file.update(folder=None, owner=None, albums=[])
+        if album and link_only(album):
+            file.update(owner_name=None, added_by=item.added_by_name if item else None)
         if file.metadata:
             file.metadata.update(latitude=None, longitude=None, place=None)
         return file
