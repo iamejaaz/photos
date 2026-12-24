@@ -148,4 +148,6 @@ async function configureBackup(site: Site, user: string) {
     refreshToken: token.refresh_token,
     expiresIn: token.expires_in,
   })
+  const { provisionBackup } = await import('../vault/session')
+  await provisionBackup()
 }
