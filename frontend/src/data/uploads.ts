@@ -12,6 +12,7 @@ export interface UploadItem {
   size: number
   status: UploadStatus
   error?: string
+  final?: boolean
 }
 export const upload = reactive({
   active: false,
@@ -255,9 +256,12 @@ async function run() {
   }
 }
 
+const DAMAGED = /could not be decoded|cannot decode the data|Invalid media|Unsupported media/i
+
 function plainError(error?: string) {
   if (!error) return __('Upload failed. Try again.')
-  if (/could not be decoded|Invalid media/i.test(error)) return __('This file is damaged and cannot be read.')
+  if (DAMAGED.test(error)) return __('This file is damaged and cannot be read.')
+  if (error === 'Cannot decode this video') return __('This video could not be read.')
   if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __("You're offline. Try again.")
   return error
 }
@@ -265,8 +269,9 @@ function plainError(error?: string) {
 function fail(task: Task, error?: string) {
   task.item.status = 'failed'
   task.item.error = plainError(error)
+  task.item.final = Boolean(error && DAMAGED.test(error))
   upload.totalBytes -= task.file.size
-  failedTasks.push(task)
+  if (!task.item.final) failedTasks.push(task)
 }
 
 function cancel(task: Task) {

@@ -13,9 +13,9 @@
       <LucideCircleAlert v-else class="size-4 shrink-0 text-ink-red-3" />
       <span class="min-w-0 flex-1 text-base font-medium text-ink-gray-9">{{ title }}</span>
       <Button
-        v-if="!upload.active && (failed || count('cancelled'))"
+        v-if="!upload.active && (retryable || count('cancelled'))"
         variant="ghost"
-        :label="failed ? __('Retry') : __('Resume')"
+        :label="retryable ? __('Retry') : __('Resume')"
         @click="retryUploads"
       />
       <Button v-if="upload.active" variant="ghost" :label="__('Cancel')" @click="cancelUpload" />
@@ -80,6 +80,7 @@ const NOTES: Partial<Record<UploadStatus, string>> = {
 }
 const count = (status: string) => upload.items.filter((item) => item.status === status).length
 const failed = computed(() => count('failed'))
+const retryable = computed(() => upload.items.some((item) => item.status === 'failed' && !item.final))
 const CLOSE_MS = 5000
 let closing: ReturnType<typeof setTimeout> | undefined
 watch(
