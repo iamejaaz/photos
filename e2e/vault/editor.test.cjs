@@ -144,7 +144,7 @@ test('edit a legacy photo and recover the encrypted copy in fresh sessions', asy
   const code = await page.locator('code').innerText()
   assert.equal(code.length, 43)
   assert.ok(envelope && !envelope.includes(code))
-  await page.getByRole('button', { name: 'Get code', exact: true }).click()
+  await page.getByRole('button', { name: 'Link', exact: true }).click()
   const temporary = await page.locator('code').innerText()
   assert.match(temporary, /^link-/)
   const linked = await device()

@@ -35,7 +35,7 @@
         </div>
       </form>
       <SettingsRow :title="__('Link a device')" :description="__('Open your photos on another device with a code.')">
-        <Button v-if="!linkCode" :disabled="busy" @click="show('link')">{{ __('Get code') }}</Button>
+        <Button v-if="!linkCode" :disabled="busy" @click="show('link')">{{ __('Link') }}</Button>
         <Button v-else @click="hide">{{ __('Hide') }}</Button>
       </SettingsRow>
       <div v-if="linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
