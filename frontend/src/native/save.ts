@@ -4,7 +4,7 @@ import { photosBackup } from './backup'
 import { accessToken } from './session'
 import { APP_HEADERS, bearer, downloadUrl } from './site'
 
-const savingText = (index: number, total: number, percent: number) => {
+export const savingText = (index: number, total: number, percent: number) => {
   const label = total > 1 ? __('Saving {0} of {1} to your phone', [index, total]) : __('Saving to your phone')
   return percent >= 0 ? `${label} · ${percent}%` : label
 }

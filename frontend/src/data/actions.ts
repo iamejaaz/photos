@@ -311,8 +311,31 @@ async function saveToPhone(photos: Photo[], library: Library) {
       scope.abort()
     }
   }
+  savedToPhone(photos.length - left, missed)
+}
+
+function savedToPhone(total: number, missed: number) {
   if (missed) toast.warning(__('{0} items could not be saved to your phone', [missed]))
-  else if (photos.length > left) toast.success(__('{0} items saved to your phone', [photos.length - left]))
+  else if (total) toast.success(total === 1 ? __('Saved to your phone') : __('{0} items saved to your phone', [total]))
+}
+
+let savingEncrypted = false
+async function saveEncrypted(photos: Photo[]) {
+  savingEncrypted = true
+  const progress = toast.loading(__('Saving to your phone'), { duration: Infinity })
+  let missed = 0
+  try {
+    const { savingText } = await import('../native/save')
+    for (const [index, photo] of photos.entries()) {
+      toast.loading(savingText(index + 1, photos.length, -1), { id: progress, duration: Infinity })
+      await saveOriginal(photo).catch(() => missed++)
+    }
+  } finally {
+    savingEncrypted = false
+    toast.dismiss(progress)
+  }
+  if (missed && photos.length === 1) toast.error(__('Could not verify or save the original.'))
+  else savedToPhone(photos.length, missed)
 }
 
 export const download = async (photos: Photo[], title = __('Photos')): Promise<void> => {
@@ -320,6 +343,12 @@ export const download = async (photos: Photo[], title = __('Photos')): Promise<v
     try {
       if (!import.meta.env.VITE_NATIVE && photos.length > 1 && photos.every((photo) => photo.encrypted))
         return await downloadZip(photos, title)
+      if (import.meta.env.VITE_NATIVE) {
+        if (savingEncrypted) return void toast.info(__('Wait for the current save to finish.'))
+        await saveEncrypted(photos.filter((photo) => photo.encrypted))
+        const plain = photos.filter((photo) => !photo.encrypted)
+        return plain.length ? await download(plain) : undefined
+      }
       for (const photo of photos) {
         if (photo.encrypted) await saveOriginal(photo)
         else await download([photo])
