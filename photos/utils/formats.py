@@ -3,6 +3,7 @@ from fractions import Fraction
 from pathlib import Path, PurePosixPath
 
 import frappe
+from frappe.auth import SAFE_HTTP_METHODS
 
 from photos import drive
 
@@ -200,8 +201,12 @@ def mark_plain_video(name):
 
 
 def enqueue_display_video(name):
-    if frappe.cache.get_value(_plain_video_key(name)):
+    tried = f"photos-display-video-tried::{name}"
+    viewing = bool(frappe.request and frappe.request.method in SAFE_HTTP_METHODS)
+    if frappe.cache.get_value(_plain_video_key(name)) or (viewing and frappe.cache.get_value(tried)):
         return
+    if viewing:
+        frappe.cache.set_value(tried, 1, expires_in_sec=60 * 60)
     try:
         frappe.enqueue(
             "photos.utils.formats.build_display_video",
@@ -210,7 +215,7 @@ def enqueue_display_video(name):
             timeout=60 * 60,
             deduplicate=True,
             job_id=f"photo-display-video::{name}",
-            enqueue_after_commit=True,
+            enqueue_after_commit=not viewing,
         )
     except frappe.QueueOverloaded:
         pass
