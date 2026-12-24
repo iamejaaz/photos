@@ -1,8 +1,8 @@
-import { toast } from 'frappe-ui'
+import { call, toast } from 'frappe-ui'
 import { readString, writeString } from '@/utils/localStorage'
 import { type Photo, setArchived } from '../resources/photos'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
-import { originalFile, saveOriginal } from '../vault/media'
+import { hydrate, originalFile, saveOriginal } from '../vault/media'
 import { ZIP_LIMIT, zipFiles } from '../zip'
 import { downloadUrl } from '../resources/media'
 import { setHidden } from '../resources/hidden'
@@ -191,23 +191,62 @@ async function saveZip(files: { name: string; blob: Blob }[], name: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)
 }
 
-async function downloadZip(photos: Photo[], title: string) {
-  toast.info(__('Preparing {0} items. Keep this tab open.', [photos.length]))
+async function downloadZip(photos: Photo[], title: string, library?: { progress: (done: number) => void; signal: AbortSignal }) {
+  if (!library) toast.info(__('Preparing {0} items. Keep this tab open.', [photos.length]))
+  const limit = library ? LIBRARY_PART : ZIP_LIMIT
   let files: { name: string; blob: Blob }[] = []
   let size = 0
   let part = 0
-  for (const photo of photos) {
-    const file = await originalFile(photo)
-    if (files.length && (size + file.blob.size > ZIP_LIMIT || files.length >= 60000)) {
-      await saveZip(files, `${title} ${++part}.zip`)
-      files = []
-      size = 0
+  let missed = 0
+  for (let at = 0; at < photos.length; at += LIBRARY_CHUNK) {
+    const chunk = photos.slice(at, at + LIBRARY_CHUNK)
+    const scope = new AbortController()
+    try {
+      if (library) await hydrate(chunk, scope.signal, () => true)
+      for (const photo of chunk) {
+        if (library?.signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+        let file
+        try {
+          file = await originalFile(photo)
+        } catch (error) {
+          if (!library) throw error
+          missed++
+          continue
+        }
+        if (files.length && (size + file.blob.size > limit || files.length >= 60000)) {
+          await saveZip(files, `${title} ${++part}.zip`)
+          files = []
+          size = 0
+        }
+        files.push(file)
+        size += file.blob.size
+      }
+    } finally {
+      scope.abort()
     }
-    files.push(file)
-    size += file.blob.size
+    library?.progress(Math.min(at + LIBRARY_CHUNK, photos.length))
   }
-  await saveZip(files, part ? `${title} ${part + 1}.zip` : `${title}.zip`)
-  toast.success(__('{0} items saved as a zip file', [photos.length]))
+  if (files.length) await saveZip(files, part ? `${title} ${part + 1}.zip` : `${title}.zip`)
+  if (missed) toast.warning(__('{0} items could not be opened and are not in the download', [missed]))
+  else toast.success(part ? __('{0} items saved in {1} zip files', [photos.length, part + 1]) : __('{0} items saved as a zip file', [photos.length]))
+}
+
+const LIBRARY_PART = 1024 ** 3
+const LIBRARY_CHUNK = 60
+
+export async function downloadLibrary(progress: (done: number, total: number) => void, signal: AbortSignal) {
+  const photos: Photo[] = []
+  for (let start = 0, more = true; more; ) {
+    const page = (await call('photos.api.photos.timeline', { start, limit: 2000, encrypted: 1, local_search: 1 })) as {
+      rows: (Photo & { own?: number })[]; has_next: boolean; next_start: number
+    }
+    photos.push(...page.rows.filter((row) => row.encrypted && row.own))
+    more = page.has_next
+    start = page.next_start
+  }
+  if (!photos.length) return toast.info(__('You have no encrypted photos to download'))
+  progress(0, photos.length)
+  await downloadZip(photos, __('Photos library'), { progress: (done) => progress(done, photos.length), signal })
 }
 
 export const download = async (photos: Photo[], title = __('Photos')): Promise<void> => {

@@ -50,6 +50,7 @@ interface Task {
   batch: Batch
 }
 interface Batch {
+  known?: string[]
   names: string[]
   left: number
   finish: (names: string[]) => void
@@ -101,19 +102,22 @@ export async function savePersonalCopy(file: File) {
 }
 
 export async function uploadToAlbum(files: File[], album: string) {
-  const names = await uploadPhotos(files)
-  if (!names.length) return 0
+  const known: string[] = []
+  const names = await uploadPhotos(files, undefined, known)
+  const all = [...names, ...known]
+  if (!all.length) return 0
   try {
-    await addToAlbum(album, names, true)
+    await addToAlbum(album, all, true)
   } catch {
     toast.error(__('Uploaded to your photos, but could not add to the album. Add them from Add photos.'))
     return 0
   }
-  notifyUploaded(true, names)
-  return names.length
+  notifyUploaded(true, all)
+  if (!names.length) toast.success(__('Already in your photos. Added to the album.'))
+  return all.length
 }
 
-export async function uploadPhotos(files: File[], album?: string): Promise<string[]> {
+export async function uploadPhotos(files: File[], album?: string, known?: string[]): Promise<string[]> {
   if (album) {
     if (enrolled.value !== false) {
       toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
@@ -155,7 +159,7 @@ export async function uploadPhotos(files: File[], album?: string): Promise<strin
   upload.totalBytes += tasks.reduce((sum, { file }) => sum + file.size, 0)
   preparing--
   const done = new Promise<string[]>((resolve) => {
-    const batch: Batch = { names: [], left: tasks.length, finish: resolve }
+    const batch: Batch = { names: [], known, left: tasks.length, finish: resolve }
     queue.push(...tasks.map((task) => ({ ...task, batch })))
     if (!tasks.length) resolve([])
   })
@@ -177,8 +181,10 @@ async function run() {
       const { signal } = (controller = new AbortController())
       item.status = 'uploading'
       try {
-        if (task.candidate && (await verifyUpload(file, task.candidate, signal))) {
+        const stored = task.candidate && (await verifyUpload(file, task.candidate, signal))
+        if (stored) {
           item.status = 'skipped'
+          batch.known?.push(stored)
           upload.totalBytes -= file.size
         } else {
           folder ??= await getUploadFolder()
