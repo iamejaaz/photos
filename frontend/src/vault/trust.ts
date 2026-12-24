@@ -32,7 +32,8 @@ export async function maySignOut(action: 'lock' | 'signOut' = 'lock', confirmed 
     )
     return false
   }
-  const message = confirmed ? '' : reopenWarning()
+  let message = confirmed ? '' : reopenWarning()
+  if (message && (await import('../data/actions')).libraryDownload.running) message += ' ' + __('Your download will stop.')
   return !message || (await import('./confirmForget')).confirmForget(message, action === 'signOut')
 }
 
