@@ -98,9 +98,10 @@ class Export:
 
 def _title(entry):
     try:
-        return json.loads(entry.read()).get("title")
+        title = json.loads(entry.read()).get("title")
     except (ValueError, AttributeError):
         return None
+    return title.strip()[:140] if isinstance(title, str) else None
 
 
 def read_export(name):
