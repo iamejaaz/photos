@@ -38,14 +38,7 @@
           {{ __('Unlock with biometrics') }}
         </Button>
         <template v-if="showField">
-          <div v-if="noPassword || linking" class="flex flex-col gap-1 text-base text-ink-gray-6">
-            <p class="font-medium text-ink-gray-8">{{ offerPasskey && !linking ? __('No passkey on this device?') : __('Get a code from another device') }}</p>
-            <ol class="list-decimal pl-5">
-              <li>{{ __('Open Photos on a device where you are already logged in.') }}</li>
-              <li>{{ __('Go to Settings, then Security, and tap Link a device.') }}</li>
-              <li>{{ __('Type the code it shows here.') }}</li>
-            </ol>
-          </div>
+          <p v-if="noPassword || linking" class="text-base text-ink-gray-6">{{ __('On a device where you are logged in, open Settings, then Security, and tap Link a device. Type its code here.') }}</p>
           <Password
             v-model="secret"
             size="md"
@@ -123,7 +116,7 @@ const approving = computed(() => approval.value.state !== 'off' && !creating.val
 const askOn = computed(() =>
   approval.value.devices.length === 1
     ? __('Open Photos on {0} and tap Allow.', [approval.value.devices[0].name])
-    : __('Open Photos on a device where you are already logged in and tap Allow.'))
+    : __('Open Photos on a device where you are logged in and tap Allow.'))
 const showField = computed(() =>
   creating.value ? !(offerPasskey.value && !typing.value) : typing.value || !noPassword.value || !approving.value)
 const fieldLabel = computed(() =>
@@ -136,7 +129,7 @@ const fieldLabel = computed(() =>
         : __('Photos password'))
 const title = computed(() =>
   loading.value ? __('Photos')
-    : !account.value ? __("Couldn't open your photos")
+    : !account.value ? __('Could not open your photos')
     : creating.value ? __('Protect your photos')
     : resetting.value ? __('Set a new password')
     : __('Unlock your photos'))
@@ -144,10 +137,9 @@ const hint = computed(() => {
   if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
   if (approving.value) return ''
-  if (noPassword.value) return __('This device needs a code from a device where you are already logged in.')
-  if (!creating.value) return __('Enter your Photos password to see your photos on this device.')
-  if (!showField.value) return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. A passkey unlocks them with your fingerprint or face.')
-  return __('Your photos are encrypted on this device before they are uploaded, so nobody else can see them. Choose a Photos password of at least 12 characters. It is separate from your login.')
+  if (!creating.value) return ''
+  if (!showField.value) return __('Only you can see your photos. A passkey unlocks them with your fingerprint or face.')
+  return __('Only you can see your photos. Choose a Photos password of at least 12 characters. It is separate from your login.')
 })
 const focusField = () => nextTick(() => document.querySelector<HTMLInputElement>('.vault-field input')?.focus())
 watch([loading, recovering, resetting, typing, linking], focusField)
