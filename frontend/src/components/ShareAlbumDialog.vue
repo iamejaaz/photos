@@ -8,8 +8,8 @@
       <div v-if="library" class="text-base text-ink-gray-6">
         {{
           enrolled
-            ? __('People you add see only photos that are not encrypted. Photos you add now are encrypted on your device, so share an album to show those.')
-            : __('People you add can see every photo in your library, and the ones you add later.')
+            ? __('People you add see only photos that are not encrypted. To show encrypted photos, share an album.')
+            : __('People you add see every photo in your library, now and later.')
         }}
       </div>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -311,8 +311,7 @@ async function write(principal: string, run: () => Promise<unknown>, removing = 
           toast.info(__('The previous link has stopped working. Share the new link with anyone who needs it.'))
       } else {
         const state = role(principal) ? 'shared' : await shareAlbumKey(props.album.name, principal, waitRole)
-        if (state === 'waiting') toast.info(__('They have not set up Photos yet. They get this album as soon as they do.'))
-        else if (!principal.startsWith('$')) await run()
+        if (state !== 'waiting' && !principal.startsWith('$')) await run()
       }
     } else await run()
     changed.value = true

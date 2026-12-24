@@ -6,12 +6,9 @@
   >
     <div class="flex flex-col gap-3">
       <template v-if="link">
-        <div class="text-base text-ink-gray-6">
-          {{ count === 1 ? __('Anyone with this link can see this photo.') : __('Anyone with this link can see these photos.') }}
-        </div>
         <ShareLink v-model:copied="copied" :link="link" />
         <div class="text-sm text-ink-gray-5">
-          {{ __('Find it later under Sharing, where you can also stop sharing it.') }}
+          {{ __('You can find or stop this link under Sharing.') }}
         </div>
       </template>
       <template v-else>

@@ -60,7 +60,7 @@
       </div>
       <LoadFailed
         v-if="handle.feed.error && !handle.feed.rows.length"
-        :title="__('Couldn\'t load your photos')"
+        :title="__('Could not load your photos')"
         :retrying="handle.feed.loading"
         @retry="handle.reload()"
       />
@@ -74,9 +74,9 @@
         <div class="flex size-14 items-center justify-center rounded-full bg-surface-gray-2">
           <LucideImages class="size-6 text-ink-gray-6" />
         </div>
-        <div class="text-lg font-medium text-ink-gray-8">{{ album.encrypted ? __('You have no photos to add yet') : __('No unencrypted photos available') }}</div>
+        <div class="text-lg font-medium text-ink-gray-8">{{ album.encrypted || !enrolled ? __('You have no photos to add yet') : __('No unencrypted photos available') }}</div>
         <div class="max-w-sm text-base text-ink-gray-5">
-          {{ album.encrypted ? __('Upload some from this device to add them here.') : __('Create a new encrypted album for encrypted photos.') }}
+          {{ album.encrypted || !enrolled ? __('Upload some from this device to add them here.') : __('Create a new encrypted album for encrypted photos.') }}
         </div>
       </div>
     </div>
@@ -85,13 +85,13 @@
         <div class="flex items-center gap-3">
           <Button v-if="!album.encrypted && album.allow_plaintext_upload && enrolled === false" @click="uploadFromComputer">
             <template #prefix><LucideUpload class="size-4" /></template>
-            {{ __('Upload unencrypted') }}
+            {{ __('Upload') }}
           </Button>
           <Button v-if="album.encrypted && enrolled" @click="uploadFromDevice">
             <template #prefix><LucideUpload class="size-4" /></template>
-            {{ __('Upload from this device') }}
+            {{ __('Upload') }}
           </Button>
-          <span class="text-base text-ink-gray-6">{{ __('{0} selected', [picked.size]) }}</span>
+          <span v-if="picked.size" class="shrink-0 text-base text-ink-gray-6">{{ __('{0} selected', [picked.size]) }}</span>
         </div>
         <Button variant="solid" :disabled="!picked.size" :loading="saving" @click="save">{{
           __('Add')
