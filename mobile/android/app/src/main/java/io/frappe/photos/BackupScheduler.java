@@ -45,6 +45,10 @@ final class BackupScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
     }
 
+    static void cancelNow(Context context) {
+        WorkManager.getInstance(context).cancelUniqueWork(NOW);
+    }
+
     static void runSoon(Context context, BackupStore store) {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
             .setConstraints(network(store))
