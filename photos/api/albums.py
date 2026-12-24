@@ -275,8 +275,12 @@ def _lookups_key():
     return frappe.cache.make_key(f"photos-album-lookups:{frappe.local.request_ip}")
 
 
+def too_many_lookups():
+    return cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS
+
+
 def _too_many_lookups(album):
-    return cint(frappe.safe_decode(frappe.cache.get(_lookups_key()))) >= FAILED_LOOKUPS and link_only(album)
+    return too_many_lookups() and link_only(album)
 
 
 def _check_lookups(album):
