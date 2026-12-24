@@ -56,7 +56,9 @@
       <div v-if="code && !linkCode" class="flex flex-col items-start gap-3 pb-4 text-p-base text-ink-gray-7">
         <code class="w-full select-all break-all rounded-8 bg-surface-gray-2 p-3">{{ code }}</code>
         <p>{{ __('Keep it safe. Anyone with this code can open your photos.') }}</p>
+        <p>{{ __('Hides after a minute or when you leave this page.') }}</p>
         <div class="flex flex-wrap gap-2">
+          <Button @click="copy">{{ __('Copy code') }}</Button>
           <Button @click="save">{{ native ? __('Save recovery code') : __('Download recovery code') }}</Button>
           <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
         </div>
@@ -278,17 +280,28 @@ async function copy() {
   }
 }
 
+const recoveryFile = () =>
+  [
+    __('Photos recovery code'),
+    __('Opens your photos if you lose your devices and your password.'),
+    '',
+    code.value,
+    '',
+    __('Site: {0}', [siteOrigin()]),
+    __('Account: {0}', [getSessionUser() ?? '']),
+  ].join('\n')
+
 async function save() {
   if (!unlocked.value || !code.value || code.value.startsWith('link-')) return
   try {
     currentKey()
     if (native) {
       const { plugin } = await photosShell()
-      if (unlocked.value && code.value && !code.value.startsWith('link-')) await plugin.shareText({ text: code.value })
+      if (unlocked.value && code.value && !code.value.startsWith('link-')) await plugin.shareText({ text: recoveryFile() })
       return
     }
     const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([code.value], { type: 'text/plain' }))
+    link.href = URL.createObjectURL(new Blob([recoveryFile()], { type: 'text/plain' }))
     link.download = 'Photos recovery code.txt'
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
