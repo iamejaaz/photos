@@ -247,7 +247,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             }
             var done = items.count - pending.count
             if brief { pending.removeAll { $0.mediaType == .video } }
-            try client.ifActive { store.progress(total: items.count, done: done) }
+            try client.ifActive { store.progress(total: items.count + store.pendingClips, done: done) }
             emit()
             var cursor = 0
             while cursor < pending.count {
@@ -302,7 +302,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                         try client.ifActive {
                             store.markDone(key(asset), hash: title)
                             done += 1
-                            store.progress(total: items.count, done: done)
+                            store.progress(total: items.count + store.pendingClips, done: done)
                         }
                         emit()
                     } catch BackupError.rejected(let message) {
@@ -315,11 +315,114 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                     }
                 }
             }
+            if !brief {
+                let left = try await backUpClips(of: items, count: done, client: client, vault: vault, folder: folder)
+                skipped = skipped ?? left.message
+                dropped = dropped || left.dropped
+            }
             try client.ifActive { store.finished(skipped) }
             if dropped { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.start() } }
         } catch {
             if client.active && !brief { store.finished("Backup paused. Check your connection and available space.") }
         }
+    }
+
+    private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String) async throws -> (message: String?, dropped: Bool) {
+        var waiting: [(asset: PHAsset, title: String)] = []
+        for asset in items where asset.mediaSubtypes.contains(.photoLive) && !store.isDone("live:" + key(asset)) {
+            if let title = store.hashOf(key(asset)), title.hasSuffix(".penc") { waiting.append((asset, title)) }
+        }
+        for start in stride(from: 0, to: waiting.count, by: 500).reversed() {
+            let range = start..<min(start + 500, waiting.count)
+            let missing = try await client.retrying { _ in try await client.missing(Array(Set(waiting[range].map { $0.title }))) }
+            let found = waiting[range].filter { !missing.contains($0.title) }
+            waiting.replaceSubrange(range, with: found)
+        }
+        var message: String?
+        var dropped = false
+        var dropsInRow = 0
+        var left = waiting.count
+        var failed = 0
+        func report() throws {
+            try client.ifActive {
+                store.pendingClips = left + failed
+                store.progress(total: items.count + left + failed, done: count)
+            }
+            emit()
+        }
+        try report()
+        for (asset, title) in waiting {
+            guard client.active else { throw BackupError.signedOut }
+            var settled = true
+            do {
+                if let still = try await client.retrying({ _ in try await client.stored(title) }) {
+                    guard still.pairs else {
+                        left = 0
+                        try report()
+                        return (nil, false)
+                    }
+                    if !still.paired { settled = try await backUpClip(asset, still: still.node, title: title, client: client, vault: vault, folder: folder) }
+                    if settled { try client.ifActive { store.markDone("live:" + key(asset)) } }
+                }
+                dropsInRow = 0
+            } catch BackupError.hidden {
+            } catch BackupError.rejected(let reason) {
+                message = reason
+                settled = false
+            } catch where BackupClient.retryable(error) {
+                dropped = true
+                dropsInRow += 1
+                if dropsInRow >= Self.maxDropsInRow { throw error }
+                message = "Some items did not upload. Backup will try them again."
+                settled = false
+            }
+            left -= 1
+            if !settled { failed += 1 }
+            try report()
+        }
+        return (message, dropped)
+    }
+
+    private func backUpClip(_ asset: PHAsset, still: String, title: String, client: BackupClient, vault: SymmetricKey, folder: String) async throws -> Bool {
+        guard clipResource(asset) != nil else { return true }
+        let manager = FileManager.default
+        var stillKey = try await client.retrying { _ in try await client.fileKey(still, title: title) }
+        defer { Sodium().utils.zero(&stillKey) }
+        guard let (file, name, mime) = try? await export(asset, clip: true) else { throw BackupError.rejected("Could not read an item for backup") }
+        defer { try? manager.removeItem(at: file) }
+        let clip = VaultPhoto.title(try VaultPhoto.digest(file), vault)
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let taken = asset.creationDate ?? Date()
+        if try await client.retrying({ _ in try await client.missing([clip]) }).contains(clip) {
+            let movie = AVURLAsset(url: file)
+            let duration = try await movie.load(.duration).seconds
+            guard let track = try await movie.loadTracks(withMediaType: .video).first else { throw BackupError.rejected("Unsupported media") }
+            let (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
+            let shown = natural.applying(transform)
+            let target = staging.appendingPathComponent(UUID().uuidString)
+            defer { try? manager.removeItem(at: target) }
+            var clipKey = VaultPhoto.newKey()
+            defer { Sodium().utils.zero(&clipKey) }
+            try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime, date: taken, title: clip, key: vault,
+                width: Int(abs(shown.width)), height: Int(abs(shown.height)), duration: duration, fileKey: clipKey)
+            let packet = try VaultPhoto.liveKey(clipKey, still: stillKey, node: still)
+            _ = try await client.retrying { _ in try await client.pair(still: still, clip: clip, packet: packet) }
+            try await client.retrying { tried in
+                var stored = false
+                if tried > 0 { stored = try await client.missing([clip]).isEmpty }
+                try await client.confirm(folder: folder, name: clip, size: size, taken: taken, upload: stored ? nil : target)
+            }
+        }
+        guard let stored = try await client.retrying({ _ in try await client.stored(clip) }) else { return false }
+        var clipKey = try await client.retrying { _ in try await client.fileKey(stored.node, title: clip) }
+        defer { Sodium().utils.zero(&clipKey) }
+        let packet = try VaultPhoto.liveKey(clipKey, still: stillKey, node: still)
+        return try await client.retrying { _ in try await client.pair(still: still, clip: clip, packet: packet) }
+    }
+
+    private func clipResource(_ asset: PHAsset) -> PHAssetResource? {
+        let resources = PHAssetResource.assetResources(for: asset)
+        return resources.first { $0.type == .fullSizePairedVideo } ?? resources.first { $0.type == .pairedVideo }
     }
 
     private func primaryResource(_ asset: PHAsset) -> (PHAssetResource, String)? {
@@ -392,8 +495,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         "\(asset.localIdentifier):\(Int(asset.modificationDate?.timeIntervalSince1970 ?? 0))"
     }
 
-    private func export(_ asset: PHAsset) async throws -> (URL, String, String) {
-        guard let (resource, name) = primaryResource(asset) else { throw BackupError.failed("The photo could not be read") }
+    private func export(_ asset: PHAsset, clip: Bool = false) async throws -> (URL, String, String) {
+        guard let (resource, name) = clip ? clipResource(asset).map({ ($0, $0.originalFilename) }) : primaryResource(asset) else { throw BackupError.failed("The photo could not be read") }
         let suffix = UTType(resource.uniformTypeIdentifier)?.preferredFilenameExtension ?? "bin"
         let file = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
         let options = PHAssetResourceRequestOptions()
@@ -465,6 +568,22 @@ enum VaultPhoto {
             throw BackupError.rejected("Cannot encrypt media")
         }
         return Data(packet)
+    }
+
+    static func newKey() -> [UInt8] { aead.key() }
+
+    static func fileKey(_ packet: Data, title: String, key: SymmetricKey) throws -> [UInt8] {
+        let id = Data(title.dropLast(5).utf8)
+        var master = key.withUnsafeBytes { Array($0) }
+        defer { Sodium().utils.zero(&master) }
+        guard packet.count > id.count + wrappedSize, packet.prefix(id.count) == id,
+              let bytes = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet.dropFirst(id.count).prefix(wrappedSize)), secretKey: master,
+                                       additionalData: Array("PHS1:key:".utf8) + id) else { throw BackupError.rejected("Invalid encrypted backup") }
+        return bytes
+    }
+
+    static func liveKey(_ clip: [UInt8], still: [UInt8], node: String) throws -> String {
+        try seal(clip, key: still, context: "live:" + node).base64EncodedString()
     }
 
     static func maximumLength(_ size: Int) -> Int64 {
@@ -595,7 +714,7 @@ enum VaultPhoto {
         return jpeg.base64EncodedString()
     }
 
-    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double) async throws {
+    static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double, fileKey given: [UInt8]? = nil) async throws {
         try Task.checkCancellation()
         let video = mime.hasPrefix("video/")
         let input = try FileHandle(forReadingFrom: file)
@@ -612,7 +731,7 @@ enum VaultPhoto {
         let metadata = try JSONEncoder().encode(previewData)
         let id = String(title.dropLast(5))
         var master = key.withUnsafeBytes { Array($0) }
-        var fileKey = aead.key()
+        var fileKey = given ?? aead.key()
         defer {
             Sodium().utils.zero(&master)
             Sodium().utils.zero(&fileKey)

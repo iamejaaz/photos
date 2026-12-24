@@ -12,7 +12,7 @@ from frappe.utils.password import delete_all_passwords_for, get_decrypted_passwo
 from pypika import Order
 
 from photos import drive
-from photos.api.photos import ACTIVE, GENERAL, MAX_PAGE_SIZE, PAGE_SIZE, Hidden, media_base, media_query
+from photos.api.photos import ACTIVE, GENERAL, MAX_PAGE_SIZE, PAGE_SIZE, Hidden, Metadata, media_base, media_query
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
@@ -638,7 +638,7 @@ def album_photos(album: str, start: int = 0, limit: int | None = None, only: lis
     limit = min(max(cint(limit), 0) or PAGE_SIZE, MAX_PAGE_SIZE)
     user = frappe.session.user
     if doc.encrypted:
-        query = members(album).select(AlbumItem.wrapped_key.as_("album_key")).orderby(Node.content_modified, order=Order.desc)
+        query = members(album).left_join(Metadata).on(Metadata.file == Node.name).select(AlbumItem.wrapped_key.as_("album_key"), Metadata.live_video).orderby(Node.content_modified, order=Order.desc)
     else:
         query = (
             media_query(check_permission=False, archived=None)

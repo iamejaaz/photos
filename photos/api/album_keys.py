@@ -346,7 +346,7 @@ def content(album: str, node: str, kind: str = "preview"):
     _check(len(rows) == 1)
     with drive.as_user(rows[0]):
         if kind == "live":
-            return vault.original(vault._companion(node))
+            return vault._live(node)
         stream, _ = storage.read_file(node)
     if kind == "preview":
         with stream:
