@@ -201,10 +201,12 @@ async function hiddenClosed(photo: Photo, { hidden }: Library) {
     hidden.delete(photo.name)
     return false
   }
-  toast.warning(__('{0} hidden photos were not saved because Hidden locked. Unlock it and download again.', [hidden.size]), {
-    duration: Infinity,
-    closeButton: true,
-  })
+  toast.warning(
+    hidden.size === 1
+      ? __('1 hidden photo was not saved because Hidden locked. Unlock it and download again.')
+      : __('{0} hidden photos were not saved because Hidden locked. Unlock it and download again.', [hidden.size]),
+    { duration: Infinity, closeButton: true },
+  )
   return true
 }
 
