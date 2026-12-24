@@ -16,6 +16,7 @@ from photos.api.photos import ACTIVE, GENERAL, PAGE_SIZE, Hidden, media_base, me
 from photos.api.preferences import my_person
 from photos.smart.faces import available as faces_available
 from photos.utils.permissions import can_access
+from photos.utils.privacy import impersonating
 from photos.utils import names
 
 ALBUM = "Photo Album"
@@ -293,13 +294,23 @@ def readable_albums(user=None):
 
 
 def album_has_permission(doc, ptype=None, user=None):
+    if impersonating():
+        return False
     if ptype == "create" or doc.is_new():
         return True
     access = album_access(doc.name, user)
     return bool(access["read"] if ptype in (None, "read", "select", "print") else access["owner"])
 
 
+def album_row_has_permission(doc, ptype=None, user=None):
+    if impersonating() or ptype not in (None, "read", "select", "print"):
+        return False
+    return bool(album_access(doc.album, user)["read"])
+
+
 def album_rows_condition(user=None, doctype=None):
+    if impersonating():
+        return "1 = 0"
     names = ", ".join(frappe.db.escape(name) for name in readable_albums(user)) or "''"
     field = "name" if doctype == ALBUM else "album"
     return f"`tab{doctype}`.`{field}` in ({names})"
@@ -482,6 +493,8 @@ def mark_sharing_seen():
 
 
 def link_preview(path):
+    from photos.api.album_keys import members
+
     parts = (path or "").strip("/").split("/")
     if len(parts) != 3 or parts[:2] != ["photos", "albums"]:
         return None
@@ -493,8 +506,6 @@ def link_preview(path):
         return None
     if get_decrypted_password(ALBUM, album, "link_password", raise_exception=False):
         return None
-    from photos.api.album_keys import members
-
     if doc.encrypted:
         items, cover = members(album).select(Node.name).run(pluck=True), None
     else:
@@ -847,7 +858,7 @@ def toggle_like(album: str, file: str | None = None):
     }
     existing = frappe.db.get_value("Photo Album Activity", filters, for_update=True)
     if existing:
-        frappe.delete_doc("Photo Album Activity", existing, ignore_permissions=True)
+        frappe.db.delete("Photo Album Activity", filters)
     else:
         frappe.get_doc(
             {"doctype": "Photo Album Activity", "album": album, "file": file, "type": "Like"}

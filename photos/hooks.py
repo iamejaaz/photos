@@ -60,6 +60,8 @@ after_migrate = [
 
 has_permission = {
     "Photo Album": "photos.api.albums.album_has_permission",
+    "Photo Album Item": "photos.api.albums.album_row_has_permission",
+    "Photo Album Activity": "photos.api.albums.album_row_has_permission",
 }
 
 permission_query_conditions = {
