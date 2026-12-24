@@ -27,7 +27,7 @@
     </template>
     <template #actions>
       <Button
-        v-if="(album?.access?.write || (album?.encrypted && album.access?.upload)) && (handle.feed.rows.length || !handle.feed.loaded)"
+        v-if="canAdd && (handle.feed.rows.length || !handle.feed.loaded)"
         :variant="phone ? 'ghost' : found || !handle.feed.rows.length ? 'subtle' : 'solid'"
         :aria-label="__('Add photos')"
         @click="adding = true"
@@ -165,9 +165,9 @@
         :handle="handle"
         :empty-icon="LucideImagePlus"
         :empty-title="__('This album is empty')"
-        :empty-text="album?.access?.write ? __('Pick photos from your library to fill it.') : ''"
+        :empty-text="canAdd ? __('Pick photos from your library to fill it.') : ''"
       >
-        <template v-if="album?.access?.write" #empty-action>
+        <template v-if="canAdd" #empty-action>
           <Button class="mt-2" variant="solid" size="md" @click="adding = true">
             <template #prefix><LucideImagePlus class="size-4" /></template>
             {{ __('Add photos') }}
@@ -390,6 +390,7 @@ const stopSingle = watch(
   },
 )
 
+const canAdd = computed(() => Boolean(album.value?.access?.write || (album.value?.encrypted && album.value.access?.upload)))
 const canUpload = computed(() => !album.value?.encrypted && album.value?.allow_plaintext_upload && (!loggedIn.value || enrolled.value === false))
 const camera = ref(false)
 const touchScreen = useMediaQuery('(pointer: coarse)')
