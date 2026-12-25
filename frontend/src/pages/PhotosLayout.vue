@@ -278,7 +278,11 @@ function googleConnected() {
 }
 
 const signIn = () => window.location.assign(loginUrl(route.fullPath))
-const isDesktop = useMediaQuery('(min-width: 768px)')
+const wide = useMediaQuery('(min-width: 768px)')
+const isDesktop = ref(wide.value)
+watch([wide, () => route.name], () => {
+  if (route.name !== 'photos-settings') isDesktop.value = wide.value
+})
 const mobileNavBar = ref<HTMLElement>()
 const uploadPanel = ref<InstanceType<typeof UploadPanel> | null>(null)
 const focused = useActiveElement()
