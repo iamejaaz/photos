@@ -18,6 +18,8 @@ const random = (size: number) => crypto.getRandomValues(new Uint8Array(size))
 const hex = (bytes: Uint8Array) => Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('')
 const GATHER = 5000
 const NUMBER_VERSION = 1
+const ROUNDS = 5
+const RENEW_EVERY = 300000
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function join(...parts: Uint8Array[]) {
@@ -85,12 +87,17 @@ export const lastActive = (seconds: number) =>
 
 export const listDevices = (user: string) => call<Device[]>('devices', { user })
 
-export async function requestApproval(
-  user: string,
-  scope: string,
-  update: (state: { devices?: Device[]; numbers?: Compared[] }) => void,
-  alive: () => boolean,
-): Promise<{ key: VaultKey; from: Compared } | 'denied' | 'expired'> {
+type Update = (state: { devices?: Device[]; numbers?: Compared[] }) => void
+type Approval = { key: VaultKey; from: Compared } | 'denied' | 'expired'
+
+export async function requestApproval(user: string, scope: string, update: Update, alive: () => boolean): Promise<Approval> {
+  for (let left = ROUNDS; ; left--) {
+    const result = await askOnce(user, scope, update, alive, left > 1)
+    if (result !== 'again') return result
+  }
+}
+
+async function askOnce(user: string, scope: string, update: Update, alive: () => boolean, renewable: boolean): Promise<Approval | 'again'> {
   const s = await sodium()
   const pair = s.crypto_box_keypair()
   const opening = join(pair.publicKey, random(32))
@@ -105,7 +112,7 @@ export async function requestApproval(
     const end = Date.now() + 280000
     while (alive() && Date.now() < end) {
       await sleep(peers ? 1500 : 2500)
-      const state = await call<{ answer: string | null; keys: { name: string; key: string; version?: number }[] }>('poll', { user, request }).catch(() => null)
+      const state = await call<{ answer: string | null; again?: string | null; keys: { name: string; key: string; version?: number }[] }>('poll', { user, request }).catch(() => null)
       if (!state || !alive()) continue
       if (!peers && state.keys.length) {
         first ||= Date.now()
@@ -129,6 +136,7 @@ export async function requestApproval(
         }
         return 'expired'
       }
+      if (peers && state.again && renewable) return 'again'
     }
     return 'expired'
   } finally {
@@ -144,6 +152,9 @@ export function watchApprovals(
   show: (request: Request | null) => void,
 ) {
   let stopped = false
+  let renewed = -RENEW_EVERY
+  let wake = () => {}
+  const resume = () => wake()
   let mine: { id: string; open: Uint8Array; secret: Uint8Array; shown: boolean } | undefined
   const drop = () => {
     mine?.secret.fill(0)
@@ -161,7 +172,11 @@ export function watchApprovals(
     const s = await sodium()
     if (record.id !== mine?.id) {
       if (mine) drop()
-      if (record.key) return
+      if (record.opening && performance.now() - renewed >= RENEW_EVERY) {
+        if (await call<boolean>('ask_again', { user, request: record.id })) renewed = performance.now()
+        return
+      }
+      if (record.key || record.opening) return
       const pair = s.crypto_box_keypair()
       const won = await call<boolean>('send', {
         user, request: record.id, part: 'key', packet: base64(pair.publicKey), device: deviceId(), version: NUMBER_VERSION,
@@ -193,14 +208,17 @@ export function watchApprovals(
     })
   }
 
+  document.addEventListener('visibilitychange', resume)
   void (async () => {
     while (!stopped) {
       if (document.visibilityState === 'visible') await check().catch(() => {})
-      await sleep(mine ? 1500 : 4000)
+      const soon = mine || performance.now() - renewed < 15000
+      await Promise.race([sleep(soon ? 1500 : 4000), new Promise<void>((resolve) => (wake = resolve))])
     }
     drop()
   })()
   return () => {
     stopped = true
+    document.removeEventListener('visibilitychange', resume)
   }
 }
