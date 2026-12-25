@@ -80,7 +80,7 @@
           {{ __('Drop to add photos and videos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ albumDrop ? __('Album uploads are unencrypted.') : __('Your device encrypts photos and videos before uploading them.') }}
+          {{ albumDrop && enrolled === false ? __('Album uploads are unencrypted.') : __('Your device encrypts photos and videos before uploading them.') }}
         </div>
       </div>
     </div>
