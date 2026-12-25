@@ -151,7 +151,7 @@ def pending(user: str, device: str, name: str):
 
 @frappe.whitelist(methods=["POST"])
 def poll(user: str, request: str):
-    state = {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by")}
+    state = {part: _read(_stage(user, request, part)) for part in ("key", "answer", "by", "again")}
     state["keys"] = [
         {
             "name": row["name"],
@@ -162,6 +162,15 @@ def poll(user: str, request: str):
         if (key := _read(_stage(user, request, "key:" + device)))
     ]
     return state
+
+
+@frappe.whitelist(methods=["POST"])
+def ask_again(user: str, request: str):
+    record = _read(_slot(user))
+    if not record or json.loads(record)["id"] != request or not _read(_stage(user, request, "opening")):
+        return False
+    frappe.cache.set(_stage(user, request, "again"), "1", ex=LIFETIME)
+    return True
 
 
 @frappe.whitelist(methods=["POST"])
