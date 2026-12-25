@@ -638,6 +638,10 @@ async function downloadAll() {
       seen = handle.feed.rows.length
       await handle.loadMore()
     }
+    if (handle.feed.error) {
+      toast.error(__('Could not load the whole album. Try again.'))
+      return handle.reload()
+    }
     return download(handle.feed.rows, album.value.title)
   }
   if (!import.meta.env.VITE_NATIVE) return startExport(() => exportAlbum(props.album))
