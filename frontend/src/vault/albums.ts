@@ -1,6 +1,6 @@
 import { siteOrigin } from '../native/site'
 import { base64, decode, decryptPreview, keyNumber, open, requireKey, seal, sodium, type VaultKey } from './crypto'
-import { albumOwner, checkAlbumOwner, checkContact, keepAlbumOwner } from './contacts'
+import { albumOwner, checkAlbumOwner, checkContact, keepAlbumOwner, keepEpoch, keepRotation } from './contacts'
 import { currentKey } from './session'
 import { privateCall, privateFetch } from './transport'
 
@@ -113,6 +113,7 @@ async function checkGrant(master: VaultKey, album: string, access: Access, key: 
     pair.privateKey.fill(0)
   }
   await checkContact(access.owner_user, access.owner_key, ask)
+  keepEpoch(album, access.epoch)
   keepAlbumOwner(album, access.owner_user)
 }
 
@@ -282,6 +283,7 @@ export async function renewAlbumKeys(rows: AlbumRow[]) {
 }
 
 async function proveAlbum(album: string, epoch: string) {
+  keepEpoch(album, epoch)
   const master = currentKey()
   const keys = await call<Record<string, string>>('recipient_keys', { album })
   for (const [user, recipient] of Object.entries(keys)) {
@@ -498,6 +500,7 @@ export async function createEncryptedAlbum(title: string, files: string[], isLin
   if (currentKey() !== master) throw new Error()
   const album = await call<string>('create', { title: packet, epoch, items, is_link: isLink })
   checkAlbumOwner(album, true)
+  keepEpoch(album, epoch)
   if (isLink && currentKey() === master) await shareAlbumKey(album, '$PUBLIC')
   return album
 }
@@ -623,6 +626,7 @@ export async function revokeAlbumKey(album: string, principal = '', ask = true) 
     const title = await sealTitle(master, epoch, details.title, details.description)
     if (currentKey() !== master) throw new Error()
     await call('revoke', { album, epoch: state.epoch, principal, new_epoch: epoch, items, recipients, title, proofs })
+    keepRotation(album, state.epoch, epoch)
     if (state.public && principal !== '$PUBLIC')
       void import('./confirmContact').then(({ linkChanged }) => linkChanged())
   } finally {
