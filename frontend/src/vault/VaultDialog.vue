@@ -119,6 +119,7 @@ const error = ref('')
 const loading = ref(true)
 const first = ref(true)
 const typing = ref(false)
+const changed = ref(false)
 const noPassword = computed(() => !creating.value && !resetting.value && Boolean(account.value) && !account.value?.password)
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
@@ -147,6 +148,7 @@ const title = computed(() =>
 const hint = computed(() => {
   if (resetting.value) return __('Choose a new Photos password of at least 12 characters. Your other devices will ask for it.')
   if (recovering.value) return __('Enter the recovery code you saved. You will choose a new Photos password next.')
+  if (changed.value && !creating.value && !linking.value && approval.value.state !== 'confirm') return __('Your Photos password was changed on another device. Enter the new one.')
   if (approving.value) return ''
   if (!creating.value) return ''
   if (!showField.value) return __('Only you can see your photos. A passkey unlocks them with your fingerprint or face. If you lose it and have no recovery code or other device, nobody can open your photos.')
@@ -175,6 +177,7 @@ async function load() {
     const device = await trustStatus(scope)
     biometric.value = device.biometric
     saved.value = device.saved
+    changed.value = device.changed
     if (!saved.value) void askApproval()
     if (saved.value && current()) await resume()
     else if (status.passkeys?.length && usedPasskey(status.user) && canPasskey && current()) await usePasskey()
@@ -321,6 +324,7 @@ async function submit() {
       recovered = undefined
       resetting.value = recovering.value = false
       await ready(key, true)
+      if (unlocked.value) toast.success(__('Photos password saved'))
       return
     }
     const link = /^link-[a-zA-Z0-9_-]{22}$/.test(input.trim())

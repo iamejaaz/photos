@@ -60,16 +60,19 @@ export async function trustStatus(scope: string) {
       localStorage.setItem(marker(site), scope)
       localStorage.removeItem(shared(site))
     }
-    const saved = localStorage.getItem(marker(site)) === scope
-    if (!native) return { available: !!window.indexedDB, saved, biometric: false }
+    const mark = localStorage.getItem(marker(site))
+    const saved = mark === scope
+    const changed = held(mark) && !saved
+    if (!native) return { available: !!window.indexedDB, saved, changed, biometric: false }
     const status = await (await photosShell()).plugin.vaultTrustStatus({ scope })
     return {
       available: status.available,
       saved: saved && status.saved,
+      changed,
       biometric: status.biometric ?? true,
     }
   } catch {
-    return { available: false, saved: false, biometric: false }
+    return { available: false, saved: false, changed: false, biometric: false }
   }
 }
 
