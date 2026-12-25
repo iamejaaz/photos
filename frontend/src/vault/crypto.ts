@@ -286,7 +286,7 @@ async function thumbnail(file: File): Promise<Visual> {
   try {
     await new Promise<void>((resolve, reject) => {
       const failed = () => reject(new Error('Cannot decode this video'))
-      timer = setTimeout(failed, 30000)
+      timer = setTimeout(() => reject(new Error()), 30000)
       video.onerror = failed
       video.onloadeddata = () => {
         if (!Number.isFinite(video.duration) || video.duration <= 0) return failed()

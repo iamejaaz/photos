@@ -265,13 +265,14 @@ function plainError(error?: string, type = '') {
   if (DAMAGED.test(error)) return isHeic(type) ? heicError() : __('This file is damaged and cannot be read.')
   if (error === 'Cannot decode this video') return __('This video could not be read.')
   if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __("You're offline. Try again.")
+  if (/thumbnail|requested file/i.test(error)) return __('This file could not be read. Choose it again.')
   return error
 }
 
 function fail(task: Task, error?: string) {
   task.item.status = 'failed'
   task.item.error = plainError(error, task.file.type)
-  task.item.final = Boolean(error && DAMAGED.test(error))
+  task.item.final = Boolean(error && (DAMAGED.test(error) || error === 'Cannot decode this video'))
   upload.totalBytes -= task.file.size
   if (!task.item.final) failedTasks.push(task)
 }
