@@ -313,7 +313,7 @@ def _add(item, favourites, user):
 
     updates = {"source": source}
     if caption := details.get("description"):
-        updates["description"] = frappe.utils.sanitize_html(caption)
+        updates["description"] = caption
     current = frappe.db.get_value(
         "Photo Metadata", name, ["taken_on", "date_from_file", "latitude", "longitude"], as_dict=True
     )
