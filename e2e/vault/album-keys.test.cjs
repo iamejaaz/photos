@@ -38,7 +38,7 @@ test('only an invited device or complete public link can read an album, includin
     },
   }
   const album = load('vault/albums', {
-    './contacts': { checkContact: async () => {}, checkAlbumOwner() {} },
+    './contacts': { checkContact: async () => {}, checkAlbumOwner() {}, albumOwner() {}, keepAlbumOwner() {}, keepEpoch() {}, keepRotation() {} },
     './crypto': api, './session': session, './transport': transport,
     '../native/site': { siteOrigin: () => 'https://photos.invalid' },
   })
