@@ -170,6 +170,7 @@
       </div>
       <PhotoGrid
         :handle="handle"
+        :no-select="noSelect"
         :empty-icon="LucideImagePlus"
         :empty-title="__('This album is empty')"
         :empty-text="canAdd ? __('Pick photos from your library to fill it.') : ''"
@@ -629,6 +630,12 @@ const menu = computed(() => {
   else if (sharedAlbums.value.some((row) => row.name === props.album && row.direct))
     items.push({ label: __('Leave album'), icon: LucideLogOut, onClick: () => (leaving.value = true) })
   return items
+})
+
+const noSelect = computed(() => {
+  const access = album.value?.access
+  if (!access || access.owner || access.download !== 0) return false
+  return !loggedIn.value || Boolean(album.value?.encrypted && !handle.feed.rows.some((row) => row.mine))
 })
 
 async function downloadAll() {

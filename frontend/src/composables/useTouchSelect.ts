@@ -3,6 +3,7 @@ import { onBeforeUnmount } from 'vue'
 interface Options {
   names: () => string[]
   selection: Set<string>
+  disabled?: () => boolean
 }
 
 const HOLD_MS = 400
@@ -10,7 +11,7 @@ const SLOP = 10
 const EDGE = 80
 const SCROLL_STEP = 12
 
-export function useTouchSelect({ names, selection }: Options) {
+export function useTouchSelect({ names, selection, disabled }: Options) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let start = { x: 0, y: 0 }
   let anchor = -1
@@ -134,6 +135,7 @@ export function useTouchSelect({ names, selection }: Options) {
     if (multiTouch || !event.isPrimary) return
     suppressClick = false
     cancel()
+    if (disabled?.()) return
     pressed = name
     start = point = { x: event.clientX, y: event.clientY }
     scrollTarget = scroller(event.currentTarget as Element)
