@@ -540,6 +540,8 @@ export async function revokeAlbumKey(album: string, principal = '', ask = true) 
     const title = await sealTitle(master, epoch, details.title, details.description)
     if (currentKey() !== master) throw new Error()
     await call('revoke', { album, epoch: state.epoch, principal, new_epoch: epoch, items, recipients, title })
+    if (state.public && principal !== '$PUBLIC')
+      void import('./confirmContact').then(({ linkChanged }) => linkChanged())
   } finally {
     previous.fill(0)
     key.fill(0)
