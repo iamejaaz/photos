@@ -17,6 +17,7 @@
     <Dialog v-model:open="askingPhones" :title="native ? __('Sign out all other phones?') : __('Sign out all phones?')" size="sm">
       <div class="flex flex-col gap-3 text-p-base text-ink-gray-7">
         <p>{{ __('Photos asks for your login again on them. Photos and keys already saved on them may stay there.') }}</p>
+        <p>{{ __('Their browsers may still be logged in to this site.') }}</p>
         <p>{{ __('If a phone was lost or stolen, change your login password too.') }}</p>
       </div>
       <template #actions>
