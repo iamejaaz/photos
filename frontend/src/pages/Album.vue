@@ -324,7 +324,7 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { confirmPeopleRule, openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum, ruleConfirmed, stopPeopleRule } from '../vault/albums'
+import { renewAlbumKeys, confirmPeopleRule, openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum, ruleConfirmed, stopPeopleRule } from '../vault/albums'
 import { useAlbumKey } from '../vault/media'
 import { currentKey, enrolled, requestUnlock, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
@@ -543,6 +543,7 @@ async function refresh() {
         return
       }
       if (useAlbumKey(access) && album.value) await handle.reload()
+      if (next.needs_proof && !next.key_epoch?.startsWith('m:')) void renewAlbumKeys([next])
     }
     if (request !== revision) return
     album.value = next
