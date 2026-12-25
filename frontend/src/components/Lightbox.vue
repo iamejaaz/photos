@@ -653,7 +653,7 @@ const rows = computed(() => feed.value?.feed.rows ?? [])
 const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
 const canWriteMetadata = computed(() => {
   const current = photo.value
-  return Boolean(current?.write && (!current.encrypted || (current.own !== 0 && unlocked.value && !inHidden.value)))
+  return Boolean(current?.write && (!current.encrypted || (current.own !== 0 && unlocked.value)))
 })
 const canEdit = computed(() => {
   const current = photo.value

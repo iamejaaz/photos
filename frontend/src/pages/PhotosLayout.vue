@@ -80,7 +80,7 @@
           {{ __('Drop to add photos and videos') }}
         </div>
         <div class="text-base text-ink-gray-5">
-          {{ albumDrop ? __('Album uploads are unencrypted.') : __('Your device encrypts photos and videos before uploading them.') }}
+          {{ albumDrop && enrolled === false ? __('Album uploads are unencrypted.') : __('Your device encrypts photos and videos before uploading them.') }}
         </div>
       </div>
     </div>
@@ -278,7 +278,11 @@ function googleConnected() {
 }
 
 const signIn = () => window.location.assign(loginUrl(route.fullPath))
-const isDesktop = useMediaQuery('(min-width: 768px)')
+const wide = useMediaQuery('(min-width: 768px)')
+const isDesktop = ref(wide.value)
+watch([wide, () => route.name], () => {
+  if (route.name !== 'photos-settings') isDesktop.value = wide.value
+})
 const mobileNavBar = ref<HTMLElement>()
 const uploadPanel = ref<InstanceType<typeof UploadPanel> | null>(null)
 const focused = useActiveElement()

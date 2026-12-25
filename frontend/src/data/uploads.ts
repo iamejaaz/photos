@@ -51,6 +51,7 @@ interface Task {
   batch: Batch
 }
 interface Batch {
+  into?: string
   known?: string[]
   names: string[]
   left: number
@@ -104,7 +105,10 @@ export async function savePersonalCopy(file: File) {
 
 export async function uploadToAlbum(files: File[], album: string) {
   const known: string[] = []
-  const names = await uploadPhotos(files, undefined, known)
+  return addUploaded(album, await uploadPhotos(files, undefined, known, album), known)
+}
+
+async function addUploaded(album: string, names: string[], known: string[]) {
   const all = [...names, ...known]
   if (!all.length) return 0
   try {
@@ -118,7 +122,7 @@ export async function uploadToAlbum(files: File[], album: string) {
   return all.length
 }
 
-export async function uploadPhotos(files: File[], album?: string, known?: string[]): Promise<string[]> {
+export async function uploadPhotos(files: File[], album?: string, known?: string[], into?: string): Promise<string[]> {
   if (album) {
     if (enrolled.value !== false) {
       toast.warning(__('Encrypted photos cannot be added to albums yet. Upload from Photos.'))
@@ -158,12 +162,12 @@ export async function uploadPhotos(files: File[], album?: string, known?: string
   if (stopped)
     for (const task of fresh) {
       task.item.status = 'cancelled'
-      cancelledTasks.push({ ...task, batch: { names: [], left: 0, finish: () => {} } })
+      cancelledTasks.push({ ...task, batch: { into, names: [], left: 0, finish: () => {} } })
     }
   upload.totalBytes += tasks.reduce((sum, { file }) => sum + file.size, 0)
   preparing--
   const done = new Promise<string[]>((resolve) => {
-    const batch: Batch = { names: [], known, left: tasks.length, finish: resolve }
+    const batch: Batch = { into, names: [], known, left: tasks.length, finish: resolve }
     queue.push(...tasks.map((task) => ({ ...task, batch })))
     if (!tasks.length) resolve([])
   })
@@ -265,13 +269,14 @@ function plainError(error?: string, type = '') {
   if (DAMAGED.test(error)) return isHeic(type) ? heicError() : __('This file is damaged and cannot be read.')
   if (error === 'Cannot decode this video') return __('This video could not be read.')
   if (/Failed to fetch|NetworkError|Load failed/i.test(error)) return __("You're offline. Try again.")
+  if (/thumbnail|requested file/i.test(error)) return __('This file could not be read. Choose it again.')
   return error
 }
 
 function fail(task: Task, error?: string) {
   task.item.status = 'failed'
   task.item.error = plainError(error, task.file.type)
-  task.item.final = Boolean(error && DAMAGED.test(error))
+  task.item.final = Boolean(error && (DAMAGED.test(error) || error === 'Cannot decode this video'))
   upload.totalBytes -= task.file.size
   if (!task.item.final) failedTasks.push(task)
 }
@@ -296,8 +301,15 @@ export function retryUploads() {
   upload.done -= failedTasks.length
   const tasks = [...failedTasks.splice(0), ...cancelledTasks.splice(0)]
   if (!tasks.length) return
-  const batch: Batch = { names: [], left: tasks.length, finish: () => {} }
+  const batches = new Map<string | undefined, Batch>()
   for (const task of tasks) {
+    const { into } = task.batch
+    if (!batches.has(into)) {
+      const known: string[] = []
+      batches.set(into, { into, known, names: [], left: 0, finish: (names) => into && void addUploaded(into, names, known) })
+    }
+    const batch = batches.get(into)!
+    batch.left++
     Object.assign(task.item, { status: 'waiting', error: undefined })
     upload.totalBytes += task.file.size
     queue.push({ ...task, batch, attempts: 0 })

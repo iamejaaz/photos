@@ -312,8 +312,6 @@ async function write(principal: string, run: () => Promise<unknown>, removing = 
     if (props.album.encrypted) {
       if (removing) {
         await revokeAlbumKey(props.album.name, principal)
-        if (principal !== PUBLIC && role(PUBLIC))
-          toast.info(__('The previous link has stopped working. Share the new link with anyone who needs it.'))
       } else {
         const state = role(principal) ? 'shared' : await shareAlbumKey(props.album.name, principal, waitRole)
         if (state !== 'waiting' && !principal.startsWith('$')) await run()

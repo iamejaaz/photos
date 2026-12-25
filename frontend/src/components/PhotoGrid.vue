@@ -26,6 +26,7 @@
         >
           <div v-if="group.label" class="group/day flex h-9 items-center pt-1" :class="{ 'px-3': square }">
             <button
+              v-if="!noSelect"
               class="flex shrink-0 overflow-hidden transition-all duration-200"
               :class="
                 selection.size
@@ -66,7 +67,7 @@
               :data-photo="tile.photo.name"
               @click="onTileClick($event, tile.photo)"
               @keydown.enter.self.prevent="openTile($event, tile.photo)"
-              @keydown.space.self.prevent="toggle(tile.photo)"
+              @keydown.space.self.prevent="!noSelect && toggle(tile.photo)"
               @pointerdown="touchSelect.onPress($event, tile.photo.name)"
               @contextmenu.prevent
             >
@@ -146,6 +147,7 @@
                 "
               />
               <button
+                v-if="!noSelect"
                 class="absolute left-2 top-2 rounded-full transition-opacity"
                 :class="
                   selection.size
@@ -238,6 +240,7 @@ const props = defineProps<{
   groupBy?: 'taken' | 'added' | 'size'
   monthHeaders?: boolean
   dense?: boolean
+  noSelect?: boolean
   badge?: (photo: Photo) => string | undefined
 }>()
 
@@ -332,7 +335,7 @@ function rowWidth(row: Tile[]) {
 }
 
 const flat = computed(() => props.handle.feed.rows)
-const touchSelect = useTouchSelect({ names: () => flat.value.map((row) => row.name), selection })
+const touchSelect = useTouchSelect({ names: () => flat.value.map((row) => row.name), selection, disabled: () => props.noSelect })
 
 function justify(photos: Photo[]): { rows: Tile[][]; open: boolean } {
   const available = width.value
@@ -785,7 +788,7 @@ useKeyboardShortcut({
   combo: 'Mod+A',
   description: __('Select all'),
   group: __('Grid'),
-  enabled: () => visible && !lightbox.open && flat.value.length > 0,
+  enabled: () => visible && !props.noSelect && !lightbox.open && flat.value.length > 0,
   handler: selectAll,
 })
 

@@ -170,6 +170,7 @@
       </div>
       <PhotoGrid
         :handle="handle"
+        :no-select="noSelect"
         :empty-icon="LucideImagePlus"
         :empty-title="__('This album is empty')"
         :empty-text="canAdd ? __('Pick photos from your library to fill it.') : ''"
@@ -323,7 +324,7 @@ import { clearSelection } from '../data/selection'
 import { createFeed } from '../data/feed'
 import { download } from '../data/actions'
 import { deleteAlbumWithUndo, loadAlbums, sharedAlbums } from '../data/albums'
-import { confirmPeopleRule, openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum, ruleConfirmed, stopPeopleRule } from '../vault/albums'
+import { renewAlbumKeys, confirmPeopleRule, openAlbum, peopleRule, readAlbumDetails, renameEncryptedAlbum, ruleConfirmed, stopPeopleRule } from '../vault/albums'
 import { useAlbumKey } from '../vault/media'
 import { currentKey, enrolled, requestUnlock, unlocked } from '../vault/session'
 import { MEDIA_TYPES, chooseFiles, onUploaded } from '../data/uploads'
@@ -542,6 +543,7 @@ async function refresh() {
         return
       }
       if (useAlbumKey(access) && album.value) await handle.reload()
+      if (next.needs_proof && !next.key_epoch?.startsWith('m:')) void renewAlbumKeys([next])
     }
     if (request !== revision) return
     album.value = next
@@ -631,12 +633,22 @@ const menu = computed(() => {
   return items
 })
 
+const noSelect = computed(() => {
+  const access = album.value?.access
+  if (!access || access.owner || access.download !== 0) return false
+  return !loggedIn.value || Boolean(album.value?.encrypted && !handle.feed.rows.some((row) => row.mine))
+})
+
 async function downloadAll() {
   if (!album.value) return
   if (album.value.encrypted) {
     for (let seen = -1; handle.feed.hasNext && seen < handle.feed.rows.length; ) {
       seen = handle.feed.rows.length
       await handle.loadMore()
+    }
+    if (handle.feed.error || handle.feed.hasNext) {
+      toast.error(__('Could not load the whole album. Try again.'))
+      return handle.reload()
     }
     return download(handle.feed.rows, album.value.title)
   }
@@ -787,9 +799,7 @@ async function leave() {
 }
 
 async function removeItems(files: string[]) {
-  const foreign =
-    Boolean(album.value?.encrypted) &&
-    handle.feed.rows.some((row) => files.includes(row.name) && !row.write)
+  const foreign = handle.feed.rows.some((row) => files.includes(row.name) && !row.write)
   try {
     await removeFromAlbum(props.album, files)
   } catch (error) {

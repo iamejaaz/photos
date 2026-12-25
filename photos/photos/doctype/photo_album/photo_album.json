@@ -18,6 +18,7 @@
   "encrypted",
   "key_epoch",
   "key_grants",
+  "key_proofs",
   "key_title",
   "people_rule",
   "pending_shares"
@@ -111,6 +112,15 @@
    "permlevel": 1
   },
   {
+   "fieldname": "key_proofs",
+   "label": "Key Proofs",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "permlevel": 1
+  },
+  {
    "fieldname": "key_title",
    "label": "Encrypted Title",
    "fieldtype": "Small Text",
@@ -139,7 +149,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-23 22:30:00.000000",
+ "modified": "2026-12-25 09:30:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Album",

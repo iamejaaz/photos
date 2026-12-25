@@ -196,7 +196,7 @@
   },
   {
    "fieldname": "description",
-   "fieldtype": "Small Text",
+   "fieldtype": "Code",
    "label": "Caption"
   },
   {
@@ -277,7 +277,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-25 00:10:00.000000",
+ "modified": "2026-12-25 09:30:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",

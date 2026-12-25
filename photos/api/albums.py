@@ -352,12 +352,12 @@ def album_rows_condition(user=None, doctype=None):
 
 
 def _summaries(names):
-    from photos.api.album_keys import members, packet_for
+    from photos.api.album_keys import holders, members, packet_for
 
     rows = frappe.get_all(
         ALBUM,
         filters={"name": ["in", names or [""]]},
-        fields=["name", "title", "cover", "node", "owner", "creation", "modified", "is_link", "auto_people", "encrypted", "key_title", "key_epoch", "key_grants"],
+        fields=["name", "title", "cover", "node", "owner", "creation", "modified", "is_link", "auto_people", "encrypted", "key_title", "key_epoch", "key_grants", "key_proofs"],
         order_by="modified desc",
     )
     owners = {row.name: row.owner for row in rows}
@@ -402,10 +402,11 @@ def _summaries(names):
         row.count = len(items)
         row.earliest, row.latest = span.get(row.name, (None, None))
         grants = json.loads(row.pop("key_grants") or "{}")
+        grants = {key: value for key, value in grants.items() if (row.name, key) in direct}
+        proofs = json.loads(row.pop("key_proofs") or "{}")
         if row.encrypted:
-            row.key_packet = packet_for(
-                {key: value for key, value in grants.items() if (row.name, key) in direct}, frappe.session.user
-            )
+            row.key_packet = packet_for(grants, frappe.session.user)
+            row.needs_proof = row.owner == frappe.session.user and bool(holders(grants) - set(proofs))
             row.cover, row.cover_title, row.cover_key = items[0] if items else (None, None, None)
         elif not row.cover or row.cover not in items:
             row.cover = items[0] if items else None

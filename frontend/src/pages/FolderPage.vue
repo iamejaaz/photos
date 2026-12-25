@@ -1,5 +1,5 @@
 <template>
-  <PhotosHeader hide-upload>
+  <PhotosHeader hide-upload :offer-unlock="!library && handle.feed.rows.length > 0">
     <template #title>
       <router-link
         v-if="known"

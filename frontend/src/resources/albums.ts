@@ -9,6 +9,7 @@ import { siteOrigin } from '../native/site'
 export interface Album {
   encrypted?: number
   key_title?: string
+  needs_proof?: boolean
   key_epoch?: string
   key_packet?: string
   node?: string | null
