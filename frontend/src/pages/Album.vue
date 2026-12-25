@@ -645,7 +645,7 @@ async function downloadAll() {
       seen = handle.feed.rows.length
       await handle.loadMore()
     }
-    if (handle.feed.error) {
+    if (handle.feed.error || handle.feed.hasNext) {
       toast.error(__('Could not load the whole album. Try again.'))
       return handle.reload()
     }
