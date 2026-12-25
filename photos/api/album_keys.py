@@ -16,7 +16,7 @@ from photos.api.albums import ALBUM, PUBLIC, AlbumItem, Node
 from photos.utils.privacy import impersonating
 
 ITEM = "Photo Album Item"
-FIELDS = ["owner", "node", "key_epoch", "key_grants", "encrypted", "key_title", "pending_shares"]
+FIELDS = ["owner", "node", "key_epoch", "key_grants", "key_proofs", "encrypted", "key_title", "pending_shares"]
 MAX_WAITING = 50
 
 
@@ -72,6 +72,14 @@ def _active(album, doc):
         for row in albums._shares(list(grants), [album])
         if row.principal in grants
     }
+
+
+def holders(grants):
+    users = set()
+    for principal, grant in grants.items():
+        if principal != PUBLIC:
+            users.update(grant if isinstance(grant, dict) else [principal])
+    return users
 
 
 def packet_for(grants, user):
@@ -228,16 +236,21 @@ def owner_state(album: str):
 
 @frappe.whitelist(methods=["POST"])
 def recipient_keys(album: str):
-    users = set()
-    for principal, grant in _active(album, _owner(album)).items():
-        if principal != PUBLIC:
-            users.update(grant if isinstance(grant, dict) else [principal])
-    return {user: _sharing_key(user) for user in users}
+    return {user: _sharing_key(user) for user in holders(_active(album, _owner(album)))}
+
+
+@frappe.whitelist(methods=["POST"])
+def prove(album: str, epoch: str, proofs: dict):
+    doc = _owner(album, epoch)
+    _check(set(proofs) <= holders(_active(album, doc)))
+    saved = json.loads(doc.key_proofs or "{}") | {user: _packet(proof, 32) for user, proof in proofs.items()}
+    frappe.db.set_value(ALBUM, album, "key_proofs", json.dumps(saved), update_modified=False)
+    return True
 
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=60, seconds=10 * 60, user_based=True)
-def share(album: str, epoch: str, principal: str, packet: str):
+def share(album: str, epoch: str, principal: str, packet: str, proof: str | None = None):
     doc = _owner(album, epoch)
     _check(principal != doc.owner)
     if principal == PUBLIC:
@@ -247,10 +260,16 @@ def share(album: str, epoch: str, principal: str, packet: str):
         _check(_sharing_key(principal))
     grants = json.loads(doc.key_grants or "{}")
     grants[principal] = packet
+    proofs = json.loads(doc.key_proofs or "{}")
+    proofs.pop(principal, None)
+    if proof and principal != PUBLIC:
+        proofs[principal] = _packet(proof, 32)
     drive.grant(doc.node, principal, drive.READ)
     waiting = json.loads(doc.pending_shares or "{}")
     waiting.pop(principal, None)
-    frappe.db.set_value(ALBUM, album, {"key_grants": json.dumps(grants), "pending_shares": json.dumps(waiting)})
+    frappe.db.set_value(ALBUM, album, {
+        "key_grants": json.dumps(grants), "key_proofs": json.dumps(proofs), "pending_shares": json.dumps(waiting),
+    })
     return True
 
 
@@ -302,7 +321,10 @@ def _disabled(users):
 
 
 @frappe.whitelist(methods=["POST"])
-def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, recipients: dict, title: str):
+def revoke(
+    album: str, epoch: str, principal: str, new_epoch: str, items: dict, recipients: dict, title: str,
+    proofs: dict | None = None,
+):
     doc = _owner(album, epoch)
     grants = _active(album, doc)
     _check((not principal or principal in grants) and _epoch(new_epoch) != epoch)
@@ -324,7 +346,11 @@ def revoke(album: str, epoch: str, principal: str, new_epoch: str, items: dict, 
         frappe.db.set_value(ITEM, {"album": album, "file": file}, "wrapped_key", _packet(wrapped, 72))
     if principal:
         drive.revoke(doc.node, principal)
-    frappe.db.set_value(ALBUM, album, {"key_epoch": new_epoch, "key_grants": json.dumps(grants), "key_title": _title(title)})
+    left = holders(grants)
+    proofs = {user: _packet(proof, 32) for user, proof in (proofs or {}).items() if user in left}
+    frappe.db.set_value(ALBUM, album, {
+        "key_epoch": new_epoch, "key_grants": json.dumps(grants), "key_proofs": json.dumps(proofs), "key_title": _title(title),
+    })
     return True
 
 
@@ -335,7 +361,11 @@ def open_album(album: str):
     _check(doc and doc.encrypted)
     grants = _active(album, doc)
     user = frappe.session.user
-    return {"epoch": doc.key_epoch, "packet": packet_for(grants, user), "public": PUBLIC in grants, "owner": doc.owner == user}
+    state = {"epoch": doc.key_epoch, "packet": packet_for(grants, user), "public": PUBLIC in grants, "owner": doc.owner == user}
+    proof = json.loads(doc.key_proofs or "{}").get(user)
+    if state["packet"] and proof:
+        state |= {"proof": proof, "owner_user": doc.owner, "owner_key": _sharing_key(doc.owner)}
+    return state
 
 
 @frappe.whitelist(methods=["GET"], allow_guest=True)
