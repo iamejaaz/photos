@@ -89,6 +89,15 @@
           <Button v-if="!saved" variant="ghost" @click="confirmSaved">{{ __('I saved my recovery code') }}</Button>
         </div>
       </div>
+      <SettingsRow :title="__('Key numbers')" :description="__('Compare them with a friend to be sure you share with the right person.')">
+        <Button @click="toggleNumbers">{{ numbers ? __('Hide') : __('Show') }}</Button>
+      </SettingsRow>
+      <ul v-if="numbers" class="flex flex-col gap-3 pb-4 text-p-base">
+        <li v-for="row in numbers" :key="row.user" class="flex flex-col">
+          <span class="break-all text-ink-gray-6">{{ row.user === getSessionUser() ? __('You') : row.user }}</span>
+          <span class="select-all tabular-nums text-ink-gray-8">{{ row.number }}</span>
+        </li>
+      </ul>
       <div v-if="devices.length" class="flex flex-col gap-3 py-4 text-p-base">
         <p class="font-medium text-ink-gray-8">{{ __('Devices that opened your photos') }}</p>
         <ul class="flex w-full flex-col gap-1">
@@ -144,7 +153,8 @@
 </template>
 
 <script setup lang="ts">
-import { changePassword, createLink, recoveryCode } from '../../vault/crypto'
+import { changePassword, createLink, keyNumber, recoveryCode } from '../../vault/crypto'
+import { savedContacts } from '../../vault/contacts'
 import { privateCall } from '../../vault/transport'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import dayjs from 'dayjs'
@@ -175,6 +185,22 @@ const loadDevices = () =>
     )
 watch(unlocked, loadDevices, { immediate: true })
 const refresh = setInterval(() => document.visibilityState === 'visible' && loadDevices(), 15000)
+const numbers = ref<{ user: string; number: string }[]>()
+watch(unlocked, () => (numbers.value = undefined))
+async function toggleNumbers() {
+  if (numbers.value) return (numbers.value = undefined)
+  try {
+    const { ownKeyNumber } = await import('../../vault/albums')
+    const me = getSessionUser()
+    const people = savedContacts().filter(([user]) => user !== me)
+    numbers.value = [
+      { user: me, number: await ownKeyNumber() },
+      ...(await Promise.all(people.map(async ([user, key]) => ({ user, number: await keyNumber(key) })))),
+    ]
+  } catch {
+    toast.error(__('Could not show the key numbers. Try again.'))
+  }
+}
 const renaming = ref(false)
 const newName = ref('')
 async function rename() {

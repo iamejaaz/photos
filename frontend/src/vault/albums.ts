@@ -1,5 +1,5 @@
 import { siteOrigin } from '../native/site'
-import { base64, decode, decryptPreview, open, requireKey, seal, sodium, type VaultKey } from './crypto'
+import { base64, decode, decryptPreview, keyNumber, open, requireKey, seal, sodium, type VaultKey } from './crypto'
 import { albumOwner, checkAlbumOwner, checkContact, keepAlbumOwner } from './contacts'
 import { currentKey } from './session'
 import { privateCall, privateFetch } from './transport'
@@ -53,6 +53,12 @@ async function identity(master: VaultKey) {
     publicKey: decode(saved.public_key, 32),
     privateKey: open(s, requireKey(master), decode(saved.private_key, 72), 'identity:' + saved.public_key),
   }
+}
+
+export async function ownKeyNumber() {
+  const { publicKey, privateKey } = await identity(currentKey())
+  privateKey.fill(0)
+  return keyNumber(base64(publicKey))
 }
 
 export async function keyProof(master: VaultKey, label: string, challenge: () => Promise<string>) {

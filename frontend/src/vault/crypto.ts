@@ -266,6 +266,13 @@ async function frame(
   return { thumb: base64(await jpeg.arrayBuffer()), width, height, duration }
 }
 
+export async function keyNumber(publicKey: string) {
+  const data = new Uint8Array([...new TextEncoder().encode('photos-key:'), ...decode(publicKey, 32)])
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+  return Array.from({ length: 6 }, (_, index) =>
+    String(digest.subarray(index * 5, index * 5 + 5).reduce((sum, byte) => sum * 256 + byte, 0) % 100000).padStart(5, '0')).join(' ')
+}
+
 async function thumbnail(file: File): Promise<Visual> {
   if (file.type.startsWith('image/')) {
     const image = await createImageBitmap(file).catch(() => {

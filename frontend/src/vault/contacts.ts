@@ -24,12 +24,14 @@ function save(seen: Seen) {
 export async function checkContact(user: string, key: string, ask = true) {
   const known = read().keys[user]
   if (known === key) return
-  if (known && !(ask && (await (await import('./confirmContact')).confirmContact(user))))
+  if (known && !(ask && (await (await import('./confirmContact')).confirmContact(user, key))))
     throw new Error(__('Stopped. The Photos key of {0} has changed.', [user]))
   const seen = read()
   seen.keys[user] = key
   save(seen)
 }
+
+export const savedContacts = () => Object.entries(read().keys).filter(([, key]) => key)
 
 export const albumOwner = (album: string): string | undefined => read().owners[album]
 
