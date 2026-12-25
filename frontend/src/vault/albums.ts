@@ -599,8 +599,11 @@ export async function revokeAlbumKey(album: string, principal = '', ask = true) 
       }
     }
     const keys = await call<Record<string, string>>('recipient_keys', { album })
+    const left = new Set(Object.entries(state.recipients).flatMap(([user, grant]) =>
+      user === principal ? [] : typeof grant === 'string' ? [user] : Object.keys(grant)))
+    for (const user of Object.keys(keys)) if (!left.has(user)) delete keys[user]
     for (const [user, recipient] of Object.entries(keys)) {
-      if (recipient && user !== principal) await checkContact(user, recipient, ask)
+      if (recipient) await checkContact(user, recipient, ask)
     }
     const packetFor = (user: string) =>
       keys[user] ? base64(s.crypto_box_seal(requireKey(key), decode(keys[user], 32))) : ''
@@ -619,7 +622,6 @@ export async function revokeAlbumKey(album: string, principal = '', ask = true) 
         recipients[user] = packets
       }
     }
-    delete keys[principal]
     const proofs = await grantProofs(master, album, epoch, key, keys)
     if (currentKey() !== master) throw new Error()
     const details = await readAlbumDetails({ album, key: previous, epoch: state.epoch }, state.title)
