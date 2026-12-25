@@ -124,7 +124,7 @@ const noPassword = computed(() => !creating.value && !resetting.value && Boolean
 const offerPasskey = computed(() =>
   !recovering.value && !resetting.value && canPasskey && (creating.value || Boolean(account.value?.passkeys?.length)))
 const approval = ref<{ state: 'off' | 'waiting' | 'number' | 'confirm' | 'refused' | 'denied' | 'expired'; numbers: Compared[]; devices: Device[] }>({ state: 'off', numbers: [], devices: [] })
-const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value)
+const approving = computed(() => approval.value.state !== 'off' && !creating.value && !resetting.value && !recovering.value && !linking.value)
 const askOn = computed(() =>
   approval.value.devices.length === 1
     ? __('Open Photos on {0} and tap Allow.', [approval.value.devices[0].name])
