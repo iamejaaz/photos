@@ -787,9 +787,7 @@ async function leave() {
 }
 
 async function removeItems(files: string[]) {
-  const foreign =
-    Boolean(album.value?.encrypted) &&
-    handle.feed.rows.some((row) => files.includes(row.name) && !row.write)
+  const foreign = handle.feed.rows.some((row) => files.includes(row.name) && !row.write)
   try {
     await removeFromAlbum(props.album, files)
   } catch (error) {
