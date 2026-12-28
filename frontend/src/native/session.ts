@@ -59,16 +59,32 @@ export const refreshNow = (): Promise<Refresh> => {
   return refreshing
 }
 
-export const startSession = async (site: Site): Promise<'ok' | 'rejected' | null> => {
+export const startSession = async (site: Site, background = false): Promise<'ok' | 'rejected' | null> => {
   const tokens = await tokenStore.get(site.url)
   if (!tokens) return null
   current = { site, tokens: { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt } }
-  if (tokens.expiresAt - Date.now() < EXPIRY_MARGIN_MS && (await refreshNow()) === 'rejected') {
-    current = null
-    return 'rejected'
+  if (tokens.expiresAt - Date.now() < EXPIRY_MARGIN_MS) {
+    const refresh = refreshNow()
+    if (background) void refresh.then((result) => result === 'rejected' && loseSession(site))
+    else if ((await refresh) === 'rejected') {
+      current = null
+      return 'rejected'
+    }
   }
   schedule()
   return 'ok'
+}
+
+const loseSession = (site: Site) => {
+  if (current?.site !== site) return
+  clearTimeout(timer)
+  current = null
+  sessionLost()
+}
+
+export const freshToken = async () => {
+  if (current && refreshing && current.tokens.expiresAt <= Date.now()) await refreshing
+  return accessToken()
 }
 
 export const onUnauthorized = async () => {

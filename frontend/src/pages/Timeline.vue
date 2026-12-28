@@ -168,7 +168,10 @@ const backupLine = computed(() =>
   (backup.value.running && backup.value.done < backup.value.total
     ? __('Backing up {0} of {1}', [backup.value.done, backup.value.total])
     : backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
-watch(() => backup.value?.done, refreshSoon)
+watch(
+  () => backup.value?.done,
+  (done, before) => before !== undefined && done! > before && refreshSoon(),
+)
 
 async function backUpPhone() {
   if (!(await unlockBackup())) return
