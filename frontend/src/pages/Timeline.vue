@@ -16,9 +16,10 @@
       </Button>
     </template>
   </PhotosHeader>
-  <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
-    {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
-  </p>
+  <div v-if="enrolled && readable" class="mx-5 my-2 flex items-center gap-2 text-sm text-ink-gray-6">
+    {{ readable === 1 ? __('1 older file is not encrypted.') : __('{0} older files are not encrypted.', [readable]) }}
+    <Button size="sm" @click="openSettings('data')">{{ __('Download or delete') }}</Button>
+  </div>
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
@@ -91,7 +92,7 @@ import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { mayBeLocked, unlockBackup, unlocked, lock } from '../vault/session'
+import { enrolled, mayBeLocked, unlockBackup, unlocked, lock } from '../vault/session'
 
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
@@ -105,6 +106,7 @@ import NextStepsHint from '../components/NextStepsHint.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
+import { getStorage } from '../resources/account'
 import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
@@ -122,6 +124,15 @@ async function lockPhotos() {
   window.location.reload()
 }
 const handle = createFeed('timeline')
+const readable = ref(0)
+watch(
+  () => Boolean(enrolled.value && handle.feed.rows.some((row) => !row.encrypted)),
+  async (some) => {
+    readable.value = 0
+    const usage = some && (await getStorage().catch(() => null))
+    if (usage) readable.value = usage.photos + usage.videos
+  },
+)
 const nextSteps = useTemplateRef('nextSteps')
 const hinted = ref(false)
 watch(
