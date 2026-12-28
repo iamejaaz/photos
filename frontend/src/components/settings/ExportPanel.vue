@@ -22,7 +22,7 @@
         </div>
         <div v-else-if="!unlocked" class="text-base text-ink-gray-5">{{ __('Unlock Photos to download them.') }}</div>
       </div>
-      <div>
+      <div v-if="!enrolled || plain">
         <Button :variant="enrolled ? 'subtle' : 'solid'" @click="startExport(exportLibrary)">
           <template #prefix><LucideFileArchive class="size-4" /></template>
           {{ enrolled ? __('Download unencrypted photos') : __('Download all photos') }}
@@ -39,6 +39,7 @@ import LucideDownload from '~icons/lucide/download'
 import LucideFileArchive from '~icons/lucide/file-archive'
 
 import LoadFailed from '../LoadFailed.vue'
+import { getStorage } from '../../resources/account'
 import { exportLibrary } from '../../resources/export'
 import { startExport } from '../../data/imports'
 import { checkEnrollment, enrolled, unlocked } from '../../vault/session'
@@ -46,6 +47,10 @@ import { libraryDownload, startLibraryDownload, stopLibraryDownload } from '../.
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 
+const plain = ref(false)
+getStorage()
+  .then(({ photos, videos }) => (plain.value = photos + videos > 0))
+  .catch(() => {})
 const checking = ref(false)
 async function check() {
   checking.value = true
