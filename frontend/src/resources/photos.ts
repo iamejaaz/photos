@@ -326,6 +326,25 @@ const localGroups = () => {
   if (Date.now() - groups.at > 5000) refreshGroups()
   return groups.result.catch(() => undefined)
 }
+export async function dropFromGroups(names: string[]) {
+  if (!unlocked.value) return
+  const { readIndex, savedIndex, saveIndex } = await import('../vault/albums')
+  const { currentKey } = await import('../vault/session')
+  const master = currentKey()
+  const saved = index ?? (await savedIndex(master))
+  if (!saved) return
+  const gone = new Set(names)
+  const rows = saved.rows.filter(([name]) => !gone.has(name))
+  if (rows.length === saved.rows.length) return
+  const next = { digest: '', rows, read: saved.read }
+  names.forEach((name) => delete next.read[name])
+  await saveIndex(master, next)
+  if (!groups || currentKey() !== master) return
+  index = next
+  groups = { at: 0, result: readIndex(master, rows, next.read).then(buildGroups) }
+  localVersion.value++
+}
+
 export const warmLocalGroups = () => void localGroups()
 
 export const getLocalPeople = async () => (await localGroups())?.people ?? []
