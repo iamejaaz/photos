@@ -13,7 +13,7 @@ from photos import drive
 from photos.smart import clip
 from photos.utils.metadata import HASH_SIZE, enqueue_missing, file_hash
 from photos.utils.permissions import can_access, photo_access
-from photos.utils import names, saved_default
+from photos.utils import lock_user, names, saved_default
 
 Node = frappe.qb.DocType(drive.NODE)
 Container = frappe.qb.DocType(drive.NODE).as_("container")
@@ -606,6 +606,7 @@ def delete_trashed(names, user, encrypted=0, include_hidden=False):
 
     if frappe.session.user != user:
         frappe.set_user(user)
+    lock_user(user)
     names = sorted(set(names) & set(_trash_names(encrypted, include_hidden)))
     purged = drive.purge_trashed(names)["ok"]
     count = len(purged)
