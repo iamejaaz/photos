@@ -12,6 +12,7 @@ import { setActiveSite } from './site'
 import { getSocket, startSocket } from './socket'
 import { applyRememberedTheme } from './theme'
 import SitePicker from './SitePicker.vue'
+import { prepareStatus } from '../vault/session'
 import { type Site, isAddingSite, reloadApp, rememberAccount, savedSite, siteProblem, siteStatus } from './sites'
 
 type Boot = {
@@ -95,6 +96,7 @@ export async function startNative(): Promise<boolean> {
   setCookie('user_image', boot.user_image)
   setCookie('system_user', boot.roles.includes('System Manager') ? 'yes' : 'no')
   window.csrf_token = boot.csrf_token
+  if (kept) prepareStatus()
   rememberAccount({
     ...site,
     user: boot.user,

@@ -33,7 +33,7 @@ export const settled = () =>
       stop()
       resolve()
     }
-    const timer = setTimeout(done, 1500)
+    const timer = setTimeout(done, 5000)
     const stop = watch(settling, (value) => value || done())
   })
 export const backupFailed = ref(false)
@@ -43,9 +43,20 @@ let waiting: ((ok: boolean) => void)[] = []
 export const vaultCall = <T>(method: string, data?: object) =>
   privateCall<T>('photos.api.vault.' + method, data)
 
+type Status = { user: string; envelope: string | null; passkeys?: string[]; password?: boolean; recovery_saved?: boolean; second_way?: boolean; sharing?: { public_key: string; private_key: string } | null }
+let early: Promise<Status | null> | null = null
+
+export function prepareStatus() {
+  const request = vaultCall<Status>('status').catch(() => null)
+  early = request
+  setTimeout(() => early === request && (early = null), 10000)
+}
+
 export async function vaultStatus() {
   const site = siteOrigin()
-  const account = await vaultCall<{ user: string; envelope: string | null; passkeys?: string[]; password?: boolean; recovery_saved?: boolean; second_way?: boolean; sharing?: { public_key: string; private_key: string } | null }>('status')
+  const prepared = early
+  early = null
+  const account = ((await prepared) ?? (await vaultCall<Status>('status')))
   if (!account?.user || account.user !== getSessionUser() || site !== siteOrigin() ||
       (account.envelope !== null && !account.envelope)) throw new Error(__('Invalid encryption status'))
   // Never downgrade an enrolled session based on a stale response.
