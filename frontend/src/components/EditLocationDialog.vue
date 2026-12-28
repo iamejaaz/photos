@@ -5,6 +5,7 @@
     size="sm"
   >
     <div class="flex flex-col gap-3">
+      <div v-if="located" class="text-base text-ink-gray-7">{{ present }}</div>
       <TextInput v-model="query" :placeholder="__('Search a city')" autofocus>
         <template #prefix><LucideSearch class="size-4 text-ink-gray-5" /></template>
       </TextInput>
@@ -54,6 +55,12 @@ const open = computed({
 const count = computed(() => editing.files.length)
 const picked = () => (activeFeed.value?.feed.rows ?? []).filter((row) => editing.files.includes(row.name))
 const located = computed(() => picked().some((row) => row.latitude || row.longitude))
+const present = computed(() => {
+  const spots = new Set(
+    picked().map((row) => row.place || (row.latitude || row.longitude ? `${row.latitude?.toFixed(4)}, ${row.longitude?.toFixed(4)}` : '')),
+  )
+  return spots.size === 1 ? __('Now: {0}', [[...spots][0]]) : __('Now: different places')
+})
 const query = ref('')
 const results = ref<PlaceMatch[]>([])
 const searching = ref(false)
@@ -71,7 +78,7 @@ watch(open, (value) => value && ((query.value = ''), (results.value = [])))
 async function save(place: PlaceMatch | null) {
   try {
     await editLocation(editing.files, place)
-    const spot = { latitude: place?.latitude ?? 0, longitude: place?.longitude ?? 0 }
+    const spot = { latitude: place?.latitude ?? 0, longitude: place?.longitude ?? 0, place: place?.label ?? null }
     picked().forEach((row) => Object.assign(row, spot))
     metadataSaved()
     toast.success(place ? __('Location set to {0}', [place.label]) : __('Location removed'))
