@@ -79,7 +79,7 @@
         <Button :loading="handle.feed.loading" @click="handle.loadMore()">{{ __('Load more photos') }}</Button>
       </div>
     </div>
-    <DateScrubber :key="Number(unlocked)" :local-rows="unlocked ? handle.feed.rows : undefined" />
+    <DateScrubber :key="Number(unlocked)" />
   </div>
 </template>
 
