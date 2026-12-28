@@ -425,7 +425,7 @@
                   </template>
                 </InfoRow>
                 <button
-                  v-else-if="canWriteMetadata"
+                  v-else-if="canWriteMetadata && !details.reading"
                   class="flex items-center gap-3 text-left text-ink-gray-5 hover:text-ink-gray-8"
                   @click="editMetadata('location', [photo.name])"
                 >
@@ -916,7 +916,16 @@ watch(
 async function loadDetails(name: string) {
   photoPeople.value = []
   if (photo.value?.encrypted) {
-    details.value = {...photo.value, metadata: photo.value, albums: []}
+    const open = photo.value
+    const own = open.album && open.write && unlocked.value
+    details.value = { ...open, metadata: open, albums: [], reading: own }
+    const row = own && (await getPhotoRow(name).catch(() => null))
+    if (!own || photo.value?.name !== name) return
+    if (row) {
+      const { camera, place, latitude, longitude, people } = row as Photo & { people?: string[] }
+      Object.assign(open, { camera, place, latitude, longitude, people })
+    }
+    details.value = { ...open, metadata: open, albums: [], reading: !row }
     return
   }
   const result = await getDetails(name, photo.value?.album).catch(() => null)
