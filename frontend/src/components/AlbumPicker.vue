@@ -21,12 +21,12 @@
       >
         <LoadingIndicator v-if="adding === album.name" class="order-last ml-auto size-4" />
         <img
-          v-if="album.cover && !album.encrypted"
-          :src="thumbnailUrl(album.cover, album.name)"
-          class="size-12 rounded-6 object-cover"
+          v-if="album.cover_thumb || (album.cover && !album.encrypted)"
+          :src="album.cover_thumb ?? thumbnailUrl(album.cover!, album.name)"
+          class="size-12 shrink-0 rounded-6 object-cover"
           alt=""
         />
-        <div v-else class="size-12 rounded-6 bg-surface-gray-2" />
+        <div v-else class="size-12 shrink-0 rounded-6 bg-surface-gray-2" />
         <div class="min-w-0">
           <div class="truncate text-base font-medium text-ink-gray-8">
             {{ album.title }}
