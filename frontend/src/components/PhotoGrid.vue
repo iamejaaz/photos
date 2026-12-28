@@ -754,8 +754,10 @@ function scrollParent(element: HTMLElement | undefined) {
   return document.scrollingElement as HTMLElement
 }
 
+let jumps = 0
 async function jumpToMonth(month: string, upto = 0) {
-  while (visible) {
+  const jump = ++jumps
+  while (visible && jump === jumps) {
     const index = lines.value.findIndex((line) => line.monthKey <= month)
     if (index > -1 && (lines.value[index].monthKey === month || !props.handle.feed.hasNext)) {
       if (!container.value) return
