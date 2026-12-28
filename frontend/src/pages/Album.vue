@@ -829,7 +829,6 @@ async function putBack(files: string[]) {
 }
 
 async function useAsCover(file: string) {
-  if (album.value?.encrypted) return
   try {
     await setCover(props.album, file)
   } catch (error) {

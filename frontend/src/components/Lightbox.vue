@@ -706,12 +706,11 @@ const moreActions = computed(() => {
       })
   }
   if (albumEdit.value) {
-    if (!photo.value?.encrypted)
-      items.push({
-        label: __('Use as album cover'),
-        icon: LucideImageUp,
-        onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
-      })
+    items.push({
+      label: __('Use as album cover'),
+      icon: LucideImageUp,
+      onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
+    })
     if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
   } else if (photo.value?.mine && albumActions.value?.album === albumName.value)
     items.push({
