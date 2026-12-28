@@ -1100,6 +1100,8 @@ useBackClose(
   () => lightbox.open && lightbox.showInfo && phone.value,
   () => (lightbox.showInfo = false),
 )
+const PRELOAD_LIMIT = 8 * 1024 * 1024
+const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
 const neighbour = (step: number) => rows.value[lightbox.index + step]
 watch(
   () => lightbox.open && loaded.value && lightbox.index,
@@ -1107,7 +1109,10 @@ watch(
     if (!lightbox.open || !loaded.value) return
     for (const step of [1, -1]) {
       const next = neighbour(step)
-      if (next && !next.encrypted && !isVideo(next)) new Image().src = contentUrl(next.name, next.album)
+      if (!next || isVideo(next)) continue
+      if (!next.encrypted) new Image().src = contentUrl(next.name, next.album)
+      else if (step === 1 && next.download !== 0 && next.file_size <= PRELOAD_LIMIT && !dataSaver())
+        void prepareOriginal(next.name, next.album).catch(() => {})
     }
   },
 )
