@@ -94,9 +94,9 @@ export async function lookalikes(progress: (done: number, total: number) => void
       scope.abort()
     }
     progress(rows.length - todo.length + Math.min(at + CHUNK, todo.length), rows.length)
+    if (currentKey() !== master) throw new DOMException('Cancelled', 'AbortError')
+    await saveValue('lookalike', seal(await sodium(), master, new TextEncoder().encode(JSON.stringify(fresh)), 'lookalike'))
   }
-  if (todo.length && currentKey() === master)
-    saveValue('lookalike', seal(await sodium(), master, new TextEncoder().encode(JSON.stringify(fresh)), 'lookalike'))
 
   const list = rows.filter((row) => fresh[stamp(row)]?.[0].length === (SIZE * SIZE) / 4)
   const bits = list.map((row) => words(fresh[stamp(row)][0]))
