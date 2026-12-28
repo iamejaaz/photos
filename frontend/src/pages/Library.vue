@@ -6,7 +6,7 @@
         v-for="item in shortcuts.filter((entry) => libraryHasMedia || !entry.needsMedia)"
         :key="item.label"
         :to="{ name: item.route }"
-        class="flex items-center gap-3 rounded-7 bg-surface-gray-2 px-4 py-3.5 text-base font-medium text-ink-gray-8 transition-colors hover:bg-surface-gray-3 active:bg-surface-gray-3"
+        class="flex items-center gap-3 rounded-7 bg-surface-gray-2 px-4 py-3.5 text-base max-[379px]:gap-2 max-[379px]:px-3 font-medium text-ink-gray-8 transition-colors hover:bg-surface-gray-3 active:bg-surface-gray-3"
       >
         <component :is="item.icon" class="size-5 shrink-0 text-ink-gray-7" />
         <span class="truncate">{{ item.label }}</span>
