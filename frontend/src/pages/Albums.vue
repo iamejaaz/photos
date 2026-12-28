@@ -68,8 +68,8 @@
     </div>
   </section>
   <LoadFailed
-    v-if="albumsStatus === 'failed'"
-    :title="__('Could not load albums')"
+    v-if="albumsStatus === 'failed' || (linksFailed && !list.length)"
+    :title="shared ? __('Could not load sharing') : __('Could not load albums')"
     :retrying="retrying"
     @retry="retry"
   />
@@ -278,10 +278,18 @@ const allLinks = computed(() => [
   ...(links.value ?? []),
   ...albums.value.filter((album) => album.general === 'public'),
 ])
-if (props.shared)
-  getShareLinks()
-    .then((rows) => (links.value = rows))
-    .catch(() => (links.value = []))
+const linksFailed = ref(false)
+async function loadLinks() {
+  if (!props.shared) return
+  try {
+    links.value = await getShareLinks()
+    linksFailed.value = false
+  } catch {
+    links.value ??= []
+    linksFailed.value = true
+  }
+}
+loadLinks()
 
 async function copyLink(album: Album) {
   try {
@@ -325,7 +333,7 @@ load()
 
 async function retry() {
   retrying.value = true
-  await load()
+  await Promise.all([load(), loadLinks()])
   retrying.value = false
 }
 
