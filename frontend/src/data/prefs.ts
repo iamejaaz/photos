@@ -4,6 +4,7 @@ import { markSharingSeen as saveSharingSeen } from '../resources/albums'
 import { hasMedia } from '../resources/photos'
 import { sharedAlbums, sharedLibraries } from './albums'
 import { onUploaded } from './uploads'
+import { enrolled, settled, unlocked } from '../vault/session'
 
 export const hasNewShares = computed(() => [...sharedAlbums.value, ...sharedLibraries.value].some((row) => row.unseen))
 export async function markSharingSeen() {
@@ -18,7 +19,8 @@ export function changeZoom(step: number) {
 }
 export const libraryHasMedia = ref(true)
 export const checkLibraryMedia = () =>
-  hasMedia()
+  settled()
+    .then(() => (enrolled.value && !unlocked.value) || hasMedia())
     .then((value) => (libraryHasMedia.value = value))
     .catch(() => {})
 onUploaded(() => libraryHasMedia.value || checkLibraryMedia())
