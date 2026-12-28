@@ -1,6 +1,6 @@
 <template>
   <FrappeUIProvider>
-    <div v-if="!loggedIn" class="flex h-full flex-col bg-surface-base">
+    <div v-if="!loggedIn" :inert="lightbox.open" class="flex h-full flex-col bg-surface-base">
       <header class="flex items-center justify-between border-b px-3 py-2 sm:px-5">
         <div class="flex items-center gap-2">
           <img :src="photosLogo" class="size-7" alt="" />
@@ -14,7 +14,7 @@
         <router-view :key="$route.fullPath" />
       </div>
     </div>
-    <DesktopShell v-else-if="isDesktop" class="isolate">
+    <DesktopShell v-else-if="isDesktop" :inert="lightbox.open" class="isolate">
       <template #sidebar><PhotosSidebar /></template>
       <div class="relative flex min-h-full flex-col bg-surface-base">
         <router-view v-slot="{ Component, route: current }">
@@ -24,7 +24,7 @@
         </router-view>
       </div>
     </DesktopShell>
-    <MobileShell v-else class="isolate">
+    <MobileShell v-else :inert="lightbox.open" class="isolate">
       <div class="relative flex min-h-full flex-col bg-surface-base pb-[calc(5rem+var(--inset-bottom,0px))]">
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">

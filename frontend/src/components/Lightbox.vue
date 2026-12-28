@@ -1167,7 +1167,10 @@ if (import.meta.env.VITE_NATIVE)
 watch(
   () => lightbox.open,
   (open) => {
-    playOnOpen = open ? photo.value?.name : undefined
+    const last = rows.value[lightbox.index]?.name
+    if (!open && last)
+      nextTick(() => document.querySelector<HTMLElement>(`[data-photo="${last}"]`)?.focus({ preventScroll: true }))
+    playOnOpen = open ? last : undefined
     if (open) heroIn()
     else if (phone.value) lightbox.showInfo = false
     if (!open && feed.value?.feed.method === 'favourites')
