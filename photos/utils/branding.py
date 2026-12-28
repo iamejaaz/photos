@@ -11,7 +11,10 @@ def home_page(user: str) -> str | None:
     if get_default_path() == "/photos":
         return "photos"
     others = [method for method in frappe.get_hooks("get_website_user_home_page") if method != HOME_PAGE]
-    return frappe.get_attr(others[-1])(user) if others else None
+    if others:
+        return frappe.get_attr(others[-1])(user)
+    fixed = frappe.get_hooks("website_user_home_page")
+    return fixed[-1] if fixed else None
 
 
 def brand_login_page(context):

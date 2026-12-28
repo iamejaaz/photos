@@ -23,14 +23,16 @@ export const installFetch = () => {
       return original(request ?? target, options)
     }
     for (const [key, value] of Object.entries(APP_HEADERS)) headers.set(key, value)
+    let token = ''
     const send = async () => {
-      headers.set('Authorization', bearer(await freshToken()))
+      token = await freshToken()
+      headers.set('Authorization', bearer(token))
       return original(request?.clone() ?? target, { ...options, cache: 'no-store' })
     }
     const body = typeof init.body === 'string' ? init.body : ''
     return readThrough(url.href, body, async () => {
       const response = await send()
-      if (response.status === 401 && (await onUnauthorized())) return send()
+      if (response.status === 401 && (await onUnauthorized(token))) return send()
       return response
     })
   }

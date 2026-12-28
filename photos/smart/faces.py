@@ -62,6 +62,8 @@ def scan_file(file_name):
         found = (_video_faces(path) if formats.is_video(file) else _image_faces(path)) if path else []
         if found:
             lock_user(file.owner)
+            if frappe.db.get_value("Photo Metadata", file_name, "faces_scanned", for_update=True):
+                return
         for face in found:
             doc = frappe.get_doc({"doctype": "Photo Face", "file": file_name, **face}).insert(
                 ignore_permissions=True

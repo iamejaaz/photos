@@ -13,7 +13,7 @@ from photos import drive
 from photos.smart import clip
 from photos.utils.metadata import HASH_SIZE, enqueue_missing, file_hash
 from photos.utils.permissions import can_access, photo_access
-from photos.utils import names
+from photos.utils import lock_user, names, saved_default
 
 Node = frappe.qb.DocType(drive.NODE)
 Container = frappe.qb.DocType(drive.NODE).as_("container")
@@ -503,7 +503,7 @@ def show_library_in_timeline(folder: str, show: bool = True):
 def _set_timeline_library(folder, show):
     from photos.api.preferences import _save, get_preferences
 
-    values = get_preferences()
+    values = get_preferences(fresh=True)
     shown = [name for name in values["timeline_libraries"] if name != folder]
     if show:
         shown.append(folder)
@@ -606,6 +606,7 @@ def delete_trashed(names, user, encrypted=0, include_hidden=False):
 
     if frappe.session.user != user:
         frappe.set_user(user)
+    lock_user(user)
     names = sorted(set(names) & set(_trash_names(encrypted, include_hidden)))
     purged = drive.purge_trashed(names)["ok"]
     count = len(purged)
@@ -716,14 +717,15 @@ def memories(encrypted: int = 0):
 @frappe.whitelist(methods=["POST"])
 def mark_memories_seen(files: list[str] | str):
     files = json.loads(files) if isinstance(files, str) else files
-    seen = _seen_memories()
+    seen = _seen_memories(fresh=True)
     today = str(frappe.utils.getdate())
     seen.update({name: today for name in files[:100] if isinstance(name, str)})
     frappe.defaults.set_user_default(MEMORIES_SEEN, json.dumps(seen))
 
 
-def _seen_memories():
-    seen = json.loads(frappe.defaults.get_user_default(MEMORIES_SEEN) or "{}")
+def _seen_memories(fresh=False):
+    saved = saved_default(MEMORIES_SEEN) if fresh else frappe.defaults.get_user_default(MEMORIES_SEEN)
+    seen = json.loads(saved or "{}")
     since = str(frappe.utils.add_days(frappe.utils.getdate(), -SEEN_DAYS))
     return {name: day for name, day in seen.items() if day >= since}
 
@@ -881,6 +883,7 @@ def library_folder():
 def save_to_library(files: list[str] | str, album: str | None = None):
     from photos.api.albums import can_read, can_take
     from photos.utils.library import add_file
+    from photos.utils.takeout import _existing
 
     files = names(files)
     root = drive.personal_root()
@@ -890,14 +893,20 @@ def save_to_library(files: list[str] | str, album: str | None = None):
             frappe.throw("You don't have access to one of these photos.", frappe.PermissionError)
         if not can_take(name, album):
             frappe.throw("Downloads are turned off for this album.", frappe.PermissionError)
-        file = frappe.db.get_value(drive.NODE, name, ["title", "kind", "root"], as_dict=True)
+        file = frappe.db.get_value(drive.NODE, name, ["title", "kind", "root", "blob"], as_dict=True)
         if not file or file.kind != "file" or file.root == root:
             continue
+        source = f"saved:{name}:{file.blob}"
+        if existing := _existing([source], frappe.session.user).get(source):
+            saved.append(existing)
+            continue
         taken_on = frappe.db.get_value("Photo Metadata", name, "taken_on") or frappe.utils.now_datetime()
-        with drive.local_copy(name, system=True) as source, tempfile.TemporaryDirectory() as folder:
+        with drive.local_copy(name, system=True) as original, tempfile.TemporaryDirectory() as folder:
             copy = Path(folder) / (Path(file.title.replace("\\", "/")).name.strip(". ") or "photo")
-            shutil.copyfile(source, copy)
-            saved.append(add_file(copy, frappe.session.user, taken_on))
+            shutil.copyfile(original, copy)
+            stored = add_file(copy, frappe.session.user, taken_on)
+        frappe.db.set_value("Photo Metadata", stored, "source", source, update_modified=False)
+        saved.append(stored)
     return saved
 
 

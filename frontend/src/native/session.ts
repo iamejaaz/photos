@@ -87,8 +87,9 @@ export const freshToken = async () => {
   return accessToken()
 }
 
-export const onUnauthorized = async () => {
+export const onUnauthorized = async (used: string) => {
   if (!current) return false
+  if (current.tokens.accessToken !== used) return true
   const session = current
   const result = await refreshNow()
   if (session !== current) return false
