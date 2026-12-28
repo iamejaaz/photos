@@ -3,6 +3,7 @@ import { hydrate } from '../vault/media'
 import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
+import { keepRows } from '../data/kept'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
@@ -72,6 +73,7 @@ export interface MonthCount {
   count: number
 }
 const PHOTOS = 'photos.api.photos'
+const CHUNK = 12
 export const isVideo = (photo: Photo) => photo.mime_type?.startsWith('video/')
 const personal = new Set([
   'timeline',
@@ -121,7 +123,12 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
   }
 }
 
-export async function fetchPage(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Page> {
+export async function fetchPage(
+  method: string,
+  params: Record<string, unknown>,
+  signal?: AbortSignal,
+  show?: (rows: Photo[]) => void,
+): Promise<Page> {
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
@@ -155,10 +162,20 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+    if (include && method === 'timeline' && !args.start && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
+      keepRows(page.rows)
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
     if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
-    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted))
-      await hydrate(page.rows, signal, matches)
+    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted)) {
+      let at = 0
+      if (show && !matches)
+        for (; at + CHUNK < page.rows.length; at += CHUNK) {
+          const chunk = page.rows.slice(at, at + CHUNK)
+          await hydrate(chunk, signal)
+          show(chunk)
+        }
+      await hydrate(at ? page.rows.slice(at) : page.rows, signal, matches)
+    }
     if (!matches) return page
     scanned += page.rows.length
     page.rows = page.rows.filter(matches)

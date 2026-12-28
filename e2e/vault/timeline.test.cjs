@@ -10,6 +10,9 @@ function timeline(pages) {
     vue,
     '../utils': utils,
     '../resources/drive': { errorText: String },
+    '../vault/media': { hydrate: async (rows) => rows },
+    '../vault/session': { settled: async () => {}, unlocked: vue.ref(true) },
+    './kept': { keepRows() {}, keptRows: async () => [] },
     '../resources/photos': {
       async fetchPage(_, { start }) {
         offsets.push(start)
@@ -59,6 +62,7 @@ test('a hidden timeline cancels previews and coalesces migration refreshes until
     { rows: [latest, recent], next_start: 2, has_next: false },
   ])
   const first = handle.loadMore()
+  await new Promise(setImmediate)
   handle.pause()
   await handle.loadMore()
   await handle.refresh()

@@ -5,7 +5,8 @@ const load = require('./load-client.cjs')
 
 function fixture(request, read, unlocked = true, enrolled = true) {
   const key = {}
-  const session = { unlocked: vue.ref(unlocked), checkEnrollment: async () => enrolled, currentKey: () => key }
+  const session = { unlocked: vue.ref(unlocked), checkEnrollment: async () => enrolled, currentKey: () => key, settled: async () => {} }
+  const kept = { keepRows() {}, keptRows: async () => [] }
   const media = load('vault/media', {
     vue,
     './session': session,
@@ -29,6 +30,8 @@ function fixture(request, read, unlocked = true, enrolled = true) {
     },
   })
   const photos = load('resources/photos', {
+    vue,
+    '../data/kept': kept,
     '../vault/session': session,
     '../vault/media': media,
     'frappe-ui': { call: (url, params) => request({ params }), frappeRequest: request },
@@ -36,6 +39,9 @@ function fixture(request, read, unlocked = true, enrolled = true) {
   const { createFeed } = load('data/feed', {
     vue,
     '../resources/photos': photos,
+    '../vault/media': media,
+    '../vault/session': session,
+    './kept': kept,
     '../utils': load('utils', { dayjs: { default: require('dayjs') } }),
     '../resources/drive': { errorText: String },
   })

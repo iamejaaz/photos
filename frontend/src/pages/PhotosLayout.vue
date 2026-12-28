@@ -173,7 +173,7 @@ import {
 import { activeFeed } from '../data/feed'
 import { lightbox } from '../data/viewer'
 import { openSettings, loadSettings, shortcutsHelp } from '../data/dialogs'
-import { albums, loadAlbums, sharedAlbums } from '../data/albums'
+import { albums, loadAlbumsFirst, sharedAlbums } from '../data/albums'
 import { notifyUploaded, uploadPhotos, uploadToAlbum } from '../data/uploads'
 import { updateMovie } from '../data/movies'
 
@@ -263,7 +263,7 @@ if (loggedIn.value) {
   subscribe('photos-movie-failed', (data: { id: string; title: string }) =>
     updateMovie(data.id, { ...data, state: 'failed' }),
   )
-  loadAlbums()
+  void loadAlbumsFirst().catch(() => {})
   loadSettings()
   if (!publicLink.value) {
     googleConnected()

@@ -1,5 +1,5 @@
 import { privateCall } from './transport'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import { photosBackup } from '../native/backup'
@@ -25,6 +25,17 @@ export async function checkEnrollment() {
 export const visible = ref(false)
 export const unlocked = ref(false)
 export const settling = ref(false)
+export const settled = () =>
+  new Promise<void>((resolve) => {
+    if (!settling.value) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      stop()
+      resolve()
+    }
+    const timer = setTimeout(done, 1500)
+    const stop = watch(settling, (value) => value || done())
+  })
 export const backupFailed = ref(false)
 let active: { user: string; site: string; key: VaultKey; envelope: string } | null = null
 let waiting: ((ok: boolean) => void)[] = []

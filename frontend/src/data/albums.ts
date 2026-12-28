@@ -1,5 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { unlocked } from '../vault/session'
+import { settled, unlocked } from '../vault/session'
 import { toast } from 'frappe-ui'
 import {
   type Album,
@@ -29,6 +29,7 @@ export async function loadAlbums() {
     throw error
   }
 }
+export const loadAlbumsFirst = () => settled().then(() => unlocked.value || loadAlbums())
 let finishing = false
 export async function finishInvites() {
   if (finishing || !unlocked.value) return 0

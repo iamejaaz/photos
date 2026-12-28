@@ -1,5 +1,8 @@
 import { reactive, shallowRef } from "vue";
 import { type Photo, fetchPage } from "../resources/photos";
+import { hydrate } from "../vault/media";
+import { settled, unlocked } from "../vault/session";
+import { keepRows, keptRows } from "./kept";
 import { captureOrder } from "../utils";
 import { errorText } from "../resources/drive";
 
@@ -95,9 +98,37 @@ export function createFeed(
     else feed.rows = rows;
   }
 
+  async function showKept(started: number) {
+    const rows = await keptRows();
+    if (!rows.length || started !== generation) return false;
+    await hydrate(rows, controller.signal);
+    if (started !== generation) return false;
+    setRows(rows);
+    feed.loaded = true;
+    return true;
+  }
+
   async function fetchMore(limit: number | undefined, started: number) {
     feed.loading = true;
+    const own = method === "timeline" && !Object.keys(feed.params).length;
     try {
+      if (own && !feed.nextStart) {
+        const ready = unlocked.value;
+        await settled();
+        if (started !== generation || ready !== unlocked.value) return;
+      }
+      const kept =
+        own &&
+        !feed.nextStart &&
+        !feed.rows.length &&
+        (await showKept(started).catch(() => false));
+      if (started !== generation) return;
+      const show = (rows: Photo[]) => {
+        if (started !== generation || kept) return;
+        const known = new Set(feed.rows.map((row) => row.name));
+        setRows(rows.filter((row) => !known.has(row.name)), true);
+        feed.loaded = true;
+      };
       const page = await fetchPage(
         feed.method,
         {
@@ -105,12 +136,16 @@ export function createFeed(
           start: feed.nextStart,
           ...(limit ? { limit } : {}),
         },
-        controller.signal
+        controller.signal,
+        show
       );
       if (started !== generation) return;
-      const known = new Set(feed.rows.map((row) => row.name));
       if (!feed.nextStart) feed.total = page.total;
-      setRows(page.rows.filter((row) => !known.has(row.name)), true);
+      if (kept) setRows(page.rows);
+      else {
+        const known = new Set(feed.rows.map((row) => row.name));
+        setRows(page.rows.filter((row) => !known.has(row.name)), true);
+      }
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
@@ -180,6 +215,7 @@ export function createFeed(
   function remove(names: string[]) {
     const gone = new Set(names);
     feed.rows = feed.rows.filter((row) => !gone.has(row.name));
+    if (method === "timeline") keepRows([]);
   }
 
   return { feed, loadMore, retryMore, reload, refresh, remove, cancel, pause, resume };
