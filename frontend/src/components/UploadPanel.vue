@@ -1,6 +1,7 @@
 <template>
   <div
     v-if="upload.open && upload.items.length"
+    ref="panel"
     class="fixed right-4 z-30 w-[calc(100%-2rem)] overflow-hidden rounded-7 border bg-surface-base shadow-xl sm:right-14 sm:w-80"
     :style="{ bottom: 'calc(var(--photos-bottom-bar, 0px) + 1rem)' }"
     role="status"
@@ -60,6 +61,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import { Button, LoadingIndicator } from 'frappe-ui'
 import LucideChevronDown from '~icons/lucide/chevron-down'
 import LucideCircleAlert from '~icons/lucide/circle-alert'
@@ -72,6 +74,11 @@ import LucideX from '~icons/lucide/x'
 import { type UploadStatus, cancelUpload, retryUploads, upload } from '../data/uploads'
 
 const expanded = ref(false)
+const panel = ref<HTMLElement>()
+const { height } = useElementSize(panel, undefined, { box: 'border-box' })
+watch([panel, height], () =>
+  document.documentElement.style.setProperty('--photos-upload-panel', `${panel.value ? height.value + 8 : 0}px`),
+)
 const NOTES: Partial<Record<UploadStatus, string>> = {
   failed: __('Could not upload'),
   skipped: __('Already in Photos'),
