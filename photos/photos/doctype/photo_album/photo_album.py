@@ -29,6 +29,7 @@ class PhotoAlbum(Document):
             drive.rename(self.node, drive.free_title(parent, self.title, exclude=self.node))
         except drive.DriveError:
             frappe.clear_last_message()
+            frappe.log_error(f"Photos could not rename the folder of album {self.name}")
 
     def on_trash(self):
         if self.node and frappe.db.exists(drive.NODE, self.node):
