@@ -126,7 +126,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         }
       }
       try {
-        if (!entry.meta) {
+        if (!entry.meta || (!album && row.own && !entry.details && entry.meta.ownerInfo)) {
           const target = entry
           const read = async (packet: ArrayBuffer, header: string | null, kept?: { wrap?: FileWrap; owner?: Uint8Array }) => {
             if (!album && header) target.wrap = kept?.wrap ?? (await libraryWrap(key, row.name, header))
