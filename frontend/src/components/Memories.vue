@@ -1,6 +1,7 @@
 <template>
-  <div v-if="memories.length" class="px-3 pt-4 sm:px-5">
+  <div v-if="memories.length || expected" class="px-3 pt-4 sm:px-5">
     <div class="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div v-if="!memories.length" class="h-64 w-44 shrink-0 rounded-3xl bg-surface-gray-2 sm:h-52 sm:w-40 sm:rounded-7" />
       <button
         v-for="memory in memories"
         :key="memory.year"
@@ -40,8 +41,9 @@ import { itemCount } from '../utils'
 
 const KEY = `photos-memories:${getSessionUser() ?? ''}`
 const today = () => new Date().toDateString()
-const saved = readJSON(KEY) as { day: string; memories: Memory[] } | null
+const saved = readJSON(KEY) as { day: string; memories: Memory[]; shown?: boolean } | null
 const memories = ref<Memory[]>(saved?.day === today() ? saved.memories : [])
+const expected = ref(Boolean(saved?.day === today() && saved.shown))
 let request = 0
 watch(
   [() => memoriesVersion.value, unlocked],
@@ -50,11 +52,18 @@ watch(
     const ready = unlocked.value
     await settled()
     if (current !== request || ready !== unlocked.value) return
-    const data = await getMemories()
-    await hydrate(data.flatMap((memory) => memory.photos))
+    let data: Memory[]
+    try {
+      data = await getMemories()
+      await hydrate(data.flatMap((memory) => memory.photos))
+    } catch {
+      if (current === request) expected.value = false
+      return
+    }
     if (current !== request) return
     memories.value = data
-    writeJSON(KEY, { day: today(), memories: data.filter((memory) => !memory.photos.some((photo) => photo.encrypted)) })
+    expected.value = false
+    writeJSON(KEY, { day: today(), shown: data.length > 0, memories: data.filter((memory) => !memory.photos.some((photo) => photo.encrypted)) })
     warmUp(data)
   },
   { immediate: true },
