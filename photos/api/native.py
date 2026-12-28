@@ -216,7 +216,7 @@ def boot():
         "sitename": frappe.local.site,
         "photos_version": photos.__version__.split(".")[0],
         "socketio_port": frappe.conf.get("socketio_port") or 9000,
-        "csrf_token": frappe.sessions.get_csrf_token(),
+        "csrf_token": "",
         "backup_linked": bool(token and active_tokens(user.name)[token_family(token)] > 1),
     }
 
