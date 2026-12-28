@@ -28,10 +28,10 @@
         <router-link
           v-for="person in shownPeople"
           :key="person.name"
-          :to="{ name: 'photos-person', params: { person: person.name } }"
+          :to="personLink(person)"
           class="flex w-16 shrink-0 flex-col items-center gap-1.5"
         >
-          <FaceAvatar :face="person.cover_face" class="size-16" />
+          <FaceAvatar :face="person.cover_face" :thumb="person.cover_thumb" class="size-16" />
           <span class="w-full truncate text-center text-sm text-ink-gray-7">{{ person.person_name }}</span>
         </router-link>
       </div>
@@ -96,7 +96,7 @@ import { Button, LoadingIndicator } from 'frappe-ui'
 import LucideHistory from '~icons/lucide/history'
 import LucideMapPin from '~icons/lucide/map-pin'
 
-import { type Person, getPeople } from '../resources/people'
+import { type Person, getPeople, personLink } from '../resources/people'
 import { getExplore } from '../resources/photos'
 import { clearRecentSearches, recentSearches } from '../data/search'
 import { enrolled } from '../vault/session'
