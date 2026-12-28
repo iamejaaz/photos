@@ -133,12 +133,20 @@ export async function fetchPage(
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
   if (include && target === PHOTOS + '.timeline' && (args.place || args.camera || args.thing || args.person)) {
-    const local = await localGroups()
-    const group =
-      local?.people.find((row) => row.person === args.person) ??
-      local?.places.find((row) => row.place === args.place) ??
-      local?.things.find((row) => row.thing === args.thing) ??
-      local?.cameras.find((row) => row.camera === args.camera)
+    const find = async () => {
+      const local = await localGroups()
+      return (
+        local?.people.find((row) => row.person === args.person) ??
+        local?.places.find((row) => row.place === args.place) ??
+        local?.things.find((row) => row.thing === args.thing) ??
+        local?.cameras.find((row) => row.camera === args.camera)
+      )
+    }
+    let group = await find()
+    if (!group && args.person && refreshing) {
+      await refreshing
+      group = await find()
+    }
     if (group) args.files = group.files
     else if (args.person) return { rows: [], has_next: false, next_start: 0 } as unknown as Page
     delete args.person
@@ -274,17 +282,25 @@ async function readGroups(before?: Promise<Groups>): Promise<Groups> {
   const { readIndex, saveIndex } = await import('../vault/albums')
   const { currentKey } = await import('../vault/session')
   const master = currentKey()
+  const from = index
   const answer = await privateCall<IndexRow[] | { digest: string; rows: IndexRow[] | null }>(
     'photos.api.vault.index', { edits: 1, known: (before && index?.digest) ?? '' },
   )
   const { digest, rows } = Array.isArray(answer) ? { digest: '', rows: answer } : answer
-  if (!rows) return before!
+  if (!rows) {
+    const { previewOf } = await import('../vault/media')
+    const last = await before!
+    const complete = [last.places, last.things, last.cameras, last.people].flat().every((group) => previewOf(group.cover))
+    return complete ? last : buildGroups(await readIndex(master, index!.rows, index!.read))
+  }
   const read = index?.read ?? {}
   const entries = await readIndex(master, rows, read)
   const names = new Set(rows.map(([name]) => name))
   for (const name of Object.keys(read)) if (!names.has(name)) delete read[name]
-  index = { digest, rows, read }
-  void saveIndex(master, index).catch(() => {})
+  if (index === from) {
+    index = { digest, rows, read }
+    void saveIndex(master, index).catch(() => {})
+  }
   return buildGroups(entries)
 }
 
@@ -302,19 +318,18 @@ async function openGroups(): Promise<Groups> {
   return buildGroups(await readIndex(master, saved.rows, saved.read))
 }
 
-let refreshing = false
+let refreshing: Promise<void> | undefined
 function refreshGroups() {
   const current = groups
   if (refreshing || !current) return
-  refreshing = true
-  void (async () => {
+  refreshing = (async () => {
     const before = await current.result
     if (Date.now() - current.at <= 5000) return
     const result = await readGroups(current.result)
     if (groups !== current) return
     groups = { at: Date.now(), result: Promise.resolve(result) }
     if (result !== before) localVersion.value++
-  })().catch(() => {}).finally(() => (refreshing = false))
+  })().catch(() => {}).finally(() => (refreshing = undefined))
 }
 
 const localGroups = () => {
