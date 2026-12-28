@@ -92,6 +92,7 @@ import { Button, Dialog, ErrorMessage, LoadingIndicator, Password, toast } from 
 import { useBackClose } from '../composables/useBackClose'
 import { hasMedia } from '../resources/photos'
 import { openSettings } from '../data/dialogs'
+import { offline } from '../native/offline'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
 import { asked, activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
@@ -390,6 +391,7 @@ async function ready(key: VaultKey, save = false) {
 
 useBackClose(() => true, closeVault)
 onMounted(load)
+watch(offline, (now) => !now && !account.value && !loading.value && load())
 onBeforeUnmount(() => {
   disposed = true
   confirming.value?.(false)
