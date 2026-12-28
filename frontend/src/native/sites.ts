@@ -54,7 +54,7 @@ async function probe(url: string, method: string) {
 
 export const siteStatus = async (url: string): Promise<number | null> => {
   try {
-    const res = await probe(url, 'ping')
+    const res = await probe(url, 'frappe.ping')
     return res.status >= 400 ? res.status : null
   } catch {
     return null
