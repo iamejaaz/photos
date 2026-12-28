@@ -881,6 +881,7 @@ def library_folder():
 def save_to_library(files: list[str] | str, album: str | None = None):
     from photos.api.albums import can_read, can_take
     from photos.utils.library import add_file
+    from photos.utils.takeout import _existing
 
     files = names(files)
     root = drive.personal_root()
@@ -890,14 +891,20 @@ def save_to_library(files: list[str] | str, album: str | None = None):
             frappe.throw("You don't have access to one of these photos.", frappe.PermissionError)
         if not can_take(name, album):
             frappe.throw("Downloads are turned off for this album.", frappe.PermissionError)
-        file = frappe.db.get_value(drive.NODE, name, ["title", "kind", "root"], as_dict=True)
+        file = frappe.db.get_value(drive.NODE, name, ["title", "kind", "root", "blob"], as_dict=True)
         if not file or file.kind != "file" or file.root == root:
             continue
+        source = f"saved:{name}:{file.blob}"
+        if existing := _existing([source], frappe.session.user).get(source):
+            saved.append(existing)
+            continue
         taken_on = frappe.db.get_value("Photo Metadata", name, "taken_on") or frappe.utils.now_datetime()
-        with drive.local_copy(name, system=True) as source, tempfile.TemporaryDirectory() as folder:
+        with drive.local_copy(name, system=True) as original, tempfile.TemporaryDirectory() as folder:
             copy = Path(folder) / (Path(file.title.replace("\\", "/")).name.strip(". ") or "photo")
-            shutil.copyfile(source, copy)
-            saved.append(add_file(copy, frappe.session.user, taken_on))
+            shutil.copyfile(original, copy)
+            stored = add_file(copy, frappe.session.user, taken_on)
+        frappe.db.set_value("Photo Metadata", stored, "source", source, update_modified=False)
+        saved.append(stored)
     return saved
 
 
