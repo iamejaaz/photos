@@ -86,7 +86,11 @@ def _store(content, file_name, album, owner, album_owner=None):
             path = Path(directory) / file_name
             path.write_bytes(content)
             name = store_file(path, owner, folder, album_owner=album_owner)
-        extract(name)
+        frappe.flags.photos_album_upload = True
+        try:
+            extract(name)
+        finally:
+            frappe.flags.photos_album_upload = False
     return name
 
 
