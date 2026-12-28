@@ -117,6 +117,7 @@ onMounted(() => {
   if (!mapEl.value) return
   map = L.map(mapEl.value, {
     zoomControl: true,
+    dragging: !window.matchMedia('(pointer: coarse)').matches,
     attributionControl: true,
     minZoom: 1,
     zoomSnap: ZOOM_SNAP,
