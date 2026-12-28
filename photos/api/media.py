@@ -57,7 +57,10 @@ def _content(entity_name, album, download, display, motion):
         if not clip.exists():
             frappe.throw("Not found", frappe.DoesNotExistError)
         if view_only:
-            clip = formats.shared_video(clip, file.name, ".motion.shared.mp4")
+            clip = formats.derived_path(file.name, ".motion.shared.mp4")
+            if not clip.exists():
+                formats.enqueue_shared_video(file.name, motion=True)
+                frappe.throw("This video is still being prepared. Try again in a minute.", frappe.DoesNotExistError)
         return _send(clip, "video/mp4")
     if int(download or 0):
         if not can_take(entity_name, album):
