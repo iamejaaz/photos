@@ -165,7 +165,7 @@ export async function fetchPage(
     args.limit = Math.min(Number(args.limit) || 120, 120)
   }
   if (include) args.encrypted = 1
-  const year = local && Number(query.match(/\b(?:19|20)\d\d\b/)?.[0])
+  const year = local && Number(query.split(/\s+/).find((token) => /^(19|20)\d\d$/.test(token)))
   if (year && !args.start) args.start = await countAfter(year).catch(() => 0)
   let scanned = 0
   for (;;) {
