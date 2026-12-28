@@ -146,8 +146,8 @@ onBeforeUnmount(() => {
   scanRequest++
   handle.cancel()
 })
-watch(params, (value) => {
-  handle.feed.params = value
+watch(() => JSON.stringify(params.value), () => {
+  handle.feed.params = params.value
   if (hasQuery.value) handle.reload()
   else handle.cancel()
 })
