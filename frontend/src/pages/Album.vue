@@ -373,8 +373,10 @@ const foundLabel = computed(() => {
 
 const titleEl = ref<HTMLElement>()
 const { width: titleWidth } = useElementSize(titleEl)
-const titleClipped = computed(
-  () => Boolean(album.value?.title && titleWidth.value) && titleEl.value!.scrollWidth > titleEl.value!.clientWidth,
+const titleClipped = computed<boolean>((before) =>
+  album.value?.title && titleWidth.value && titleEl.value
+    ? titleEl.value.scrollWidth > titleEl.value.clientWidth
+    : Boolean(before),
 )
 const albumSpan = computed(() => {
   if (!album.value?.count) return ''
