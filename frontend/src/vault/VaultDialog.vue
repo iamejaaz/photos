@@ -371,6 +371,8 @@ async function ready(key: VaultKey, save = false) {
     }
   }
   if (!current()) return key.fill(0)
+  await import('./albums').then(({ useSharing }) => useSharing(key, account.value?.sharing)).catch(() => {})
+  if (!current()) return key.fill(0)
   activate(key, account.value!.user, account.value!.envelope!)
   if (native) await provisionBackup()
   if (!disposed && unlocked.value) {

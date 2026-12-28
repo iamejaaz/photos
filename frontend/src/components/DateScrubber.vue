@@ -94,6 +94,7 @@ import { timelineMonths } from '../utils'
 import { gridNav } from '../data/feed'
 import { onUploaded } from '../data/uploads'
 import { subscribe } from '../realtime'
+import { settled, unlocked } from '../vault/session'
 
 interface Mark extends MonthCount {
   top: number
@@ -111,7 +112,7 @@ const hover = ref<Mark | null>(null)
 const current = computed(() => gridNav.month)
 if (!props.localRows) {
   const loadMonths = () => getMonths().then((data) => (serverMonths.value = data))
-  loadMonths()
+  void settled().then(() => unlocked.value || loadMonths())
   const loadSoon = useDebounceFn(loadMonths, 1000, { maxWait: 5000 })
   onBeforeUnmount(onUploaded(loadSoon))
   onBeforeUnmount(subscribe('photos-metadata-ready', loadSoon))

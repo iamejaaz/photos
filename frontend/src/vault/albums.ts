@@ -1,7 +1,9 @@
+import { reactive } from 'vue'
 import { siteOrigin } from '../native/site'
 import { base64, decode, decryptPreview, keyNumber, open, requireKey, seal, sodium, type VaultKey } from './crypto'
 import { albumOwner, checkAlbumOwner, checkContact, keepAlbumOwner, keepEpoch, keepRotation } from './contacts'
-import { currentKey } from './session'
+import { savePacket, savedPacket, savedValue, saveValue } from './packets'
+import { currentKey, unlocked } from './session'
 import { privateCall, privateFetch } from './transport'
 
 type Packets = Record<string, string>
@@ -42,6 +44,17 @@ export async function registerSharing(master: VaultKey) {
     }
   } finally {
     pair.privateKey.fill(0)
+  }
+}
+
+export async function useSharing(master: VaultKey, sharing?: Identity | null) {
+  if (!sharing) return
+  const s = await sodium()
+  const secret = open(s, requireKey(master), decode(sharing.private_key, 72), 'identity:' + sharing.public_key)
+  try {
+    if (s.memcmp(s.crypto_scalarmult_base(secret), decode(sharing.public_key, 32))) identities.set(master, sharing)
+  } finally {
+    secret.fill(0)
   }
 }
 
@@ -169,31 +182,62 @@ export async function indexUpload(master: VaultKey, node: string, file: File) {
   await privateCall('photos.api.vault.set_index', { node, packet })
 }
 
-export async function readIndex(master: VaultKey, rows: [string, string, string | null, string | null, string | null][]) {
+export type IndexRow = [string, string, string | null, string | null, string | null, string?]
+export type SavedIndex = { digest: string; rows: IndexRow[]; read: Record<string, [string, IndexEntry]> }
+
+export async function savedIndex(master: VaultKey): Promise<SavedIndex | undefined> {
+  const packet = await savedValue('index')
+  if (!packet) return
+  try {
+    return JSON.parse(new TextDecoder().decode(open(await sodium(), master, packet, 'index')))
+  } catch {
+    return
+  }
+}
+
+export async function saveIndex(master: VaultKey, index: SavedIndex) {
+  const s = await sodium()
+  if (currentKey() === master) saveValue('index', seal(s, master, new TextEncoder().encode(JSON.stringify(index)), 'index'))
+}
+
+export async function readIndex(master: VaultKey, rows: IndexRow[], read: SavedIndex['read'] = {}) {
   const { readEdits, shown } = await import('./edits')
   const s = await sodium()
   const keys = new Map<string, Uint8Array>()
-  const entries: (IndexEntry & { name: string; title: string })[] = []
+  const entries: (IndexEntry & { name: string; title: string; modified?: string })[] = []
+  let pair: Awaited<ReturnType<typeof identity>> | undefined
+  let rested = performance.now()
   try {
-    for (const [name, title, header, packet, edits] of rows) {
+    for (const [name, title, header, packet, edits, modified] of rows) {
       const entry: IndexEntry = {}
-      if (packet) {
+      if (packet && read[name]?.[0] === packet.slice(0, 32)) Object.assign(entry, read[name][1])
+      else if (packet) {
+        if (performance.now() - rested > 12) {
+          await new Promise((resolve) => setTimeout(resolve))
+          if (currentKey() !== master) throw new Error()
+          rested = performance.now()
+        }
         const sealed = header?.split('.')[0]
-        if (sealed && !keys.has(sealed)) keys.set(sealed, await unseal(master, sealed))
+        if (sealed && !keys.has(sealed)) {
+          pair ??= await identity(master)
+          keys.set(sealed, s.crypto_box_seal_open(decode(sealed, 80), pair.publicKey, pair.privateKey))
+        }
         const key = sealed ? keys.get(sealed)! : master
         const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
         Object.assign(entry, JSON.parse(new TextDecoder().decode(raw)))
         raw.fill(0)
+        read[name] = [packet.slice(0, 32), { ...entry }]
       }
       if (edits) {
         const { latitude, longitude, place } = shown(await readEdits(name, edits).catch(() => ({})))
         if (latitude !== undefined) Object.assign(entry, { latitude, longitude, place: place ?? undefined })
       }
-      entries.push({ ...entry, name, title })
+      entries.push({ ...entry, name, title, modified })
     }
     if (currentKey() !== master) throw new Error()
     return entries
   } finally {
+    pair?.privateKey.fill(0)
     for (const key of keys.values()) key.fill(0)
   }
 }
@@ -358,16 +402,23 @@ async function readCover(access: OpenAlbum, row: AlbumRow) {
   const id = [row.name, access.epoch, row.cover, row.cover_key].join(':')
   if (!covers.has(id)) {
     const path = '/api/method/photos.api.album_keys.content?kind=preview&album=' + encodeURIComponent(row.name) + '&node='
-    const response = await privateFetch(path + encodeURIComponent(row.cover))
-    if (!response.ok) return
+    const place = 'cover:' + row.name
+    let packet = (await savedPacket(row.cover, id, place))?.packet
+    if (!packet) {
+      const response = await privateFetch(path + encodeURIComponent(row.cover))
+      if (!response.ok) return
+      packet = await response.arrayBuffer()
+      savePacket(row.cover, { stamp: id, packet, keys: null }, place)
+    }
     const wrap = { packet: row.cover_key, context: albumContext(access.epoch, row.cover) }
-    const { thumb } = await decryptPreview(access.key, row.cover_title, await response.arrayBuffer(), wrap)
+    const { thumb } = await decryptPreview(access.key, row.cover_title, packet, wrap)
     covers.set(id, 'data:image/jpeg;base64,' + thumb)
   }
   return covers.get(id)
 }
 
 export async function readTitles<T extends AlbumRow>(rows: T[]) {
+  const waiting: (() => Promise<void>)[] = []
   await Promise.all(rows.map(async (row) => {
     if (!row.encrypted || !row.key_title || !row.key_epoch) return
     let access: OpenAlbum | undefined
@@ -377,14 +428,28 @@ export async function readTitles<T extends AlbumRow>(rows: T[]) {
         epoch: row.key_epoch, public: false, owner: !row.key_packet, packet: row.key_packet || null,
       })
       const title = await readTitle(access, row.key_title)
-      const cover = await readCover(access, row).catch(() => undefined)
-      if (master === currentKey()) Object.assign(row, { title, cover_thumb: cover })
+      if (master !== currentKey()) return
+      row.title = title
+      const own = access
+      access = undefined
+      waiting.push(async () => {
+        try {
+          const cover_thumb = unlocked.value && (await readCover(own, row).catch(() => undefined))
+          if (cover_thumb && unlocked.value) Object.assign(reactive(row), { cover_thumb })
+        } finally {
+          own.key.fill(0)
+        }
+      })
     } catch {
       row.title = __('Locked album')
     } finally {
       access?.key.fill(0)
     }
   }))
+  const next = async () => {
+    for (let job = waiting.shift(); job; job = waiting.shift()) await job()
+  }
+  for (let at = 0; at < 6; at++) void next()
   return rows
 }
 

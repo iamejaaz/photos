@@ -1,5 +1,8 @@
 import { reactive, shallowRef } from "vue";
 import { type Photo, fetchPage } from "../resources/photos";
+import { hydrate } from "../vault/media";
+import { settled, unlocked } from "../vault/session";
+import { keptRows } from "./kept";
 import { captureOrder } from "../utils";
 import { errorText } from "../resources/drive";
 
@@ -51,6 +54,7 @@ export function createFeed(
   let paused = false;
   let needsRefresh = false;
   let refreshing = false;
+  let provisional = false;
 
   function pause() {
     paused = true;
@@ -65,7 +69,7 @@ export function createFeed(
       needsRefresh = false;
       return refresh();
     }
-    if (!feed.loaded) return loadMore();
+    if (!feed.loaded || (!feed.nextStart && feed.hasNext)) return loadMore();
   }
 
   function loadMore(limit?: number) {
@@ -95,9 +99,34 @@ export function createFeed(
     else feed.rows = rows;
   }
 
+  async function showKept(started: number) {
+    const rows = await keptRows();
+    if (!rows.length || started !== generation) return;
+    await hydrate(rows, controller.signal);
+    if (started !== generation) return;
+    setRows(rows);
+    provisional = true;
+    feed.loaded = true;
+  }
+
   async function fetchMore(limit: number | undefined, started: number) {
     feed.loading = true;
+    const own = method === "timeline" && !Object.keys(feed.params).length;
     try {
+      if (own && !feed.nextStart) {
+        const ready = unlocked.value;
+        await settled();
+        if (started !== generation || ready !== unlocked.value) return;
+      }
+      if (own && !feed.nextStart && !feed.rows.length)
+        await showKept(started).catch(() => {});
+      if (started !== generation) return;
+      const show = (rows: Photo[]) => {
+        if (started !== generation || provisional) return;
+        const known = new Set(feed.rows.map((row) => row.name));
+        setRows(rows.filter((row) => !known.has(row.name)), true);
+        feed.loaded = true;
+      };
       const page = await fetchPage(
         feed.method,
         {
@@ -105,12 +134,18 @@ export function createFeed(
           start: feed.nextStart,
           ...(limit ? { limit } : {}),
         },
-        controller.signal
+        controller.signal,
+        show
       );
       if (started !== generation) return;
-      const known = new Set(feed.rows.map((row) => row.name));
       if (!feed.nextStart) feed.total = page.total;
-      setRows(page.rows.filter((row) => !known.has(row.name)), true);
+      if (provisional) {
+        setRows(page.rows);
+        provisional = false;
+      } else {
+        const known = new Set(feed.rows.map((row) => row.name));
+        setRows(page.rows.filter((row) => !known.has(row.name)), true);
+      }
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
@@ -129,6 +164,7 @@ export function createFeed(
 
   async function reload() {
     cancel();
+    provisional = false;
     feed.rows = [];
     feed.nextStart = 0;
     feed.hasNext = true;
@@ -157,6 +193,7 @@ export function createFeed(
       );
       if (started !== generation) return;
       setRows(page.rows);
+      provisional = false;
       feed.total = page.total;
       feed.nextStart = page.next_start;
       feed.hasNext = page.has_next;

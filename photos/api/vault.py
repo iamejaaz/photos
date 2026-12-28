@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import mimetypes
 import re
@@ -158,21 +159,26 @@ def attach_edits(rows):
 
 
 @frappe.whitelist(methods=["POST"])
-def index(edits: int = 0):
+def index(edits: int = 0, known: str | None = None):
     node, meta, hidden = (frappe.qb.DocType(doctype) for doctype in (drive.NODE, "Photo Metadata", "Photo Hidden"))
     wanted = meta.owner_index.notnull()
     if frappe.utils.cint(edits):
         wanted = wanted | meta.owner_edits.notnull()
-    return (
+    query = (
         _files()
         .join(meta)
         .on(meta.file == node.name)
         .where(wanted)
         .where(node.name.notin(frappe.qb.from_(hidden).select(hidden.file).where(hidden.user == _user())))
         .orderby(node.content_modified, order=Order.desc)
+        .orderby(node.name)
         .select(node.name, node.title, meta.library_keys, meta.owner_index, meta.owner_edits)
-        .run()
     )
+    if known is None:
+        return query.run()
+    rows = query.select(fn.Coalesce(node.content_modified, node.modified)).run()
+    digest = hashlib.sha256(frappe.as_json(rows, indent=None).encode()).hexdigest()
+    return {"digest": digest, "rows": None if known == digest else rows}
 
 
 @frappe.whitelist(methods=["POST"])

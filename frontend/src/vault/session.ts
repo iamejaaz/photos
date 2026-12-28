@@ -1,6 +1,7 @@
 import { privateCall } from './transport'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getSessionUser } from '@/boot/session'
+import { offline } from '../native/offline'
 import { siteOrigin } from '../native/site'
 import { photosBackup } from '../native/backup'
 import { base64, type VaultKey } from './crypto'
@@ -11,6 +12,8 @@ export const enrolled = computed(() => {
   const state = enrollment.value
   return state && state.site === siteOrigin() && state.user === getSessionUser() ? state.enabled : null
 })
+
+export const mayBeLocked = computed(() => enrolled.value ?? Boolean(offline.value))
 
 export async function checkEnrollment() {
   try {
@@ -25,6 +28,17 @@ export async function checkEnrollment() {
 export const visible = ref(false)
 export const unlocked = ref(false)
 export const settling = ref(false)
+export const settled = () =>
+  new Promise<void>((resolve) => {
+    if (!settling.value) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      stop()
+      resolve()
+    }
+    const timer = setTimeout(done, 5000)
+    const stop = watch(settling, (value) => value || done())
+  })
 export const backupFailed = ref(false)
 let active: { user: string; site: string; key: VaultKey; envelope: string } | null = null
 let waiting: ((ok: boolean) => void)[] = []
@@ -32,9 +46,20 @@ let waiting: ((ok: boolean) => void)[] = []
 export const vaultCall = <T>(method: string, data?: object) =>
   privateCall<T>('photos.api.vault.' + method, data)
 
+type Status = { user: string; envelope: string | null; passkeys?: string[]; password?: boolean; recovery_saved?: boolean; second_way?: boolean; sharing?: { public_key: string; private_key: string } | null }
+let early: Promise<Status | null> | null = null
+
+export function prepareStatus() {
+  const request = vaultCall<Status>('status').catch(() => null)
+  early = request
+  setTimeout(() => early === request && (early = null), 10000)
+}
+
 export async function vaultStatus() {
   const site = siteOrigin()
-  const account = await vaultCall<{ user: string; envelope: string | null; passkeys?: string[]; password?: boolean; recovery_saved?: boolean; second_way?: boolean; sharing?: { public_key: string; private_key: string } | null }>('status')
+  const prepared = early
+  early = null
+  const account = ((await prepared) ?? (await vaultCall<Status>('status')))
   if (!account?.user || account.user !== getSessionUser() || site !== siteOrigin() ||
       (account.envelope !== null && !account.envelope)) throw new Error(__('Invalid encryption status'))
   // Never downgrade an enrolled session based on a stale response.

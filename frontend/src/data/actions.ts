@@ -1,7 +1,8 @@
 import { reactive, watch } from 'vue'
 import { call, toast } from 'frappe-ui'
 import { readString, writeString } from '@/utils/localStorage'
-import { type Photo, setArchived } from '../resources/photos'
+import { type Photo, dropFromGroups, setArchived } from '../resources/photos'
+import { keepRows } from './kept'
 import { deleteForever, restoreNodes, setFavourite, trashNodes } from '../resources/drive'
 import { hydrate, originalFile, saveOriginal } from '../vault/media'
 import { unlocked } from '../vault/session'
@@ -45,6 +46,8 @@ export async function toggleFavourite(photos: Photo[], value?: boolean, announce
   })
 }
 function dropFromFeed(names: string[]) {
+  keepRows([])
+  void dropFromGroups(names).catch(() => {})
   activeFeed.value?.remove(names)
   names.forEach((name) => selection.delete(name))
 }

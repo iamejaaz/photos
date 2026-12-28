@@ -12,6 +12,7 @@ import { setActiveSite } from './site'
 import { getSocket, startSocket } from './socket'
 import { applyRememberedTheme } from './theme'
 import SitePicker from './SitePicker.vue'
+import { prepareStatus } from '../vault/session'
 import { type Site, isAddingSite, reloadApp, rememberAccount, savedSite, siteProblem, siteStatus } from './sites'
 
 type Boot = {
@@ -25,6 +26,7 @@ type Boot = {
   backup_linked?: boolean
 }
 
+const BOOT_URL = '/api/method/photos.api.native.boot'
 const cookieJar = new Map<string, string>()
 if (!/^https?:$/.test(location.protocol)) {
   Object.defineProperty(document, 'cookie', {
@@ -54,12 +56,7 @@ export async function startNative(): Promise<boolean> {
   const site = await savedSite()
   if (!site) return showPicker()
   if (isAddingSite()) return showPicker(null, undefined, true)
-  const state = await startSession(site)
-  if (state !== 'ok') {
-    if (state === 'rejected') await Promise.all([tokenStore.remove(site.url), stopSiteBackup(site.url)])
-    return showPicker(site, state === 'rejected' ? __('Please sign in again.') : undefined)
-  }
-  setActiveSite(site.url, accessToken)
+  const kept = await savedBoot<Boot>(site.url)
   setTokenRefreshedHandler((token) => {
     getSocket()?.setToken(token)
     setMediaSession(token)
@@ -71,21 +68,27 @@ export async function startNative(): Promise<boolean> {
     await clearOfflineData()
     reloadApp()
   })
+  const state = await startSession(site, Boolean(kept))
+  if (state !== 'ok') {
+    if (state === 'rejected') await Promise.all([tokenStore.remove(site.url), stopSiteBackup(site.url)])
+    return showPicker(site, state === 'rejected' ? __('Please sign in again.') : undefined)
+  }
+  setActiveSite(site.url, accessToken)
   await setMediaSession(accessToken())
 
-  let boot: Boot
-  let status: number | null = null
-  try {
-    const response = await fetch('/api/method/photos.api.native.boot')
-    status = response.status
-    if (!response.ok) throw new Error(String(response.status))
-    boot = (await response.json()).message
-    saveBoot(site.url, boot)
-  } catch {
-    const saved = (status === null || status >= 500) && (await savedBoot<Boot>(site.url))
-    if (!saved) return showPicker(site, siteProblem(site.url, status ?? (await siteStatus(site.url))))
-    boot = saved
-    offline.value = status === null ? 'network' : 'site'
+  let boot = kept
+  if (!boot) {
+    let status: number | null = null
+    try {
+      const response = await fetch(BOOT_URL)
+      status = response.status
+      if (!response.ok) throw new Error(String(response.status))
+      const fresh: Boot = (await response.json()).message
+      boot = fresh
+      saveBoot(site.url, fresh)
+    } catch {
+      return showPicker(site, siteProblem(site.url, status ?? (await siteStatus(site.url))))
+    }
   }
   setOfflineUser(boot.user)
   setCookie('user_id', boot.user)
@@ -93,6 +96,7 @@ export async function startNative(): Promise<boolean> {
   setCookie('user_image', boot.user_image)
   setCookie('system_user', boot.roles.includes('System Manager') ? 'yes' : 'no')
   window.csrf_token = boot.csrf_token
+  if (kept) prepareStatus()
   rememberAccount({
     ...site,
     user: boot.user,
@@ -107,8 +111,26 @@ export async function startNative(): Promise<boolean> {
   import('./back').then(({ watchBackButton }) => watchBackButton())
   import('./open').then(({ watchOpenLinks }) => watchOpenLinks())
   trimMediaCache()
-  connectBackup(site, boot).catch(() => {})
+  const latest = kept ? refreshBoot(site, kept) : boot
+  void Promise.resolve(latest).then((current) => connectBackup(site, current)).catch(() => {})
   return true
+}
+
+async function refreshBoot(site: Site, kept: Boot) {
+  const response = await fetch(BOOT_URL).catch(() => null)
+  if (!response || response.status >= 500) {
+    offline.value = response ? 'site' : 'network'
+    return { ...kept, backup_linked: undefined }
+  }
+  if (!response.ok) {
+    await clearOfflineData()
+    reloadApp()
+    return kept
+  }
+  const boot: Boot = (await response.json()).message
+  await saveBoot(site.url, boot)
+  if (boot.user !== kept.user) reloadApp()
+  return boot
 }
 
 async function connectBackup(site: Site, { user, backup_linked }: Boot) {

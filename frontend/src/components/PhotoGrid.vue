@@ -222,7 +222,7 @@ import { type Photo, isVideo } from '../resources/photos'
 import { thumbnailUrl } from '../resources/media'
 import SelectCheck from './SelectCheck.vue'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, requestUnlock, settling, unlocked } from '../vault/session'
+import { mayBeLocked, requestUnlock, settling, unlocked } from '../vault/session'
 import { UNREAD, dayGroups } from '../utils'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
@@ -231,7 +231,7 @@ import { changeZoom, zoom } from '../data/prefs'
 import { lightbox, openLightbox } from '../data/viewer'
 import { selection } from '../data/selection'
 
-const locked = computed(() => enrolled.value === true && !unlocked.value && !settling.value)
+const locked = computed(() => mayBeLocked.value && !unlocked.value && !settling.value)
 const props = defineProps<{
   handle: FeedHandle
   emptyTitle: string

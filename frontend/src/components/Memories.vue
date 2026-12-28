@@ -35,7 +35,7 @@ import { type Memory, getMemories, isVideo } from '../resources/photos'
 import { contentUrl, thumbnailUrl } from '../resources/media'
 import { memoriesVersion, playMemories } from '../data/viewer'
 import { hydrate } from '../vault/media'
-import { unlocked } from '../vault/session'
+import { settled, unlocked } from '../vault/session'
 import { itemCount } from '../utils'
 
 const KEY = `photos-memories:${getSessionUser() ?? ''}`
@@ -47,6 +47,9 @@ watch(
   [() => memoriesVersion.value, unlocked],
   async () => {
     const current = ++request
+    const ready = unlocked.value
+    await settled()
+    if (current !== request || ready !== unlocked.value) return
     const data = await getMemories()
     await hydrate(data.flatMap((memory) => memory.photos))
     if (current !== request) return

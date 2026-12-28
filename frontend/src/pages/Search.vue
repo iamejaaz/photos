@@ -84,7 +84,7 @@ import { enrolled } from '../vault/session'
 import { createFeed } from '../data/feed'
 
 import { pickAndUpload } from '../data/uploads'
-import { getMonths, getScanPending } from '../resources/photos'
+import { getMonths, getScanPending, localVersion } from '../resources/photos'
 import { itemCount } from '../utils'
 
 const route = useRoute()
@@ -139,6 +139,7 @@ async function checkPending() {
   if (pending.value < before && hasQuery.value) handle.refresh()
 }
 const poll = useIntervalFn(checkPending, 10000, { immediate: false })
+watch(localVersion, () => filtered.value && handle.refresh())
 watch(pending, (value) => (value ? poll.resume() : poll.pause()))
 checkPending()
 onBeforeUnmount(() => {

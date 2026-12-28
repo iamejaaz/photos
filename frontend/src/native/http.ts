@@ -1,5 +1,5 @@
 import { readThrough } from './offline'
-import { accessToken, onUnauthorized } from './session'
+import { freshToken, onUnauthorized } from './session'
 import { APP_HEADERS, bearer, secureSite, siteOrigin, siteUrl } from './site'
 
 const SITE_PATHS = /^\/(api|files|private|assets)\//
@@ -23,8 +23,8 @@ export const installFetch = () => {
       return original(request ?? target, options)
     }
     for (const [key, value] of Object.entries(APP_HEADERS)) headers.set(key, value)
-    const send = () => {
-      headers.set('Authorization', bearer(accessToken()))
+    const send = async () => {
+      headers.set('Authorization', bearer(await freshToken()))
       return original(request?.clone() ?? target, { ...options, cache: 'no-store' })
     }
     const body = typeof init.body === 'string' ? init.body : ''

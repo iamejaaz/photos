@@ -168,7 +168,7 @@ import LucidePlay from '~icons/lucide/play'
 import { appPageMeta } from '@/platform/page-meta'
 import { pickAndUpload } from '../data/uploads'
 import { type FaceScan, type Person, getPeople, noPeopleText, personLink } from '../resources/people'
-import { type Place, getExplore, getPlaces, getScanPending } from '../resources/photos'
+import { type Place, getExplore, getPlaces, getScanPending, localVersion } from '../resources/photos'
 import { enrolled, settling, unlocked } from '../vault/session'
 import { thumbnailUrl } from '../resources/media'
 import FaceAvatar from '../components/FaceAvatar.vue'
@@ -248,6 +248,7 @@ async function load() {
 }
 load()
 watch(unlocked, (ready) => ready && load())
+watch(localVersion, () => active.value && load())
 
 let fresh = true
 let savedScroll = 0

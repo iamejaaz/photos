@@ -1,6 +1,9 @@
+import { ref, watch } from 'vue'
 import { hydrate } from '../vault/media'
+import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
+import { keepRows } from '../data/kept'
 import { siteOrigin } from '../native/site'
 
 export interface Photo {
@@ -70,6 +73,7 @@ export interface MonthCount {
   count: number
 }
 const PHOTOS = 'photos.api.photos'
+const CHUNK = 12
 export const isVideo = (photo: Photo) => photo.mime_type?.startsWith('video/')
 const personal = new Set([
   'timeline',
@@ -119,17 +123,30 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
   }
 }
 
-export async function fetchPage(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Page> {
+export async function fetchPage(
+  method: string,
+  params: Record<string, unknown>,
+  signal?: AbortSignal,
+  show?: (rows: Photo[]) => void,
+): Promise<Page> {
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
   if (include && target === PHOTOS + '.timeline' && (args.place || args.camera || args.thing || args.person)) {
-    const local = await localGroups()
-    const group =
-      local?.people.find((row) => row.person === args.person) ??
-      local?.places.find((row) => row.place === args.place) ??
-      local?.things.find((row) => row.thing === args.thing) ??
-      local?.cameras.find((row) => row.camera === args.camera)
+    const find = async () => {
+      const local = await localGroups()
+      return (
+        local?.people.find((row) => row.person === args.person) ??
+        local?.places.find((row) => row.place === args.place) ??
+        local?.things.find((row) => row.thing === args.thing) ??
+        local?.cameras.find((row) => row.camera === args.camera)
+      )
+    }
+    let group = await find()
+    if (!group && args.person && refreshing) {
+      await refreshing
+      group = await find()
+    }
     if (group) args.files = group.files
     else if (args.person) return { rows: [], has_next: false, next_start: 0 } as unknown as Page
     delete args.person
@@ -153,10 +170,20 @@ export async function fetchPage(method: string, params: Record<string, unknown>,
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+    if (include && method === 'timeline' && !args.start && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
+      keepRows(page.rows)
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
     if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
-    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted))
-      await hydrate(page.rows, signal, matches)
+    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted)) {
+      let at = 0
+      if (show && !matches)
+        for (; at + CHUNK < page.rows.length; at += CHUNK) {
+          const chunk = page.rows.slice(at, at + CHUNK)
+          await hydrate(chunk, signal)
+          show(chunk)
+        }
+      await hydrate(at ? page.rows.slice(at) : page.rows, signal, matches)
+    }
     if (!matches) return page
     scanned += page.rows.length
     page.rows = page.rows.filter(matches)
@@ -183,7 +210,11 @@ export const getMemories = () => call(`${PHOTOS}.memories`, { encrypted: Number(
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
 type Group = { count: number; cover: string; files: string[] }
 type LocalPerson = Group & { person: string; person_name: string | null; hidden: number; box: number[]; cover_thumb?: string }
-let groups: { at: number; result: ReturnType<typeof readGroups> } | undefined
+type Groups = Awaited<ReturnType<typeof buildGroups>>
+export const localVersion = ref(0)
+let groups: { at: number; result: Promise<Groups> } | undefined
+let index: SavedIndex | undefined
+watch(unlocked, () => (groups = index = undefined), { flush: 'sync' })
 
 function faceCrop(url: string, [x, y, width, height]: number[]) {
   return new Promise<string | undefined>((resolve) => {
@@ -204,20 +235,18 @@ function faceCrop(url: string, [x, y, width, height]: number[]) {
   })
 }
 
-async function readGroups() {
-  const { privateCall } = await import('../vault/transport')
-  const { readIndex } = await import('../vault/albums')
-  const { currentKey } = await import('../vault/session')
+async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
   const { localSource } = await import('../vault/media')
-  const rows = await privateCall<[string, string, string | null, string | null, string | null][]>('photos.api.vault.index', { edits: 1 })
-  const entries = rows.length ? await readIndex(currentKey(), rows) : []
-  const titles = new Map<string, string>()
-  const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: { name: string; title: string }) => {
-    const group = map.get(key) ?? map.set(key, make()).get(key)!
-    if (group.files.includes(entry.name)) return group
+  const covers = new Map<string, { name: string; file_name: string; modified?: string; encrypted: number }>()
+  const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: (typeof entries)[number]) => {
+    let group = map.get(key)
+    if (!group) {
+      map.set(key, (group = make()))
+      covers.set(entry.name, { name: entry.name, file_name: entry.title, modified: entry.modified, encrypted: 1 })
+    }
+    if (group.files[group.files.length - 1] === entry.name) return group
     group.count++
     group.files.push(entry.name)
-    titles.set(group.cover, entry.title)
     return group
   }
   const places = new Map<string, Place & Group>(), things = new Map<string, { thing: string } & Group>()
@@ -238,8 +267,9 @@ async function readGroups() {
       if (person.cover === cover && face.b[2] * face.b[3] > person.box[2] * person.box[3]) person.box = face.b
     }
   }
-  await hydrate([...titles].map(([name, file_name]) => ({ name, file_name, encrypted: 1 })))
-  await Promise.all([...people.values()].map(async (person) => {
+  await hydrate([...covers.values()])
+  const known = [...people.values()].filter((person) => person.person_name || person.count >= 3)
+  await Promise.all(known.map(async (person) => {
     const url = localSource(person.cover, true)
     if (url) person.cover_thumb = await faceCrop(url, person.box)
   }))
@@ -247,22 +277,89 @@ async function readGroups() {
   return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
 }
 
-let refreshing = false
+async function readGroups(before?: Promise<Groups>): Promise<Groups> {
+  const { privateCall } = await import('../vault/transport')
+  const { readIndex, saveIndex } = await import('../vault/albums')
+  const { currentKey } = await import('../vault/session')
+  const master = currentKey()
+  const from = index
+  const answer = await privateCall<IndexRow[] | { digest: string; rows: IndexRow[] | null }>(
+    'photos.api.vault.index', { edits: 1, known: (before && index?.digest) ?? '' },
+  )
+  const { digest, rows } = Array.isArray(answer) ? { digest: '', rows: answer } : answer
+  if (!rows) {
+    const { previewOf } = await import('../vault/media')
+    const last = await before!
+    const complete = [last.places, last.things, last.cameras, last.people].flat().every((group) => previewOf(group.cover))
+    return complete ? last : buildGroups(await readIndex(master, index!.rows, index!.read))
+  }
+  const read = index?.read ?? {}
+  const entries = await readIndex(master, rows, read)
+  const names = new Set(rows.map(([name]) => name))
+  for (const name of Object.keys(read)) if (!names.has(name)) delete read[name]
+  if (index === from) {
+    index = { digest, rows, read }
+    void saveIndex(master, index).catch(() => {})
+  }
+  return buildGroups(entries)
+}
+
+async function openGroups(): Promise<Groups> {
+  const { readIndex, savedIndex } = await import('../vault/albums')
+  const { currentKey } = await import('../vault/session')
+  const master = currentKey()
+  const saved = await savedIndex(master)
+  if (!saved) {
+    const result = await readGroups()
+    if (groups) groups.at = Date.now()
+    return result
+  }
+  index = saved
+  return buildGroups(await readIndex(master, saved.rows, saved.read))
+}
+
+let refreshing: Promise<void> | undefined
+function refreshGroups() {
+  const current = groups
+  if (refreshing || !current) return
+  refreshing = (async () => {
+    const before = await current.result
+    if (Date.now() - current.at <= 5000) return
+    const result = await readGroups(current.result)
+    if (groups !== current) return
+    groups = { at: Date.now(), result: Promise.resolve(result) }
+    if (result !== before) localVersion.value++
+  })().catch(() => {}).finally(() => (refreshing = undefined))
+}
+
 const localGroups = () => {
-  if (!unlocked.value) {
-    groups = undefined
-    return Promise.resolve(undefined)
+  if (!unlocked.value) return Promise.resolve(undefined)
+  if (!groups) {
+    const current = (groups = { at: 0, result: openGroups() })
+    current.result.catch(() => groups === current && (groups = undefined))
   }
-  if (!groups) groups = { at: Date.now(), result: readGroups() }
-  else if (!refreshing && Date.now() - groups.at > 5000) {
-    refreshing = true
-    const result = readGroups()
-    result
-      .then(() => unlocked.value && (groups = { at: Date.now(), result }), () => {})
-      .finally(() => (refreshing = false))
-  }
+  if (Date.now() - groups.at > 5000) refreshGroups()
   return groups.result.catch(() => undefined)
 }
+export async function dropFromGroups(names: string[]) {
+  if (!unlocked.value) return
+  const { readIndex, savedIndex, saveIndex } = await import('../vault/albums')
+  const { currentKey } = await import('../vault/session')
+  const master = currentKey()
+  const saved = index ?? (await savedIndex(master))
+  if (!saved) return
+  const gone = new Set(names)
+  const rows = saved.rows.filter(([name]) => !gone.has(name))
+  if (rows.length === saved.rows.length) return
+  const next = { digest: '', rows, read: saved.read }
+  names.forEach((name) => delete next.read[name])
+  await saveIndex(master, next)
+  if (!groups || currentKey() !== master) return
+  index = next
+  groups = { at: 0, result: readIndex(master, rows, next.read).then(buildGroups) }
+  localVersion.value++
+}
+
 export const warmLocalGroups = () => void localGroups()
 
 export const getLocalPeople = async () => (await localGroups())?.people ?? []
@@ -284,12 +381,13 @@ export interface Folder {
   count: number
   cover: string | null
   encrypted_title?: string | null
+  cover_modified?: string
 }
 export async function getFolders(loadCovers = false) {
   const folders = (await call(`${PHOTOS}.folders`, { encrypted: Number(unlocked.value) })) as Folder[]
   if (loadCovers) {
-    await hydrate(folders.flatMap(({ cover, encrypted_title }) =>
-      cover && encrypted_title ? [{ name: cover, file_name: encrypted_title, encrypted: 1 }] : []
+    await hydrate(folders.flatMap(({ cover, encrypted_title, cover_modified }) =>
+      cover && encrypted_title ? [{ name: cover, file_name: encrypted_title, modified: cover_modified, encrypted: 1 }] : []
     ))
   }
   return folders
