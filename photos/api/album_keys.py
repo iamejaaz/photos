@@ -279,7 +279,8 @@ def invite(album: str, principal: str, role: int = drive.READ, proof: str | None
     doc = _owner(album)
     role = frappe.utils.cint(role)
     _check(principal != doc.owner and not principal.startswith("$") and role in (drive.READ, drive.UPLOAD))
-    _check(frappe.db.get_value("User", principal, "enabled") and not _sharing_key(principal))
+    _check(frappe.db.get_value("User", principal, "enabled") and "Suite User" in frappe.get_roles(principal))
+    _check(not _sharing_key(principal))
     waiting = json.loads(doc.pending_shares or "{}")
     waiting[principal] = {"role": role, "proof": _packet(proof, 72)} if proof else role
     _check(len(waiting) <= MAX_WAITING)
