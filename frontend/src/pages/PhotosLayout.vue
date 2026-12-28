@@ -111,6 +111,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { isHeic } from '../vault/crypto'
 import { loginUrl } from '../router'
 import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
@@ -369,7 +370,7 @@ async function filesIn(folder: FileSystemDirectoryEntry): Promise<File[]> {
     if (entry.isDirectory) found.push(...(await filesIn(entry as FileSystemDirectoryEntry)))
     else {
       const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
-      if (/^(image|video)\//.test(file.type)) found.push(file)
+      if (/^(image|video)\//.test(file.type) || isHeic(file.name)) found.push(file)
     }
   }
   return found
@@ -377,6 +378,7 @@ async function filesIn(folder: FileSystemDirectoryEntry): Promise<File[]> {
 
 async function onDrop(event: DragEvent) {
   dragging.value = false
+  const album = route.name === 'photos-album' ? String(route.params.album) : undefined
   const dropped = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file')
   const picked = dropped.map((item) => ({ file: item.getAsFile(), entry: item.webkitGetAsEntry?.() }))
   const folders = picked.flatMap(({ entry }) => (entry?.isDirectory ? [entry as FileSystemDirectoryEntry] : []))
@@ -388,7 +390,6 @@ async function onDrop(event: DragEvent) {
   }
   if (folders.length && !files.length) toast.warning(__('No photos or videos in this folder.'))
   if (!files.length) return
-  const album = route.name === 'photos-album' ? String(route.params.album) : undefined
   if (album && enrolled.value !== false) return void uploadToAlbum(files, album)
   uploadPhotos(files, album)
 }
