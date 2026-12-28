@@ -836,7 +836,12 @@ watch(meta, (value) => (caption.value = value?.description ?? ''), { immediate: 
 
 async function saveCaption() {
   if (!photo.value || !meta.value || caption.value.trim() === (meta.value.description ?? '')) return
-  meta.value.description = (await editCaption(photo.value.name, caption.value)) ?? ''
+  const target = meta.value
+  try {
+    target.description = (await editCaption(photo.value.name, caption.value)) ?? ''
+  } catch {
+    toast.error(__('Could not save the caption. Try again.'))
+  }
 }
 const phone = useMediaQuery('(max-width: 639px)')
 const INFO_TOP = 0.45
