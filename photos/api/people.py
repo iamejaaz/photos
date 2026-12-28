@@ -395,6 +395,7 @@ def remove_face(face: str):
 
 @frappe.whitelist(methods=["POST"])
 def move_face(face: str, person: str | None = None, person_name: str | None = None):
+    engine.lock_user(frappe.session.user)
     previous = _own_face(face)
     if person:
         _own(person)
