@@ -184,6 +184,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import dayjs from 'dayjs'
+import { released } from '../composables/useBackClose'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Dialog, Dropdown, LoadingIndicator, toast, usePageMeta } from 'frappe-ui'
 import LucideArrowUpDown from '~icons/lucide/arrow-up-down'
@@ -212,9 +213,21 @@ const props = defineProps<{ shared?: boolean }>()
 const router = useRouter()
 const route = useRoute()
 const creating = ref(Boolean(route.query.new))
-watch(creating, (open) => {
-  if (!open && route.query.new) router.replace({ name: 'photos-albums' })
+let opening = false
+watch(creating, async (open) => {
+  if (open || opening || !route.query.new) return
+  await released()
+  router.replace({ name: 'photos-albums' })
 })
+async function openAlbum(name: string) {
+  const target = { name: 'photos-album', params: { album: name } }
+  opening = true
+  creating.value = false
+  title.value = ''
+  await released()
+  await (route.query.new ? router.replace(target) : router.push(target))
+  opening = false
+}
 const title = ref('')
 const sorts = {
   recent: {
@@ -354,18 +367,10 @@ async function create() {
     saving.value = false
   }
   await loadAlbums()
-  const album = { name: 'photos-album', params: { album: name } }
-  await (route.query.new ? router.replace(album) : router.push(album))
-  creating.value = false
-  title.value = ''
+  await openAlbum(name)
 }
 
-async function openExisting(album: Album) {
-  const target = { name: 'photos-album', params: { album: album.name } }
-  await (route.query.new ? router.replace(target) : router.push(target))
-  creating.value = false
-  title.value = ''
-}
+const openExisting = (album: Album) => openAlbum(album.name)
 
 usePageMeta(() => appPageMeta(props.shared ? __('Sharing') : __('Albums'), 'Photos'))
 </script>

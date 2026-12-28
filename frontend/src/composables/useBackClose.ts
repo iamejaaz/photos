@@ -24,6 +24,10 @@ export const backEntry = ref(0)
 const held = () => Boolean(history.state?.photosLayer)
 let leaving = 0
 
+export async function released() {
+  for (let i = 0; i < 100 && (stack.length || held()); i++) await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
 function hold() {
   if (stack.length && !held()) {
     const position = (history.state?.position ?? 0) + 1

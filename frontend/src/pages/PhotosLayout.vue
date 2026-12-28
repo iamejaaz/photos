@@ -204,7 +204,11 @@ const router = useRouter()
 const checkOverlay = () => (overlay.value = !isDesktop.value && overlayOpen())
 const overlays = new MutationObserver(checkOverlay)
 overlays.observe(document.body, { childList: true })
-const stopMoving = [router.beforeEach(() => void (moving.value = true)), router.afterEach(() => (moving.value = false))]
+const stopMoving = [
+  router.beforeEach(() => void (moving.value = true)),
+  router.afterEach(() => (moving.value = false)),
+  router.onError(() => (moving.value = false)),
+]
 onBeforeUnmount(() => {
   overlays.disconnect()
   stopMoving.forEach((stop) => stop())
