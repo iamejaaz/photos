@@ -64,7 +64,7 @@
                 <template #prefix><LucideUpload class="size-4" /></template>
                 {{ __('Upload photos') }}
               </Button>
-              <Button v-if="enrolled === false" variant="subtle" size="md" @click="openSettings('import')">
+              <Button variant="subtle" size="md" @click="openSettings('import')">
                 <template #prefix><LucideHardDriveDownload class="size-4" /></template>
                 {{ __('Import from Google Photos') }}
               </Button>
@@ -91,7 +91,7 @@ import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, mayBeLocked, unlockBackup, unlocked, lock } from '../vault/session'
+import { mayBeLocked, unlockBackup, unlocked, lock } from '../vault/session'
 
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'

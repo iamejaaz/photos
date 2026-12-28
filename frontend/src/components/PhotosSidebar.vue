@@ -130,9 +130,7 @@ const menuItems = computed(() => [
         icon: 'lucide-users',
         onClick: () => (libraryShare.open = true),
       },
-      ...(enrolled.value === false
-        ? [{ label: __('Import from Google Photos'), icon: 'lucide-hard-drive-download', onClick: () => openSettings('import') }]
-        : []),
+      { label: __('Import from Google Photos'), icon: 'lucide-hard-drive-download', onClick: () => openSettings('import') },
       { label: __('Settings'), icon: 'lucide-settings', onClick: () => openSettings() },
       {
         label: __('Keyboard shortcuts'),
