@@ -88,9 +88,8 @@ def run():
         pluck="name",
     )
     for index, name in enumerate(pending, 1):
-        safe_enrich(name)
+        safe_enrich(name, retry=True)
+        frappe.db.commit()
         if index % 20 == 0:
-            frappe.db.commit()
             print(f"\rScanned {index}/{len(pending)}", end="", flush=True)
-    frappe.db.commit()
     print(f"\rScanned {len(pending)} photos and videos")
