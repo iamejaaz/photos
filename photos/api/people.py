@@ -14,7 +14,7 @@ from photos.utils.permissions import can_access
 
 
 def _own(person):
-    owner = frappe.db.get_value("Photo Person", person, "owner")
+    owner = isinstance(person, str) and frappe.db.get_value("Photo Person", person, "owner")
     if not owner:
         frappe.throw("This person is no longer in your library.", frappe.DoesNotExistError)
     if owner != frappe.session.user:
