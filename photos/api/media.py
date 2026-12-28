@@ -57,7 +57,10 @@ def _content(entity_name, album, download, display, motion):
         if not clip.exists():
             frappe.throw("Not found", frappe.DoesNotExistError)
         if view_only:
-            clip = formats.shared_video(clip, file.name, ".motion.shared.mp4")
+            clip = formats.derived_path(file.name, ".motion.shared.mp4")
+            if not clip.exists():
+                formats.enqueue_shared_video(file.name, motion=True)
+                frappe.throw("This video is still being prepared. Try again in a minute.", frappe.DoesNotExistError)
         return _send(clip, "video/mp4")
     if int(download or 0):
         if not can_take(entity_name, album):
@@ -114,6 +117,9 @@ def _large_thumbnail(file):
 def _own_thumbnail(file):
     target = formats.derived_path(file.name, ".thumb.webp")
     if not target.exists():
+        failed = f"photos-thumbnail-failed::{file.name}"
+        if frappe.cache.get_value(failed):
+            return None
         try:
             with formats.source(file) as path:
                 image = (
@@ -124,6 +130,7 @@ def _own_thumbnail(file):
                 image.thumbnail((512, 512))
                 formats.save_image(image.convert("RGB"), target, "WEBP", quality=80)
         except Exception:
+            frappe.cache.set_value(failed, 1, expires_in_sec=60 * 60)
             frappe.log_error(f"Photos could not make a thumbnail for {file.name}")
             return None
     return target

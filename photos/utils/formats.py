@@ -207,12 +207,15 @@ def enqueue_display_video(name):
         return
     if viewing:
         frappe.cache.set_value(tried, 1, expires_in_sec=60 * 60)
+    from_album = frappe.flags.photos_album_upload or (
+        frappe.db.get_value("Photo Metadata", name, "source") or ""
+    ).startswith("album:")
     try:
         frappe.enqueue(
             "photos.utils.formats.build_display_video",
             name=name,
             queue="long",
-            timeout=60 * 60,
+            timeout=10 * 60 if from_album else 60 * 60,
             deduplicate=True,
             job_id=f"photo-display-video::{name}",
             enqueue_after_commit=not viewing,
@@ -244,24 +247,27 @@ def shared_video(source_file, name, suffix):
     return target
 
 
-def enqueue_shared_video(name):
+def enqueue_shared_video(name, motion=False):
     try:
         frappe.enqueue(
             "photos.utils.formats.build_shared_video",
             name=name,
+            motion=motion,
             queue="long",
-            timeout=60 * 60,
+            timeout=5 * 60 if motion else 60 * 60,
             deduplicate=True,
-            job_id=f"photo-shared-video::{name}",
+            job_id=f"photo-shared-video::{name}::{int(motion)}",
             enqueue_after_commit=False,
         )
     except frappe.QueueOverloaded:
         pass
 
 
-def build_shared_video(name):
+def build_shared_video(name, motion=False):
     file = get_file(name)
-    if file:
+    if file and motion:
+        shared_video(derived_path(name, ".motion.mp4"), name, ".motion.shared.mp4")
+    elif file:
         with source(file, system=True) as path:
             shared_video(path, name, ".shared.mp4")
 
