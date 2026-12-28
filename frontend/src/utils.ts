@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 
-import type { MonthCount, Photo } from './resources/photos'
+import type { Photo } from './resources/photos'
 
 export const menuOpen = () => Boolean(document.querySelector('[role="menu"]'))
 
@@ -15,20 +15,6 @@ export function captureOrder(rows: Photo[]) {
     .map((row) => ({ row, time: dayjs(row.taken).valueOf() }))
     .sort((a, b) => b.time - a.time)
     .map(({ row }) => row)
-}
-
-export function timelineMonths(rows: Photo[]) {
-  const months: MonthCount[] = []
-  for (const row of rows) {
-    if (isUnread(row)) continue
-    const date = dayjs(row.taken)
-    const year = date.year()
-    const month = date.month() + 1
-    const last = months[months.length - 1]
-    if (last && last.year === year && last.month === month) last.count++
-    else months.push({ year, month, count: 1 })
-  }
-  return months
 }
 
 export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHeaders?: boolean) {

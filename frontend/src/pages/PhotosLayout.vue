@@ -121,6 +121,7 @@ import {
   MobileShell,
   toast,
   useKeyboardShortcut,
+  shellScrollContainer,
 } from 'frappe-ui'
 import LucideLibrary from '~icons/lucide/library'
 import LucideImages from '~icons/lucide/images'
