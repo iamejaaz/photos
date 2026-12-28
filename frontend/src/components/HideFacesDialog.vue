@@ -12,6 +12,7 @@
         <span class="relative">
           <FaceAvatar
             :face="person.face"
+            :thumb="person.cover_thumb"
             class="size-14 transition-opacity"
             :class="{ 'opacity-40': hidden.has(person.name) }"
           />
@@ -37,7 +38,7 @@ import { type Preferences, getPreferences, savePreferences } from '../resources/
 import { memoriesVersion } from '../data/viewer'
 import FaceAvatar from './FaceAvatar.vue'
 
-defineProps<{ people: { name: string; person_name?: string | null; face: string }[] }>()
+defineProps<{ people: { name: string; person_name?: string | null; face: string; cover_thumb?: string }[] }>()
 const emit = defineEmits<{ changed: [hidden: Set<string>] }>()
 const open = defineModel<boolean>('open', { default: false })
 
