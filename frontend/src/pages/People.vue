@@ -60,7 +60,7 @@
         class="w-full truncate text-base font-medium"
         :class="person.person_name ? 'text-ink-gray-8' : 'text-ink-gray-5'"
       >
-        {{ person.person_name || __('Add a name') }}
+        {{ person.person_name || (person.local ? __('Unnamed') : __('Add a name')) }}
       </div>
       <div class="-mt-1.5 text-sm text-ink-gray-5">{{ itemCount(person.face_count) }}</div>
     </router-link>
