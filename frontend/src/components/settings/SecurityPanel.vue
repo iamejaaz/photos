@@ -106,9 +106,9 @@
               <TextInput v-model="newName" class="min-w-0 flex-1" :aria-label="__('Device name')" :placeholder="row.name" />
               <Button type="submit" :loading="busy">{{ __('Save') }}</Button>
             </form>
-            <span v-else class="min-w-0 truncate">
-              {{ row.name }}
-              <span v-if="row.first" class="text-ink-gray-5">{{ __('since {0}', [dayjs(row.first).format('D MMM YYYY')]) }}</span>
+            <span v-else class="min-w-0">
+              <span class="block truncate">{{ row.name }}</span>
+              <span v-if="row.first" class="block text-sm text-ink-gray-5">{{ __('since {0}', [dayjs(row.first).format('D MMM YYYY')]) }}</span>
             </span>
             <span class="flex shrink-0 items-center gap-2 text-ink-gray-5">
               {{ row.device === deviceId() ? __('this device') : lastActive(row.ago) }}
