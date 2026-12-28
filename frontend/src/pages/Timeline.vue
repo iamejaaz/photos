@@ -91,7 +91,7 @@ import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
 import LucideLock from '~icons/lucide/lock'
-import { enrolled, unlockBackup, unlocked, lock } from '../vault/session'
+import { enrolled, mayBeLocked, unlockBackup, unlocked, lock } from '../vault/session'
 
 import LucideUpload from '~icons/lucide/upload'
 import LucideImages from '~icons/lucide/images'
@@ -111,7 +111,7 @@ import { subscribe } from '../realtime'
 import { isUnread } from '../utils'
 import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '../native/backup'
 
-const locked = computed(() => enrolled.value === true && !unlocked.value)
+const locked = computed(() => mayBeLocked.value && !unlocked.value)
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
 const BackupChip = native ? defineAsyncComponent(() => import('../components/BackupChip.vue')) : null

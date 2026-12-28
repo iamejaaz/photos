@@ -1,6 +1,7 @@
 import { privateCall } from './transport'
 import { computed, ref, watch } from 'vue'
 import { getSessionUser } from '@/boot/session'
+import { offline } from '../native/offline'
 import { siteOrigin } from '../native/site'
 import { photosBackup } from '../native/backup'
 import { base64, type VaultKey } from './crypto'
@@ -11,6 +12,8 @@ export const enrolled = computed(() => {
   const state = enrollment.value
   return state && state.site === siteOrigin() && state.user === getSessionUser() ? state.enabled : null
 })
+
+export const mayBeLocked = computed(() => enrolled.value ?? Boolean(offline.value))
 
 export async function checkEnrollment() {
   try {
