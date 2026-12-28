@@ -75,8 +75,10 @@ function render() {
 
 function showAll(animate = true) {
   if (!map || !props.places.length) return
+  const narrow = Boolean(mapEl.value && mapEl.value.clientWidth < 500)
   map.fitBounds(L.latLngBounds(props.places.map((p) => [p.latitude, p.longitude] as [number, number])), {
-    padding: mapEl.value && mapEl.value.clientWidth < 500 ? [16, 16] : [48, 48],
+    paddingTopLeft: narrow ? [72, 30] : [72, 48],
+    paddingBottomRight: narrow ? [30, 30] : [48, 48],
     maxZoom: 9,
     animate,
   })
