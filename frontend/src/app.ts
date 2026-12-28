@@ -6,12 +6,14 @@ import { getSessionUser, userResource } from '@/boot/session'
 import { translationPlugin } from '@/boot/translation'
 import App from './App.vue'
 import { retryFailedImages } from './retryImages'
+import { watchKeyboard } from './keyboard'
 import { watchProblems } from './data/problems'
 import router from './router'
 import { animatePageChanges } from './pageTransitions'
 
 retryFailedImages()
 watchProblems()
+watchKeyboard()
 if (getSessionUser()) userResource.fetch()
 
 const app = createApp(App)

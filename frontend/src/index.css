@@ -85,6 +85,15 @@ html.native .fixed.inset-0.edge-to-edge {
   }
 }
 
+html[data-keyboard] .fixed.inset-0.dialog-scroll-container {
+  top: calc(var(--photos-view-top) + var(--inset-top, 0px));
+  bottom: var(--photos-view-bottom);
+}
+
+html[data-keyboard] .dialog-scroll-container > div {
+  min-height: 100%;
+}
+
 html[data-page-move='forward']::view-transition-old(root) {
   animation: page-leave-left 280ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
 }
