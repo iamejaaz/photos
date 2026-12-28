@@ -109,7 +109,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { loginUrl } from '../router'
 import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
@@ -158,7 +158,7 @@ import UploadPanel from '../components/UploadPanel.vue'
 import MemoryStory from '../components/MemoryStory.vue'
 import PullToRefresh from '../components/PullToRefresh.vue'
 import PhotosSidebar from '../components/PhotosSidebar.vue'
-import { useBackClose } from '../composables/useBackClose'
+import { closeOverlay, overlayOpen, useBackClose } from '../composables/useBackClose'
 import { changeZoom, hasNewShares } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
 import { menuOpen } from '../utils'
@@ -196,6 +196,19 @@ watch(unlocked, () => {
   activeFeed.value = null
 }, {flush:'sync'})
 useBackClose(() => selection.size > 0, clearSelection)
+const overlay = ref(false)
+const moving = ref(false)
+const router = useRouter()
+const checkOverlay = () => (overlay.value = !isDesktop.value && overlayOpen())
+const overlays = new MutationObserver(checkOverlay)
+overlays.observe(document.body, { childList: true })
+const stopMoving = [router.beforeEach(() => void (moving.value = true)), router.afterEach(() => (moving.value = false))]
+onBeforeUnmount(() => {
+  overlays.disconnect()
+  stopMoving.forEach((stop) => stop())
+})
+const layered = computed<boolean>((before) => overlay.value || Boolean(before && moving.value))
+useBackClose(() => layered.value, closeOverlay)
 const route = useRoute()
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 const publicLink = computed(() => route.name === 'photos-album' && /^#key=[A-Za-z0-9_-]{43}$/.test(route.hash))
