@@ -113,7 +113,6 @@ const count = computed(() => {
   if (!hasNext && !handle.feed.searchPaused) return itemCount(rows.length)
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
-const OLDER_PAUSE_MS = 1000
 const visibility = useDocumentVisibility()
 const searchingOlder = computed(() => Boolean(hasQuery.value && handle.feed.searchPaused && !handle.feed.error))
 watch(
@@ -124,7 +123,7 @@ watch(
     query.value.trim() === params.value.search,
   (ready, _, onCleanup) => {
     if (!ready) return
-    const timer = setTimeout(() => handle.retryMore(), OLDER_PAUSE_MS)
+    const timer = setTimeout(() => handle.retryMore())
     onCleanup(() => clearTimeout(timer))
   },
 )
