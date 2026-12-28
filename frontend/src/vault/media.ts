@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, decryptBlob, decryptLive, decryptPreview, type Preview } from './crypto'
+import { base64, decryptBlob, decryptLive, decryptPreview, open, seal, sodium, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
@@ -128,11 +128,13 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       try {
         if (!entry.meta) {
           const target = entry
-          const read = async (packet: ArrayBuffer, header: string | null) => {
-            if (!album && header) target.wrap = await libraryWrap(key, row.name, header)
+          const read = async (packet: ArrayBuffer, header: string | null, kept?: { wrap?: FileWrap; owner?: Uint8Array }) => {
+            if (!album && header) target.wrap = kept?.wrap ?? (await libraryWrap(key, row.name, header))
             const meta = await decryptPreview(key, target.title, packet, target.wrap)
             if (!album && row.own && header && meta.ownerInfo)
-              target.details = await ownerDetails(key, row.name, header, meta.ownerInfo)
+              target.details = kept?.owner
+                ? JSON.parse(new TextDecoder().decode(open(await sodium(), key, kept.owner, 'owner:' + row.name)))
+                : await ownerDetails(key, row.name, header, meta.ownerInfo)
             if (key !== mediaKey(album)) throw new Error()
             if (!album && header && row.own && !confirmed) {
               confirmed = true
@@ -148,13 +150,15 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           }
           const stamp = [entry.title, entry.revision ?? '', album ? row.album_key : ''].join('|')
           const saved = await savedPacket(row.name, stamp, album)
-          if (!saved || !(await read(saved.packet, saved.keys).then(() => true, () => false))) {
+          if (!saved || !(await read(saved.packet, saved.keys, saved).then(() => true, () => false))) {
             if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
             const response = await readEncrypted('preview', row.name, signal, album)
             const packet = await response.arrayBuffer()
             const header = response.headers.get('X-Photos-Keys')
             await read(packet, header)
-            savePacket(row.name, stamp, packet, header, album)
+            const { wrap, details } = target
+            const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)
+            savePacket(row.name, { stamp, packet, keys: header, ...(!album && header ? { wrap, owner } : {}) }, album)
           }
         }
         const m = entry.meta

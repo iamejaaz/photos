@@ -437,7 +437,7 @@ def folders(encrypted: int = 0):
             .where(Node.parent_node == row.folder)
             .orderby(Node.name, order=Order.desc)
             .limit(1)
-            .select(Node.name, Node.title)
+            .select(Node.name, Node.title, fn.Coalesce(Node.content_modified, Node.modified).as_("modified"))
             .run(as_dict=True)
         )
         result.append(
@@ -448,6 +448,7 @@ def folders(encrypted: int = 0):
                 "owner_name": frappe.utils.get_fullname(folder.owner),
                 "count": row.count,
                 "cover": cover[0].name if cover else None,
+                "cover_modified": cover[0].modified if cover else None,
                 "encrypted_title": cover[0].title if cover and cover[0].mime_type == "application/octet-stream" else None,
             }
         )

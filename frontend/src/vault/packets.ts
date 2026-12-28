@@ -1,8 +1,9 @@
 import { clear, createStore, get, set } from 'idb-keyval'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
+import type { FileWrap } from './crypto'
 
-type Saved = { stamp: string; packet: ArrayBuffer; keys: string | null }
+type Saved = { stamp: string; packet: ArrayBuffer; keys: string | null; wrap?: FileWrap; owner?: Uint8Array }
 
 let store: ReturnType<typeof createStore> | undefined
 const open = () => (store ??= createStore('photos-previews', 'packets'))
@@ -17,9 +18,11 @@ export async function savedPacket(name: string, stamp: string, album?: string) {
   }
 }
 
-export function savePacket(name: string, stamp: string, packet: ArrayBuffer, keys: string | null, album?: string) {
+export function savePacket(name: string, saved: Saved, album?: string) {
   try {
-    set(id(name, album), { stamp, packet, keys }, open()).catch(forgetPackets)
+    set(id(name, album), saved, open()).catch((error) => {
+      if (error?.name === 'QuotaExceededError') void forgetPackets()
+    })
   } catch {
     return
   }

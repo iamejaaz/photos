@@ -123,6 +123,7 @@ import {
   notSamePeople,
   rescanPeople,
 } from '../resources/people'
+import { localVersion } from '../resources/photos'
 import { enrolled, requestUnlock, settling, unlocked } from '../vault/session'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -212,7 +213,7 @@ async function load() {
   }
   suggestions.value = data.value.enabled ? await mergeSuggestions().catch(() => []) : []
 }
-watch([() => settings.data?.people, () => settings.data?.status], load, { immediate: true })
+watch([() => settings.data?.people, () => settings.data?.status, localVersion], load, { immediate: true })
 
 async function retry() {
   retrying.value = true
