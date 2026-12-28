@@ -53,7 +53,10 @@ def report_problem(
             }
         ).insert(ignore_permissions=True)
         report.db_set("screenshot", file.file_url)
-    _notify_admins(report)
+    try:
+        _notify_admins(report)
+    except Exception:
+        frappe.log_error("Photos could not tell admins about a problem report")
     return report.name
 
 
