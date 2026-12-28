@@ -17,6 +17,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "openid email https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
 HANDOFF = "photos:google-handoff:{}"
 HANDOFF_SECONDS = 300
+SEALED = "photos-google:"
 
 
 def available():
@@ -97,13 +98,15 @@ def refresh(refresh_token: str):
     try:
         token = _fernet().decrypt(refresh_token.encode()).decode()
     except InvalidToken:
+        token = ""
+    if not token.startswith(SEALED):
         frappe.throw("Reconnect your Google account.", frappe.PermissionError)
-    return _sealed(refreshed(token))
+    return _sealed(refreshed(token.removeprefix(SEALED)))
 
 
 def _sealed(tokens):
     if tokens.get("refresh_token"):
-        tokens["refresh_token"] = _fernet().encrypt(tokens["refresh_token"].encode()).decode()
+        tokens["refresh_token"] = _fernet().encrypt((SEALED + tokens["refresh_token"]).encode()).decode()
     return tokens
 
 
