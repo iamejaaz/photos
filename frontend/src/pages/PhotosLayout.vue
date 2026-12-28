@@ -337,9 +337,37 @@ useEventListener(window, 'drop', (event: DragEvent) => {
   if (allowDrop()) onDrop(event)
 })
 
-function onDrop(event: DragEvent) {
+async function filesIn(folder: FileSystemDirectoryEntry): Promise<File[]> {
+  const reader = folder.createReader()
+  const entries: FileSystemEntry[] = []
+  for (;;) {
+    const part = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject))
+    if (!part.length) break
+    entries.push(...part)
+  }
+  const found: File[] = []
+  for (const entry of entries) {
+    if (entry.isDirectory) found.push(...(await filesIn(entry as FileSystemDirectoryEntry)))
+    else {
+      const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
+      if (/^(image|video)\//.test(file.type)) found.push(file)
+    }
+  }
+  return found
+}
+
+async function onDrop(event: DragEvent) {
   dragging.value = false
-  const files = [...(event.dataTransfer?.files ?? [])]
+  const dropped = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file')
+  const picked = dropped.map((item) => ({ file: item.getAsFile(), entry: item.webkitGetAsEntry?.() }))
+  const folders = picked.flatMap(({ entry }) => (entry?.isDirectory ? [entry as FileSystemDirectoryEntry] : []))
+  const files = picked.flatMap(({ file, entry }) => (file && !entry?.isDirectory ? [file] : []))
+  try {
+    for (const folder of folders) files.push(...(await filesIn(folder)))
+  } catch {
+    toast.error(__('Could not read this folder. Try again.'))
+  }
+  if (folders.length && !files.length) toast.warning(__('No photos or videos in this folder.'))
   if (!files.length) return
   const album = route.name === 'photos-album' ? String(route.params.album) : undefined
   if (album && enrolled.value !== false) return void uploadToAlbum(files, album)
