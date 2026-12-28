@@ -43,12 +43,8 @@ test('mixed timeline groups local capture days across server pages and refreshes
   assert.deepEqual(feed.rows.map(r => r.name), ['latest', 'recent', 'old', 'legacy'])
   assert.equal(feed.nextStart, 5)
   assert.deepEqual(utils.dayGroups(feed.rows).map(g => g.key), ['2025-01-02', '2025-01-01', '2024-12-31'])
-  assert.deepEqual(utils.timelineMonths(feed.rows), [
-    { year: 2025, month: 1, count: 3 },
-    { year: 2024, month: 12, count: 1 },
-  ])
   remove(['legacy'])
-  assert.equal(utils.timelineMonths(feed.rows).length, 1)
+  assert.equal(utils.dayGroups(feed.rows).length, 2)
   await refresh()
   assert.deepEqual(offsets, [0, 2, 0])
   assert.deepEqual(feed.rows.map(r => r.name), ['latest', 'recent', 'old', 'legacy'])

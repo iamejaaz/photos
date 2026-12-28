@@ -113,7 +113,6 @@ const count = computed(() => {
   if (!hasNext && !handle.feed.searchPaused) return itemCount(rows.length)
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
-const OLDER_PAUSE_MS = 1000
 const visibility = useDocumentVisibility()
 const searchingOlder = computed(() => Boolean(hasQuery.value && handle.feed.searchPaused && !handle.feed.error))
 watch(
@@ -124,7 +123,7 @@ watch(
     query.value.trim() === params.value.search,
   (ready, _, onCleanup) => {
     if (!ready) return
-    const timer = setTimeout(() => handle.retryMore(), OLDER_PAUSE_MS)
+    const timer = setTimeout(() => handle.retryMore())
     onCleanup(() => clearTimeout(timer))
   },
 )
@@ -146,11 +145,12 @@ onBeforeUnmount(() => {
   scanRequest++
   handle.cancel()
 })
-watch(params, (value) => {
-  handle.feed.params = value
+watch(() => JSON.stringify(params.value), () => {
+  handle.feed.params = params.value
   if (hasQuery.value) handle.reload()
   else handle.cancel()
 })
+watch(typed, (value) => history.replaceState({ ...history.state, typed: value }, ''))
 watch(() => route.query.q, q => { query.value = String(q || '') })
 
 const title = computed(() => {

@@ -425,7 +425,7 @@
                   </template>
                 </InfoRow>
                 <button
-                  v-else-if="canWriteMetadata"
+                  v-else-if="canWriteMetadata && !details.reading"
                   class="flex items-center gap-3 text-left text-ink-gray-5 hover:text-ink-gray-8"
                   @click="editMetadata('location', [photo.name])"
                 >
@@ -706,12 +706,11 @@ const moreActions = computed(() => {
       })
   }
   if (albumEdit.value) {
-    if (!photo.value?.encrypted)
-      items.push({
-        label: __('Use as album cover'),
-        icon: LucideImageUp,
-        onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
-      })
+    items.push({
+      label: __('Use as album cover'),
+      icon: LucideImageUp,
+      onClick: () => photo.value && albumEdit.value?.cover(photo.value.name),
+    })
     if (photo.value?.write) items.push({ label: __('Move to trash'), icon: LucideTrash2, onClick: removeCurrent })
   } else if (photo.value?.mine && albumActions.value?.album === albumName.value)
     items.push({
@@ -836,7 +835,12 @@ watch(meta, (value) => (caption.value = value?.description ?? ''), { immediate: 
 
 async function saveCaption() {
   if (!photo.value || !meta.value || caption.value.trim() === (meta.value.description ?? '')) return
-  meta.value.description = (await editCaption(photo.value.name, caption.value)) ?? ''
+  const target = meta.value
+  try {
+    target.description = (await editCaption(photo.value.name, caption.value)) ?? ''
+  } catch {
+    toast.error(__('Could not save the caption. Try again.'))
+  }
 }
 const phone = useMediaQuery('(max-width: 639px)')
 const INFO_TOP = 0.45
@@ -916,7 +920,16 @@ watch(
 async function loadDetails(name: string) {
   photoPeople.value = []
   if (photo.value?.encrypted) {
-    details.value = {...photo.value, metadata: photo.value, albums: []}
+    const open = photo.value
+    const own = open.album && open.write && unlocked.value
+    details.value = { ...open, metadata: open, albums: [], reading: own }
+    const row = own && (await getPhotoRow(name).catch(() => null))
+    if (!own || photo.value?.name !== name) return
+    if (row) {
+      const { camera, place, latitude, longitude, people } = row as Photo & { people?: string[] }
+      Object.assign(open, { camera, place, latitude, longitude, people })
+    }
+    details.value = { ...open, metadata: open, albums: [], reading: !row }
     return
   }
   const result = await getDetails(name, photo.value?.album).catch(() => null)
@@ -1154,7 +1167,10 @@ if (import.meta.env.VITE_NATIVE)
 watch(
   () => lightbox.open,
   (open) => {
-    playOnOpen = open ? photo.value?.name : undefined
+    const last = rows.value[lightbox.index]?.name
+    if (!open && last)
+      nextTick(() => document.querySelector<HTMLElement>(`[data-photo="${last}"]`)?.focus({ preventScroll: true }))
+    playOnOpen = open ? last : undefined
     if (open) heroIn()
     else if (phone.value) lightbox.showInfo = false
     if (!open && feed.value?.feed.method === 'favourites')

@@ -6,12 +6,15 @@ const openOverlay = () =>
     '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]',
   )
 
-export const closeTopLayer = () => {
+export const overlayOpen = () => Boolean(openOverlay())
+export const closeOverlay = () => {
   const overlay = openOverlay()
-  if (overlay) {
-    overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    return true
-  }
+  overlay?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  return Boolean(overlay)
+}
+
+export const closeTopLayer = () => {
+  if (closeOverlay()) return true
   const close = stack[stack.length - 1]
   close?.()
   return Boolean(close)
@@ -20,6 +23,10 @@ export const closeTopLayer = () => {
 export const backEntry = ref(0)
 const held = () => Boolean(history.state?.photosLayer)
 let leaving = 0
+
+export async function released() {
+  for (let i = 0; i < 100 && (stack.length || held()); i++) await new Promise((resolve) => setTimeout(resolve, 20))
+}
 
 function hold() {
   if (stack.length && !held()) {

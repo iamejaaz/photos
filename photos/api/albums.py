@@ -407,7 +407,8 @@ def _summaries(names):
         if row.encrypted:
             row.key_packet = packet_for(grants, frappe.session.user)
             row.needs_proof = row.owner == frappe.session.user and bool(holders(grants) - set(proofs))
-            row.cover, row.cover_title, row.cover_key = items[0] if items else (None, None, None)
+            chosen = next((item for item in items if item[0] == row.cover), items[0]) if items else (None, None, None)
+            row.cover, row.cover_title, row.cover_key = chosen
         elif not row.cover or row.cover not in items:
             row.cover = items[0] if items else None
         row.owner_name = frappe.db.get_value("User", row.owner, "full_name")

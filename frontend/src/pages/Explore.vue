@@ -59,7 +59,7 @@
             class="w-full truncate text-sm"
             :class="person.person_name ? 'text-ink-gray-8' : 'text-ink-gray-5'"
           >
-            {{ person.person_name || __('Add a name') }}
+            {{ person.person_name || (person.local ? __('Unnamed') : __('Add a name')) }}
           </span>
         </router-link>
       </div>

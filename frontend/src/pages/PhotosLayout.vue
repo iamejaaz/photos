@@ -1,6 +1,6 @@
 <template>
   <FrappeUIProvider>
-    <div v-if="!loggedIn" class="flex h-full flex-col bg-surface-base">
+    <div v-if="!loggedIn" :inert="lightbox.open" class="flex h-full flex-col bg-surface-base">
       <header class="flex items-center justify-between border-b px-3 py-2 sm:px-5">
         <div class="flex items-center gap-2">
           <img :src="photosLogo" class="size-7" alt="" />
@@ -14,7 +14,7 @@
         <router-view :key="$route.fullPath" />
       </div>
     </div>
-    <DesktopShell v-else-if="isDesktop" class="isolate">
+    <DesktopShell v-else-if="isDesktop" :inert="lightbox.open" class="isolate">
       <template #sidebar><PhotosSidebar /></template>
       <div class="relative flex min-h-full flex-col bg-surface-base">
         <router-view v-slot="{ Component, route: current }">
@@ -24,7 +24,7 @@
         </router-view>
       </div>
     </DesktopShell>
-    <MobileShell v-else class="isolate">
+    <MobileShell v-else :inert="lightbox.open" class="isolate">
       <div class="relative flex min-h-full flex-col bg-surface-base pb-[calc(5rem+var(--inset-bottom,0px))]">
         <PullToRefresh />
         <router-view v-slot="{ Component, route: current }">
@@ -48,6 +48,7 @@
               :key="item.label"
               :to="item.to"
               :aria-label="item.label"
+              @click="route.name === item.to.name && shellScrollContainer?.scrollTo({ top: 0, behavior: 'smooth' })"
               class="relative flex flex-col items-center gap-0.5 rounded-full px-4 py-1.5 text-xs transition-colors"
               :class="
                 activeTab === item.to.name
@@ -109,7 +110,8 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { isHeic } from '../vault/crypto'
 import { loginUrl } from '../router'
 import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
@@ -120,6 +122,7 @@ import {
   MobileShell,
   toast,
   useKeyboardShortcut,
+  shellScrollContainer,
 } from 'frappe-ui'
 import LucideLibrary from '~icons/lucide/library'
 import LucideImages from '~icons/lucide/images'
@@ -158,7 +161,7 @@ import UploadPanel from '../components/UploadPanel.vue'
 import MemoryStory from '../components/MemoryStory.vue'
 import PullToRefresh from '../components/PullToRefresh.vue'
 import PhotosSidebar from '../components/PhotosSidebar.vue'
-import { useBackClose } from '../composables/useBackClose'
+import { closeOverlay, overlayOpen, useBackClose } from '../composables/useBackClose'
 import { changeZoom, hasNewShares } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
 import { menuOpen } from '../utils'
@@ -196,6 +199,23 @@ watch(unlocked, () => {
   activeFeed.value = null
 }, {flush:'sync'})
 useBackClose(() => selection.size > 0, clearSelection)
+const overlay = ref(false)
+const moving = ref(false)
+const router = useRouter()
+const checkOverlay = () => (overlay.value = !isDesktop.value && overlayOpen())
+const overlays = new MutationObserver(checkOverlay)
+overlays.observe(document.body, { childList: true })
+const stopMoving = [
+  router.beforeEach(() => void (moving.value = true)),
+  router.afterEach(() => (moving.value = false)),
+  router.onError(() => (moving.value = false)),
+]
+onBeforeUnmount(() => {
+  overlays.disconnect()
+  stopMoving.forEach((stop) => stop())
+})
+const layered = computed<boolean>((before) => overlay.value || Boolean(before && moving.value))
+useBackClose(() => layered.value, closeOverlay)
 const route = useRoute()
 const loggedIn = computed(() => useSessionStore().isLoggedIn)
 const publicLink = computed(() => route.name === 'photos-album' && /^#key=[A-Za-z0-9_-]{43}$/.test(route.hash))
@@ -337,11 +357,39 @@ useEventListener(window, 'drop', (event: DragEvent) => {
   if (allowDrop()) onDrop(event)
 })
 
-function onDrop(event: DragEvent) {
+async function filesIn(folder: FileSystemDirectoryEntry): Promise<File[]> {
+  const reader = folder.createReader()
+  const entries: FileSystemEntry[] = []
+  for (;;) {
+    const part = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject))
+    if (!part.length) break
+    entries.push(...part)
+  }
+  const found: File[] = []
+  for (const entry of entries) {
+    if (entry.isDirectory) found.push(...(await filesIn(entry as FileSystemDirectoryEntry)))
+    else {
+      const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
+      if (/^(image|video)\//.test(file.type) || isHeic(file.name)) found.push(file)
+    }
+  }
+  return found
+}
+
+async function onDrop(event: DragEvent) {
   dragging.value = false
-  const files = [...(event.dataTransfer?.files ?? [])]
-  if (!files.length) return
   const album = route.name === 'photos-album' ? String(route.params.album) : undefined
+  const dropped = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file')
+  const picked = dropped.map((item) => ({ file: item.getAsFile(), entry: item.webkitGetAsEntry?.() }))
+  const folders = picked.flatMap(({ entry }) => (entry?.isDirectory ? [entry as FileSystemDirectoryEntry] : []))
+  const files = picked.flatMap(({ file, entry }) => (file && !entry?.isDirectory ? [file] : []))
+  try {
+    for (const folder of folders) files.push(...(await filesIn(folder)))
+  } catch {
+    toast.error(__('Could not read this folder. Try again.'))
+  }
+  if (folders.length && !files.length) toast.warning(__('No photos or videos in this folder.'))
+  if (!files.length) return
   if (album && enrolled.value !== false) return void uploadToAlbum(files, album)
   uploadPhotos(files, album)
 }

@@ -138,6 +138,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
+import { released } from '../composables/useBackClose'
 import { useRouter } from 'vue-router'
 import { Button, Dialog, Dropdown, LoadingIndicator, TextInput, toast, usePageMeta } from 'frappe-ui'
 import LucideCheck from '~icons/lucide/check'
@@ -253,7 +254,9 @@ async function mergeIntoDuplicate() {
   }
   duplicate.value = null
   mergedToast(result?.undo, () => router.replace({ name: 'photos-person', params: { person: props.person } }))
-  if (result?.merged_into) router.replace({ name: 'photos-person', params: { person: result.merged_into } })
+  if (!result?.merged_into) return
+  await released()
+  router.replace({ name: 'photos-person', params: { person: result.merged_into } })
 }
 
 const menu = computed(() => [

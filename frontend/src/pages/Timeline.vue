@@ -16,9 +16,10 @@
       </Button>
     </template>
   </PhotosHeader>
-  <p v-if="handle.feed.rows.some(row => !row.encrypted)" class="mx-5 my-2 text-sm text-ink-gray-6">
-    {{ __('Older files may still be readable on the server. Check Info for each file’s encryption status.') }}
-  </p>
+  <div v-if="enrolled && readable" class="mx-5 my-2 flex items-center gap-2 text-sm text-ink-gray-6">
+    {{ readable === 1 ? __('1 older file is not encrypted.') : __('{0} older files are not encrypted.', [readable]) }}
+    <Button size="sm" @click="openSettings('data')">{{ __('Download or delete') }}</Button>
+  </div>
   <div class="flex">
     <div class="min-w-0 flex-1">
       <NextStepsHint ref="nextSteps" :feed="handle.feed" />
@@ -64,7 +65,7 @@
                 <template #prefix><LucideUpload class="size-4" /></template>
                 {{ __('Upload photos') }}
               </Button>
-              <Button v-if="enrolled === false" variant="subtle" size="md" @click="openSettings('import')">
+              <Button variant="subtle" size="md" @click="openSettings('import')">
                 <template #prefix><LucideHardDriveDownload class="size-4" /></template>
                 {{ __('Import from Google Photos') }}
               </Button>
@@ -79,7 +80,7 @@
         <Button :loading="handle.feed.loading" @click="handle.loadMore()">{{ __('Load more photos') }}</Button>
       </div>
     </div>
-    <DateScrubber :key="Number(unlocked)" :local-rows="unlocked ? handle.feed.rows : undefined" />
+    <DateScrubber :key="Number(unlocked)" />
   </div>
 </template>
 
@@ -105,6 +106,7 @@ import NextStepsHint from '../components/NextStepsHint.vue'
 import PhotoGrid from '../components/PhotoGrid.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { createFeed } from '../data/feed'
+import { getStorage } from '../resources/account'
 import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
@@ -122,6 +124,15 @@ async function lockPhotos() {
   window.location.reload()
 }
 const handle = createFeed('timeline')
+const readable = ref(0)
+watch(
+  () => Boolean(enrolled.value && handle.feed.rows.some((row) => !row.encrypted)),
+  async (some) => {
+    readable.value = 0
+    const usage = some && (await getStorage().catch(() => null))
+    if (usage) readable.value = usage.photos + usage.videos
+  },
+)
 const nextSteps = useTemplateRef('nextSteps')
 const hinted = ref(false)
 watch(

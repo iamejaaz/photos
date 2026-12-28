@@ -188,9 +188,12 @@ html[data-page-move='fade']::view-transition-new(root) {
   }
 }
 
+html [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: calc(var(--photos-bottom-bar, 0px) + var(--photos-upload-panel, 0px) + 1.5rem);
+}
 @media (max-width: 600px) {
   html [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: calc(var(--photos-bottom-bar, 0px) + 12px);
+    bottom: calc(var(--photos-bottom-bar, 0px) + var(--photos-upload-panel, 0px) + 12px);
   }
   html:has(.bottom-sheet-content) [data-sonner-toaster] {
     z-index: 40;

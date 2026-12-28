@@ -6,6 +6,7 @@
         <Button v-if="largest" @click="openLargest">{{ __('Large files') }}</Button>
       </SettingsRow>
       <SettingsRow
+        v-if="!enrolled || plain"
         :title="enrolled ? __('Download unencrypted photos') : __('Download your photos')"
         :description="enrolled ? __('Encrypted photos are in Export.') : __('One zip file with all your photos and videos.')"
       >
@@ -105,6 +106,7 @@ const pending = ref<string | null | undefined>(undefined)
 
 const storage = ref('')
 const largest = ref(false)
+const plain = ref(false)
 const router = useRouter()
 function openLargest() {
   settings.open = false
@@ -117,6 +119,7 @@ accountDeletionStatus()
 getStorage()
   .then((usage) => {
     storage.value = storageText(usage)
+    plain.value = usage.photos + usage.videos > 0
     largest.value = Boolean(usage.largest && usage.used)
   })
   .catch(() => {})

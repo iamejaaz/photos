@@ -121,6 +121,8 @@ function settleUnlock(ok: boolean) {
 export const closeVault = () => settleUnlock(false)
 export const finishUnlock = () => settleUnlock(true)
 
+export const asked = () => waiting.length > 0
+
 export async function requestUnlock() {
   if (unlocked.value) {
     currentKey()

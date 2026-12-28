@@ -90,10 +90,11 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Button, Dialog, ErrorMessage, LoadingIndicator, Password, toast } from 'frappe-ui'
 import { useBackClose } from '../composables/useBackClose'
+import { hasMedia } from '../resources/photos'
 import { openSettings } from '../data/dialogs'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
-import { activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
+import { asked, activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
@@ -172,7 +173,10 @@ async function load() {
     if (disposed) return
     account.value = status
     creating.value = !status.envelope
-    if (!status.envelope) return
+    if (!status.envelope) {
+      if (!asked() && !(await hasMedia().catch(() => true)) && !asked()) closeVault()
+      return
+    }
     scope = await trustScope(site, status.user, status.envelope)
     const device = await trustStatus(scope)
     biometric.value = device.biometric

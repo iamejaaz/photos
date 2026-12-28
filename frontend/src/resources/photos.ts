@@ -165,6 +165,8 @@ export async function fetchPage(
     args.limit = Math.min(Number(args.limit) || 120, 120)
   }
   if (include) args.encrypted = 1
+  const year = local && Number(query.split(/\s+/).find((token) => /^(19|20)\d\d$/.test(token)))
+  if (year && !args.start) args.start = await countAfter(year).catch(() => 0)
   let scanned = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -186,6 +188,8 @@ export async function fetchPage(
     }
     if (!matches) return page
     scanned += page.rows.length
+    const oldest = page.rows.at(-1)?.taken
+    if (year && oldest && oldest < `${year - 1}-12`) page.has_next = false
     page.rows = page.rows.filter(matches)
     for (const row of page.rows) delete row.search_terms
     delete page.total
@@ -370,6 +374,10 @@ export const getPlaces = async () => {
 }
 export const getMonths = () =>
   call(`${PHOTOS}.months`, { encrypted: Number(unlocked.value) }) as Promise<MonthCount[]>
+async function countAfter(year: number) {
+  const months = await getMonths()
+  return months.reduce((sum, row) => sum + (row.year > year + 1 || (row.year > year && row.month > 1) ? row.count : 0), 0)
+}
 export const hasMedia = () =>
   call(`${PHOTOS}.has_media`, { encrypted: Number(unlocked.value) }) as Promise<boolean>
 export const getScanPending = () => call(`${PHOTOS}.scan_pending`) as Promise<number>

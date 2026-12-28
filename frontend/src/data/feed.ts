@@ -156,6 +156,7 @@ export function createFeed(
       feed.hasNext = false;
     } finally {
       if (started === generation) {
+        pending = null;
         feed.loading = false;
         feed.loaded = true;
       }

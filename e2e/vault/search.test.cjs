@@ -120,6 +120,7 @@ test('only confirmed legacy accounts use full server search', async () => {
   for (const enrolled of [true, null, false]) {
     const requests = []
     const { handle } = fixture(async ({ params }) => {
+      if (!('limit' in params || 'search' in params)) return []
       requests.push(params)
       return { rows: [], has_next: false }
     }, undefined, false, enrolled)
