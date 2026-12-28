@@ -1,10 +1,11 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import { createPinia } from 'pinia'
 
 import '@/boot/config'
 import { getSessionUser, userResource } from '@/boot/session'
 import { translationPlugin } from '@/boot/translation'
 import App from './App.vue'
+import { offline } from './native/offline'
 import { retryFailedImages } from './retryImages'
 import { watchKeyboard } from './keyboard'
 import { watchProblems } from './data/problems'
@@ -15,6 +16,7 @@ retryFailedImages()
 watchProblems()
 watchKeyboard()
 if (getSessionUser()) userResource.fetch()
+watch(offline, (now) => !now && getSessionUser() && userResource.fetch().catch(() => {}))
 
 const app = createApp(App)
 app.use(createPinia())
