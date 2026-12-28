@@ -151,6 +151,7 @@ watch(() => JSON.stringify(params.value), () => {
   if (hasQuery.value) handle.reload()
   else handle.cancel()
 })
+watch(typed, (value) => history.replaceState({ ...history.state, typed: value }, ''))
 watch(() => route.query.q, q => { query.value = String(q || '') })
 
 const title = computed(() => {
