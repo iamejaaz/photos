@@ -172,7 +172,10 @@ async function load() {
     if (disposed) return
     account.value = status
     creating.value = !status.envelope
-    if (!status.envelope) return
+    if (!status.envelope) {
+      if (!asked() && !(await hasMedia().catch(() => true)) && !asked()) closeVault()
+      return
+    }
     scope = await trustScope(site, status.user, status.envelope)
     const device = await trustStatus(scope)
     biometric.value = device.biometric
