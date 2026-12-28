@@ -9,6 +9,7 @@ from redis.exceptions import LockError
 from photos import drive
 from photos.api.albums import ALBUM, _broadcast, _require, _require_plaintext_upload
 from photos.utils.formats import MAX_PIXELS
+from photos.utils.library import claim_import, release_import
 
 MAX_SIZE = 100 * 1024 * 1024
 GUEST_DAILY_LIMIT = 500
@@ -35,6 +36,10 @@ def upload(album: str, name: str | None = None):
     if not _looks_valid(content, suffix):
         frappe.throw("Only videos, and photos up to 120 megapixels, can be added.")
     source = f"album:{hashlib.sha1(content).hexdigest()}"
+    if not claim_import(album, source):
+        frappe.throw("This photo is already being added.")
+    for finished in (frappe.db.after_commit, frappe.db.after_rollback):
+        finished.add(lambda: release_import(album, source))
     if existing := _contributed(album, source):
         return existing
 
@@ -68,6 +73,7 @@ def _contributed(album, source):
         join `tabDrive Node` node on node.name = item.file
         where item.album = %(album)s and meta.source = %(source)s and node.state = 'Active'
         limit 1
+        for update
         """,
         {"album": album, "source": source},
     )
