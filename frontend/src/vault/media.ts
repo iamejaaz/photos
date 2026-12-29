@@ -68,10 +68,14 @@ function release(entry: Entry) {
   originals.delete(entry)
 }
 
+const KEEP_BYTES = 64 * 1024 * 1024
+const weight = (entry: Entry) => (entry.stream ? KEEP_BYTES / 2 : (entry.meta?.size ?? 0))
+
 function keep(entry: Entry) {
   originals.delete(entry)
-  while (originals.size >= 3) release(originals.values().next().value!)
   originals.add(entry)
+  const full = () => [...originals].reduce((sum, item) => sum + weight(item), 0) > KEEP_BYTES
+  while (originals.size > 5 || (originals.size > 3 && full())) release(originals.values().next().value!)
 }
 
 function dispose(entry: Entry) {

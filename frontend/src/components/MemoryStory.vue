@@ -304,6 +304,12 @@ const opened = reactive<Record<string, string>>({})
 watch(
   () => (story.open ? photo.value : undefined),
   async (current) => {
+    const near = new Set(slides.value.map((slide) => slide.name))
+    for (const name of Object.keys(opened)) {
+      if (near.has(name)) continue
+      delete opened[name]
+      loaded.delete(name)
+    }
     for (const slide of current ? slides.value : []) {
       if (!slide.encrypted) continue
       const streams = isVideo(slide) && streamable()
@@ -382,7 +388,7 @@ useKeyboardShortcut([
 ])
 
 function share() {
-  if (photo.value) openShare([photo.value.name])
+  if (photo.value) openShare([photo.value.name], Boolean(photo.value.encrypted))
 }
 
 const menu = computed(() => {
