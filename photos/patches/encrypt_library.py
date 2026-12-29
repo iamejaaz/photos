@@ -72,7 +72,7 @@ def _preview(row, path):
     else:
         image = formats.open_image(path, row.title, 512 if row.width and row.height else None)
     with image:
-        width, height = (row.width, row.height) if row.width and row.height else image.size
+        width, height = image.size if duration or not (row.width and row.height) else (row.width, row.height)
         image.thumbnail((512, 512))
         thumb = BytesIO()
         image.convert("RGB").save(thumb, "JPEG", quality=80)

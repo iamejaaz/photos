@@ -281,7 +281,7 @@ def transcode(source_file, target_file, start=None, end=None, max_height=None, m
     with av.open(str(source_file)) as source, av.open(str(target_file), "w") as output:
         video = source.streams.video[0]
         audio = None if mute else next(iter(source.streams.audio), None)
-        rotation = _rotation(video)
+        rotation = _rotation(source, video)
         source_height = video.codec_context.height or VIDEO_HEIGHT
         height = min(max_height or source_height, source_height) // 2 * 2
         width = round((video.codec_context.width or 1920) * height / source_height / 2) * 2
@@ -320,11 +320,10 @@ def transcode(source_file, target_file, start=None, end=None, max_height=None, m
             output.mux(sound.encode())
 
 
-def _rotation(stream):
-    try:
-        return int(stream.metadata.get("rotate", 0)) % 360
-    except TypeError, ValueError:
-        return 0
+def _rotation(source, stream):
+    frame = next(source.decode(stream), None)
+    source.seek(0)
+    return -frame.rotation % 360 if frame else 0
 
 
 def _rotate(frame, rotation):
@@ -358,7 +357,7 @@ def video_frame(source_file, at):
 
     with av.open(str(source_file)) as source:
         video = source.streams.video[0]
-        rotation = _rotation(video)
+        rotation = _rotation(source, video)
         source.seek(int(max(0.0, at) / video.time_base), stream=video, backward=True)
         chosen = None
         for frame in source.decode(video):
