@@ -5,7 +5,7 @@ import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, o
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
-import { type Saved, savePacket, savedPacket } from './packets'
+import { savePacket, savedPacket, savedPackets } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { turnImage, videoTurn } from './turn'
 import { canStream, closeStreams, isStream, openStream } from './player'
@@ -183,13 +183,12 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   const made = new Map<string, Entry>()
   const drop = () => made.forEach((entry, name) => entries.get(name) !== entry && dispose(entry))
   const stampOf = (row: T) => [row.file_name, row.modified ?? '', album ? row.album_key : ''].join('|')
-  const stored = new Map<string, Saved | undefined>()
   const batches = new Map<string, Promise<Map<string, Sealed>>>()
   const needed = files.filter((row) => {
     const entry = entries.get(row.name)
     return !entry?.meta || entry.title !== row.file_name || entry.revision !== row.modified
   })
-  await Promise.all(needed.map(async (row) => stored.set(row.name, await savedPacket(row.name, stampOf(row), album))))
+  const stored = await savedPackets(needed.map((row) => ({ name: row.name, stamp: stampOf(row) })), album)
   const missing = needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
   for (let at = 0; at < missing.length; at += BATCH) {
     const names = missing.slice(at, at + BATCH)

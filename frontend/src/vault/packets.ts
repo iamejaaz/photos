@@ -1,4 +1,4 @@
-import { clear, createStore, get, set } from 'idb-keyval'
+import { clear, createStore, get, getMany, set } from 'idb-keyval'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import type { FileWrap } from './crypto'
@@ -16,6 +16,11 @@ export async function savedPacket(name: string, stamp: string, album?: string) {
   } catch {
     return undefined
   }
+}
+
+export async function savedPackets(rows: { name: string; stamp: string }[], album?: string) {
+  const saved = await getMany<Saved>(rows.map((row) => id(row.name, album)), open()).catch(() => [])
+  return new Map(rows.map(({ name, stamp }, at) => [name, saved[at]?.stamp === stamp ? saved[at] : undefined]))
 }
 
 export function savePacket(name: string, saved: Saved, album?: string) {
