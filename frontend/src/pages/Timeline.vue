@@ -87,7 +87,7 @@
 <script setup lang="ts">
 import { lockDevice, maySignOut } from '../vault/trust'
 import { computed, onActivated, onDeactivated, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import { useDebounceFn, useIntervalFn } from '@vueuse/core'
+import { useDebounceFn, useEventListener, useIntervalFn, useThrottleFn } from '@vueuse/core'
 import { Button, Progress, usePageMeta } from 'frappe-ui'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideHardDriveDownload from '~icons/lucide/hard-drive-download'
@@ -155,6 +155,9 @@ onBeforeUnmount(
 )
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
+const catchUp = useThrottleFn(() => document.visibilityState === 'visible' && !upload.active && handle.refresh(), 30_000, true)
+onBeforeUnmount(subscribe('photos-added', catchUp))
+useEventListener(document, 'visibilitychange', catchUp)
 const RECHECK_MS = 3000
 const MAX_RECHECKS = 20
 const unread = computed(() => handle.feed.rows.filter(isUnread).length)

@@ -91,6 +91,7 @@ def register_upload(doc, method=None):
     }).insert(ignore_permissions=True)
     if still:
         _set_live(waiting[0], doc.name, waiting[1])
+    frappe.publish_realtime("photos-added", user=doc.owner, after_commit=True)
 
 
 def registered_blob(node, blob):
