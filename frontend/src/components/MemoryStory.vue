@@ -19,11 +19,12 @@
             v-if="isVideo(slide)"
             :ref="(el) => setVideo(slide.name, el as HTMLVideoElement | null)"
             :src="slide.encrypted ? opened[slide.name] : streamUrl(slide.name)"
-            :poster="thumbnailUrl(slide.name, undefined, true)"
+            :poster="slide.encrypted ? posterUrl(slide) : thumbnailUrl(slide.name, undefined, true)"
             class="size-full object-contain"
             preload="auto"
             :muted="muted"
             playsinline
+            @loadedmetadata="checkVideo(slide, $event.target as HTMLVideoElement).catch(() => {})"
             @canplay="ready(slide.name)"
             @error="ready(slide.name)"
             @waiting="slide.name === photo.name && (buffering = true)"
@@ -157,7 +158,7 @@ import LucideVolumeX from '~icons/lucide/volume-x'
 import LucideX from '~icons/lucide/x'
 
 import { contentUrl, streamUrl, thumbnailUrl } from '../resources/media'
-import { prepareOriginal } from '../vault/media'
+import { checkVideo, posterUrl, prepareOriginal } from '../vault/media'
 import { isVideo, markMemoriesSeen } from '../resources/photos'
 import { useBackClose } from '../composables/useBackClose'
 import { memoriesVersion, memoryStory as story } from '../data/viewer'

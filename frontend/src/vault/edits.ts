@@ -9,6 +9,7 @@ export type Edits = {
   latitude?: number
   longitude?: number
   place?: string | null
+  still?: { title: string; turn: number }
 }
 const known = new Map<string, Edits>()
 

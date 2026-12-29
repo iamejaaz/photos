@@ -23,6 +23,7 @@ export interface Photo {
   width: number | null
   height: number | null
   duration: number | null
+  turn?: number
   camera: string | null
   latitude: number | null
   longitude: number | null
