@@ -110,6 +110,13 @@ final class PhotosMediaHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
+    func copyVideo(_ id: String, to file: FileHandle, done: @escaping (Bool) -> Void) {
+        net.async {
+            guard let reader = self.videos.first(where: { $0.id == id })?.reader else { return done(false) }
+            reader.copy({ (try? file.write(contentsOf: $0)) != nil }, done: done)
+        }
+    }
+
     func wakeVideo(_ id: String) {
         net.async { self.videos.first { $0.id == id }?.reader.wake() }
     }

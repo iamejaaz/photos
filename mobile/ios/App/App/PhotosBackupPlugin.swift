@@ -93,6 +93,15 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                     try? FileManager.default.removeItem(at: slot)
                     try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
                     try Data().write(to: file, options: .completeFileProtectionUntilFirstUserAuthentication)
+                    if let video = call.getString("video") {
+                        let handle = try FileHandle(forWritingTo: file)
+                        return PhotosMediaHandler.shared.copyVideo(video, to: handle) { copied in
+                            try? handle.close()
+                            if copied { return call.resolve() }
+                            try? FileManager.default.removeItem(at: file)
+                            call.reject("Could not prepare the file")
+                        }
+                    }
                 }
                 call.resolve()
             } catch {

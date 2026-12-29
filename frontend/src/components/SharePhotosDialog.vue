@@ -36,7 +36,7 @@ import LucideLink from '~icons/lucide/link'
 import LucideSend from '~icons/lucide/send'
 
 import { unlocked } from '../vault/session'
-import { originalFile } from '../vault/media'
+import { originalFile, stageOriginal } from '../vault/media'
 import type { Photo } from '../resources/photos'
 import { shareUrl, createShareLink } from '../resources/albums'
 import { downloadUrl } from '../resources/media'
@@ -115,7 +115,7 @@ async function sendToApps() {
         sharePhotos.files.map((name) => ({
           url: downloadUrl(name),
           name: rowOf(name)?.file_name ?? name,
-          open: rowOf(name)?.encrypted ?? sharePhotos.encrypted ? () => openOriginal(name) : undefined,
+          open: rowOf(name)?.encrypted ?? sharePhotos.encrypted ? (slot: number) => stageOriginal(rowOf(name) ?? ({ name } as Photo), slot) : undefined,
         })),
       )
       sharePhotos.open = false

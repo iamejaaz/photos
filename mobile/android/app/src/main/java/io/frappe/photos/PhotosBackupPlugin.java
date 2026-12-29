@@ -352,7 +352,7 @@ public class PhotosBackupPlugin extends Plugin {
     @PluginMethod
     public void stageFile(PluginCall call) {
         File file = staged(call.getInt("slot", 0), new File(call.getString("name", "photo")).getName());
-        String data = call.getString("data");
+        String data = call.getString("data"), video = call.getString("video");
         io.execute(() -> {
             try {
                 if (data == null) {
@@ -361,9 +361,15 @@ public class PhotosBackupPlugin extends Plugin {
                 }
                 try (OutputStream out = new FileOutputStream(file, data != null)) {
                     if (data != null) out.write(android.util.Base64.decode(data, android.util.Base64.DEFAULT));
+                    if (video != null) {
+                        PhotosVideoReader reader = PhotosVideoReader.get(video);
+                        if (reader == null) throw new IOException("Closed");
+                        reader.copy(out);
+                    }
                 }
                 call.resolve();
             } catch (IOException | RuntimeException e) {
+                if (video != null) file.delete();
                 call.reject("Could not prepare the file");
             }
         });

@@ -68,7 +68,7 @@ export async function stage(slot: number, name: string, file: Blob) {
     await plugin.stageFile({ slot, name, data: base64(await file.slice(at, at + PIECE).arrayBuffer()) })
 }
 
-export async function shareFiles(files: { url: string; name: string; open?: () => Promise<File> }[]) {
+export async function shareFiles(files: { url: string; name: string; open?: (slot: number) => Promise<{ name: string; mime: string }> }[]) {
   const { plugin } = await photosBackup()
   const total = files.length
   const progress = toast.loading(preparingText(1, total), { duration: Infinity })
@@ -83,9 +83,7 @@ export async function shareFiles(files: { url: string; name: string; open?: () =
         continue
       }
       toast.loading(preparingText(index + 1, total), { id: progress, duration: Infinity })
-      const file = await open()
-      await stage(index, file.name, file)
-      ready.push({ name: file.name, mime: file.type })
+      ready.push(await open(index))
     }
     await plugin.shareFiles({
       files: ready,

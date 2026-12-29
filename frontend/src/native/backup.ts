@@ -26,7 +26,7 @@ export type BackupFolder = { id: string; name?: string; count?: number }
 
 export type PhotosBackupPlugin = {
   setVaultKey(options: { key: string; site: string; user: string }): Promise<void>
-  stageFile(options: { slot: number; name: string; data?: string }): Promise<void>
+  stageFile(options: { slot: number; name: string; data?: string; video?: string }): Promise<void>
   saveVaultPhoto(options: { slot: number; name: string; mime: string }): Promise<void>
   configure(options: {
     site: string

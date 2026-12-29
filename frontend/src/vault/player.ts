@@ -34,6 +34,7 @@ async function openOnDevice(path: string, mime: string, { key, header, macs, sta
   key.fill(0)
   const { id, url } = await opening
   return {
+    id,
     url,
     size,
     wake: () => void plugin.wakeVideo({ id }).catch(() => {}),
@@ -107,6 +108,7 @@ export async function openStream(path: string, mime: string, source: Source) {
     throw error
   }
   return {
+    id,
     url: window.location.origin + PATH + id,
     size,
     wake,

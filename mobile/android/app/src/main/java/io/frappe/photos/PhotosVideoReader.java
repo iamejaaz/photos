@@ -5,6 +5,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,7 +33,7 @@ final class PhotosVideoReader {
     private final long start, total;
     private final int last;
     private final Map<Integer, Slot> slots = new LinkedHashMap<>(KEEP, 0.75f, true);
-    private Set<Integer> wanted;
+    private Set<Integer> wanted, copying = new HashSet<>();
     private boolean awake, closed;
 
     private static final class Slot {
@@ -130,6 +131,29 @@ final class PhotosVideoReader {
         }
     }
 
+    void copy(OutputStream out) throws IOException {
+        byte[] buffer = new byte[1 << 16];
+        try {
+            for (long at = 0; at < size; ) {
+                if (at % CHUNK == 0) copyFrom((int) (at / CHUNK));
+                int read = read(at, buffer, 0, buffer.length);
+                out.write(buffer, 0, read);
+                at += read;
+            }
+        } finally {
+            Arrays.fill(buffer, (byte) 0);
+            synchronized (this) { copying = new HashSet<>(); }
+        }
+    }
+
+    private synchronized void copyFrom(int index) throws IOException {
+        copying = new HashSet<>();
+        for (int each = index; each <= Math.min(index + AHEAD, last); each++) {
+            copying.add(each);
+            slotFor(each);
+        }
+    }
+
     InputStream play(long from) {
         return new InputStream() {
             private long at = from;
@@ -174,7 +198,7 @@ final class PhotosVideoReader {
         for (Iterator<Map.Entry<Integer, Slot>> all = slots.entrySet().iterator(); all.hasNext(); ) {
             Map.Entry<Integer, Slot> entry = all.next();
             Slot slot = entry.getValue();
-            if (slot.waiting > 0 || (slot.bytes == null ? wanted.contains(entry.getKey()) : slots.size() <= KEEP)) continue;
+            if (slot.waiting > 0 || (slot.bytes == null ? wanted.contains(entry.getKey()) || copying.contains(entry.getKey()) : slots.size() <= KEEP)) continue;
             all.remove();
             drop(slot);
         }

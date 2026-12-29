@@ -27,6 +27,7 @@ final class PhotosVideoReader {
     private var slots: [Int: Slot] = [:]
     private var used: [Int] = []
     private var wanted: Set<Int>
+    private var copying: Set<Int> = []
     private var parked: [Int: () -> Void] = [:]
     private var tickets = 0
     private var asleep = true
@@ -72,6 +73,23 @@ final class PhotosVideoReader {
             serve(ticket, index, range, playing: playing, done: done)
         }
         return ticket
+    }
+
+    func copy(from position: Int = 0, _ write: @escaping (Data) -> Bool, done: @escaping (Bool) -> Void) {
+        guard !closed, position < size else {
+            copying = []
+            return done(!closed)
+        }
+        let index = position / Self.chunk
+        copying = Set(index...min(index + Self.ahead, last))
+        copying.sorted().forEach { _ = slot($0) }
+        _ = read(position..<min(position + Self.chunk, size)) { piece in
+            guard let piece, write(piece) else {
+                self.copying = []
+                return done(false)
+            }
+            self.copy(from: position + piece.count, write, done: done)
+        }
     }
 
     func cancel(_ ticket: Int) {
@@ -167,7 +185,7 @@ final class PhotosVideoReader {
     private func prune() {
         for index in used {
             guard let slot = slots[index], slot.waiting.isEmpty else { continue }
-            if slot.bytes.isEmpty ? !wanted.contains(index) : slots.count > Self.keep { drop(index) }
+            if slot.bytes.isEmpty ? !wanted.contains(index) && !copying.contains(index) : slots.count > Self.keep { drop(index) }
         }
     }
 

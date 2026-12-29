@@ -479,18 +479,38 @@ export async function originalFile(photo: Photo) {
   }
 }
 
+export async function stageOriginal(photo: Photo, slot: number) {
+  const entry = (photo.album ? shared : personal).get(photo.name)
+  const { photosBackup } = await import('../native/backup')
+  const { plugin } = await photosBackup()
+  let staged = false
+  if (entry?.meta?.mime.startsWith('video/')) {
+    await prepareVideo(photo.name, photo.album)
+    const video = entry.stream?.id
+    if (video)
+      staged = await plugin.stageFile({ slot, name: entry.meta.name, video }).then(
+        () => true,
+        () => false,
+      )
+  }
+  if (!staged) {
+    const { name, blob } = await originalFile(photo)
+    const { stage } = await import('../native/save')
+    await stage(slot, name, blob)
+  }
+  mediaKey(photo.album)
+  const { name, mime } = (photo.album ? shared : personal).get(photo.name)!.meta!
+  return { name, mime }
+}
+
 export async function saveOriginal(photo: Photo) {
-  const entries = photo.album ? shared : personal
-  const url = await prepareOriginal(photo.name, photo.album)
-  const { name, mime } = entries.get(photo.name)!.meta!
   if (import.meta.env.VITE_NATIVE) {
     const { photosBackup } = await import('../native/backup')
     const { plugin } = await photosBackup()
-    const { stage } = await import('../native/save')
-    await stage(0, name, await (await fetch(url)).blob())
-    mediaKey(photo.album)
-    await plugin.saveVaultPhoto({ slot: 0, name, mime })
+    await plugin.saveVaultPhoto({ slot: 0, ...(await stageOriginal(photo, 0)) })
   } else {
+    const url = await prepareOriginal(photo.name, photo.album)
+    const { name } = (photo.album ? shared : personal).get(photo.name)!.meta!
     const link = document.createElement('a')
     link.href = url
     link.download = name
