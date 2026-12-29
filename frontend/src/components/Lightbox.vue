@@ -256,8 +256,8 @@
                   enter-active-class="transition-opacity delay-500 duration-200"
                   enter-from-class="opacity-0"
                 >
-                  <div class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-                    <LoadingIndicator class="size-8 text-white" />
+                  <div class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2">
+                    <LoadingIndicator class="block size-8 text-white" />
                   </div>
                 </Transition>
               </StyleLayer>
