@@ -1,11 +1,11 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, open, seal, sodium, streamKey, type Preview } from './crypto'
+import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, isHeic, open, seal, sodium, streamKey, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
-import { savePacket, savedPacket, savedPackets } from './packets'
+import { keepOriginal, keptOriginal, savePacket, savedPacket, savedPackets } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { turnImage, videoTurn } from './turn'
 import { canStream, closeStreams, isStream, openStream } from './player'
@@ -16,6 +16,7 @@ type Entry = {
   wrap?: FileWrap
   still?: FileWrap
   owners?: Set<AbortSignal>
+  own?: boolean
   title: string
   revision?: string
   meta?: Omit<Preview, 'thumb'>
@@ -29,6 +30,8 @@ type Entry = {
   opening?: Promise<string>
   whole?: boolean
   url?: string
+  view?: string
+  viewing?: Promise<string>
   motion?: string
   embedded?: Blob
 }
@@ -59,12 +62,14 @@ let controller = new AbortController()
 
 function release(entry: Entry) {
   if (entry.url) URL.revokeObjectURL(entry.url)
+  if (entry.view) URL.revokeObjectURL(entry.view)
   if (entry.motion) URL.revokeObjectURL(entry.motion)
   entry.stream?.close()
   entry.stream = undefined
   entry.motion = undefined
   entry.embedded = undefined
   entry.url = undefined
+  entry.view = undefined
   originals.delete(entry)
 }
 
@@ -103,7 +108,7 @@ export function localSource(name: string, thumb = false, album?: string) {
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
   if (thumb && entry.thumb) return entry.thumb
-  return entry.stream?.url || entry.url || 'data:,'
+  return entry.stream?.url || entry.view || entry.url || 'data:,'
 }
 
 export const isEncrypted = (name: string) => personal.has(name) || shared.has(name)
@@ -166,7 +171,7 @@ async function readPreviews(names: string[], signal: AbortSignal, album?: string
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
-export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string; own?: number }>(
+export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & Partial<Pick<Photo, 'metadata'>> & { modified?: string; own?: number }>(
   rows: T[],
   request?: AbortSignal,
   keep?: (row: T) => boolean,
@@ -212,6 +217,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           context: albumContext(activeAlbum!.epoch, row.name),
         }
       }
+      if (!album && row.own) entry.own = true
       try {
         if (!entry.meta || (!album && row.own && !entry.details && entry.meta.ownerInfo)) {
           const target = entry
@@ -270,9 +276,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           if (edits.still?.title === entry.title) await turnStill(row as unknown as Photo, entry, edits.still.turn)
         }
         else if (sealed === null) forgetEdits(row.name)
-      } catch {
+      } catch (error) {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-        Object.assign(row, {
+        const { status = 0 } = error as { status?: number }
+        if (!album && late.has(row.name) && (error instanceof TypeError || status === 429 || status >= 500)) row.metadata = 'retry'
+        else Object.assign(row, {
           file_name: __('Cannot verify photo. Refresh to retry.'),
           metadata: 'unavailable',
         })
@@ -322,6 +330,43 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   return rows
 }
 
+export const late = new Set<string>()
+export const isWaiting = (row?: Pick<Photo, 'metadata'>) => row?.metadata === 'waiting'
+export function hold(rows: Photo[]) {
+  for (const row of rows) {
+    row.metadata = 'waiting'
+    late.add(row.name)
+  }
+}
+
+export function isOpened(row: Pick<Photo, 'name' | 'file_name'> & { modified?: string }) {
+  const entry = personal.get(row.name)
+  return Boolean(entry?.meta && entry.title === row.file_name && entry.revision === row.modified)
+}
+
+const opening = new Map<string, Promise<unknown>>()
+export async function openRows(rows: Photo[]): Promise<void> {
+  const jobs = new Set<Promise<unknown>>()
+  const fresh: Photo[] = []
+  for (const row of rows.filter(isWaiting)) {
+    const job = opening.get(row.name)
+    if (job) jobs.add(job)
+    else fresh.push(row)
+  }
+  for (let at = 0; at < fresh.length; at += BATCH) {
+    const part = fresh.slice(at, at + BATCH)
+    const opened = part.map((row) => ({ ...row }))
+    const job = hydrate(opened)
+      .then(() => part.forEach((row, index) => Object.assign(row, opened[index])))
+      .finally(() => part.forEach((row) => opening.delete(row.name)))
+    part.forEach((row) => opening.set(row.name, job))
+    jobs.add(job)
+  }
+  if (!jobs.size) return
+  await Promise.all(jobs)
+  return openRows(rows)
+}
+
 async function turnStill(row: Photo, entry: Entry, turn: number) {
   if (turn % 2) {
     const still = entry.thumb!
@@ -354,7 +399,7 @@ export async function checkVideo(photo: Photo, { videoWidth, videoHeight }: HTML
   if (photo.own !== 0 && 'edits' in photo) await saveEdits(photo.name, { still: { title: entry.title, turn } })
 }
 
-export async function prepareOriginal(name: string, album?: string): Promise<string> {
+export async function prepareOriginal(name: string, album?: string, keeping = true): Promise<string> {
   const key = mediaKey(album)
   const entries = album ? shared : personal
   const entry = entries.get(name)
@@ -366,12 +411,21 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
   }
   const existing = pending.get(entry)
   if (existing) return existing
-  const size = entry.packetSize
-  const job = (async () => {
-    const file = await (await readEncrypted('original', name, controller.signal, album)).blob()
+  const { digest, packetSize: size, own } = entry
+  const { signal } = controller
+  const unpack = async (file: Blob) => {
     const header = await file.slice(8, 8 + size).arrayBuffer()
-    if ((await fingerprint(header)) !== entry.digest) throw new Error(__('Preview changed'))
-    const plain = await decryptBlob(key, entry.title, file, entry.wrap)
+    if ((await fingerprint(header)) !== digest) throw new Error(__('Preview changed'))
+    return decryptBlob(key, entry.title, file, entry.wrap)
+  }
+  const job = (async () => {
+    const kept = own && (await keptOriginal(name, digest!))
+    let plain = kept && (await unpack(kept).catch(() => undefined))
+    if (!plain) {
+      const file = await (await readEncrypted('original', name, signal, album)).blob()
+      plain = await unpack(file)
+      if (own && keeping && !signal.aborted) void keepOriginal(name, digest!, file)
+    }
     if (mediaKey(album) !== key || entries.get(name) !== entry) throw new Error(__('Photos locked'))
     keep(entry)
     if (entry.meta?.motionOffset) entry.embedded = plain.slice(entry.meta.motionOffset, undefined, 'video/mp4')
@@ -379,6 +433,24 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
   })().finally(() => pending.delete(entry))
   pending.set(entry, job)
   return job
+}
+
+export async function prepareView(name: string, album?: string) {
+  const url = await prepareOriginal(name, album)
+  const entry = (album ? shared : personal).get(name)
+  if (!import.meta.env.VITE_NATIVE || !entry || !isHeic(entry.meta?.mime ?? '')) return url
+  return entry.view ?? (entry.viewing ??= showHeic(entry, url).finally(() => (entry.viewing = undefined)))
+}
+
+async function showHeic(entry: Entry, url: string) {
+  try {
+    const { decodeHeic } = await import('./heic')
+    const { blob } = await decodeHeic(await (await fetch(url)).blob())
+    if (entry.url === url) entry.view = URL.createObjectURL(blob)
+  } catch {
+    return url
+  }
+  return entry.view ?? url
 }
 
 async function openVideo(name: string, entry: Entry, album?: string) {
@@ -496,7 +568,7 @@ export async function prepareLive({ name, album, live_video }: Pick<Photo, 'name
 
 export async function originalFile(photo: Photo) {
   const entries = photo.album ? shared : personal
-  const url = await prepareOriginal(photo.name, photo.album)
+  const url = await prepareOriginal(photo.name, photo.album, false)
   const { name, date, ...meta } = entries.get(photo.name)!.meta!
   const live = meta.live || photo.live_video
   const blob = await (await fetch(url)).blob()

@@ -103,7 +103,55 @@ export async function unlockBackup() {
 
 export function activeEnvelope() {
   currentKey()
+  if (!active!.envelope) throw new Error(__('Connect to the internet and try again.'))
   return active!.envelope
+}
+
+export const unreachable = (error: unknown) => {
+  const { status } = error as { status?: number }
+  return !status || status >= 500
+}
+
+export function confirmLater(scope: string) {
+  const key = currentKey()
+  let checking = false
+  const check = async () => {
+    if (active?.key !== key || active.envelope) return stop()
+    if (checking) return
+    checking = true
+    try {
+      const { trustScope } = await import('./trust')
+      const account = await vaultStatus()
+      const same = account.envelope && scope === (await trustScope(siteOrigin(), account.user, account.envelope))
+      if (active?.key !== key) return stop()
+      if (!same) return refuse()
+      const { registerSharing, useSharing } = await import('./albums')
+      await useSharing(key, account.sharing).catch(() => {})
+      if (active?.key !== key) return stop()
+      active.envelope = account.envelope!
+      stop()
+      if (import.meta.env.VITE_NATIVE) void provisionBackup()
+      void registerSharing(key).catch(() => {})
+      void import('./copies').then(({ retireCopies }) => retireCopies(key)).catch(() => {})
+    } catch (error) {
+      if (active?.key === key && !unreachable(error)) refuse()
+    } finally {
+      checking = false
+    }
+  }
+  const refuse = () => {
+    stop()
+    lock()
+    window.location.reload()
+  }
+  const timer = setInterval(check, 15000)
+  const unwatch = watch(offline, (now) => now || check())
+  window.addEventListener('online', check)
+  const stop = () => {
+    clearInterval(timer)
+    unwatch()
+    window.removeEventListener('online', check)
+  }
 }
 
 export function activate(key: VaultKey, user: string, envelope: string) {

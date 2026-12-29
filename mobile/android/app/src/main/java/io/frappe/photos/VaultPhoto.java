@@ -8,6 +8,7 @@ import android.util.Base64;
 import android.media.MediaMetadataRetriever;
 import java.io.FileInputStream;
 import java.security.SecureRandom;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -51,7 +52,7 @@ final class VaultPhoto {
         return value.toString();
     }
 
-    static synchronized void encrypt(File target, byte[] key, String filename, Source source, String name, String mime,
+    static void encrypt(File target, byte[] key, String filename, Source source, String name, String mime,
                         long size, long date) throws IOException {
         try {
             JSONObject metadata = new JSONObject().put("name", name).put("mime", mime).put("size", size)
@@ -145,21 +146,76 @@ final class VaultPhoto {
         byte[] fileKey = null;
         try {
             fileKey = open(in, key, "key:" + id, WRAP);
-            byte[] preview = open(in, fileKey, "preview:" + id, length - 64 - WRAP);
-            String json = new String(preview, StandardCharsets.UTF_8);
-            if (!java.util.Arrays.equals(preview, json.getBytes(StandardCharsets.UTF_8)) ||
-                    !validPreview(new JSONObject(json), size)) throw new InvalidBackup("Invalid backup metadata");
+            checkPreview(in, fileKey, id, length, size);
             byte[] header = new byte[SecretStream.HEADERBYTES];
             in.readFully(header);
             if (SODIUM.crypto_secretstream_xchacha20poly1305_init_pull(state, header, fileKey) != 0)
                 throw new InvalidBackup("Invalid stream header");
             stream(in, null, state, size, title, key);
-        } catch (JSONException e) {
-            throw new InvalidBackup(e);
         } finally {
             state.clear();
             java.util.Arrays.fill(state.k, (byte) 0);
             if (fileKey != null) java.util.Arrays.fill(fileKey, (byte) 0);
+        }
+    }
+
+    static String details(Source source, String mime) {
+        if (!mime.startsWith("image/")) return null;
+        try (InputStream in = source.open()) {
+            ExifInterface exif = new ExifInterface(in);
+            JSONObject details = new JSONObject();
+            String camera = camera(exif.getAttribute(ExifInterface.TAG_MAKE), exif.getAttribute(ExifInterface.TAG_MODEL));
+            if (!camera.isEmpty()) details.put("camera", camera);
+            float[] point = new float[2];
+            if (exif.getLatLong(point) && (point[0] != 0 || point[1] != 0)) {
+                details.put("latitude", Math.round(point[0] * 1e6) / 1e6);
+                details.put("longitude", Math.round(point[1] * 1e6) / 1e6);
+            }
+            return details.length() == 0 ? null : details.toString();
+        } catch (IOException | JSONException | RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    static String camera(String make, String model) {
+        String[] words = ((make == null ? "" : make) + " " + (model == null ? "" : model)).trim().split("\\s+");
+        int start = 0;
+        for (int i = words.length - 1; i > 0; i--) if (words[i].equalsIgnoreCase(words[0])) start = i;
+        StringBuilder camera = new StringBuilder(words[start]);
+        for (int i = start + 1; i < words.length; i++) camera.append(' ').append(words[i]);
+        return camera.substring(0, Math.min(140, camera.length()));
+    }
+
+    static String index(byte[] key, String node, String details) throws IOException {
+        ByteArrayOutputStream packet = new ByteArrayOutputStream();
+        seal(new DataOutputStream(packet), key, "index:" + node, details.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(packet.toByteArray(), Base64.NO_WRAP);
+    }
+
+    static boolean proves(byte[] packet, long stored, byte[] key, String title, long size) {
+        if (size <= 0 || packet.length <= OVERHEAD || !title.equals(new String(packet, 0, 64, StandardCharsets.US_ASCII) + ".penc")
+                || stored != 8 + packet.length + SecretStream.HEADERBYTES + size + SecretStream.ABYTES * ((size + CHUNK - 1) / CHUNK)) return false;
+        String id = title.substring(0, 64);
+        byte[] fileKey = null;
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(packet, 64, packet.length - 64))) {
+            fileKey = open(in, key, "key:" + id, WRAP);
+            checkPreview(in, fileKey, id, packet.length, size);
+            return true;
+        } catch (IOException e) {
+            return false;
+        } finally {
+            if (fileKey != null) java.util.Arrays.fill(fileKey, (byte) 0);
+        }
+    }
+
+    private static void checkPreview(DataInputStream in, byte[] fileKey, String id, int length, long size) throws IOException {
+        byte[] preview = open(in, fileKey, "preview:" + id, length - 64 - WRAP);
+        String json = new String(preview, StandardCharsets.UTF_8);
+        try {
+            if (!java.util.Arrays.equals(preview, json.getBytes(StandardCharsets.UTF_8)) ||
+                    !validPreview(new JSONObject(json), size)) throw new InvalidBackup("Invalid backup metadata");
+        } catch (JSONException e) {
+            throw new InvalidBackup(e);
         }
     }
 

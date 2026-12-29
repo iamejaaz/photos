@@ -1,5 +1,5 @@
 import { ref, watch } from 'vue'
-import { hydrate } from '../vault/media'
+import { hold, hydrate, isOpened } from '../vault/media'
 import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
@@ -75,6 +75,7 @@ export interface MonthCount {
 }
 const PHOTOS = 'photos.api.photos'
 const CHUNK = 12
+export const FIRST_PAGE = 36
 export const isVideo = (photo: Photo) => photo.mime_type?.startsWith('video/')
 const personal = new Set([
   'timeline',
@@ -130,6 +131,7 @@ export async function fetchPage(
   signal?: AbortSignal,
   show?: (rows: Photo[]) => void,
   ready?: Promise<unknown>,
+  lazy = false,
 ): Promise<Page> {
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
@@ -175,19 +177,26 @@ export async function fetchPage(
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     await ready
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-    if (include && method === 'timeline' && !args.start && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
-      keepRows(page.rows)
+    if (include && method === 'timeline' && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
+      keepRows(page.rows, Number(args.start || 0), page.has_next)
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
-    if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
-    else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted)) {
+    const album = target === 'photos.api.albums.album_photos' ? String(args.album) : undefined
+    const now = lazy && include
+      ? page.rows.filter((row, at) => !row.encrypted || isOpened(row) || (!args.start && at < FIRST_PAGE))
+      : page.rows
+    if (now.length < page.rows.length) {
+      const names = new Set(now.map((row) => row.name))
+      hold(page.rows.filter((row) => !names.has(row.name)))
+    }
+    if (album || include || (target === 'photos.api.albums.album_candidates' && args.encrypted)) {
       if (show && !matches) {
-        const chunks = Array.from({ length: Math.ceil(page.rows.length / CHUNK) }, (_, i) =>
-          page.rows.slice(i * CHUNK, (i + 1) * CHUNK),
+        const chunks = Array.from({ length: Math.ceil(now.length / CHUNK) }, (_, i) =>
+          now.slice(i * CHUNK, (i + 1) * CHUNK),
         )
-        const jobs = chunks.map((chunk) => hydrate(chunk, signal))
+        const jobs = chunks.map((chunk) => hydrate(chunk, signal, undefined, album))
         void Promise.allSettled(jobs)
         for (const job of jobs) show(await job)
-      } else await hydrate(page.rows, signal, matches)
+      } else await hydrate(now, signal, matches, album)
     }
     if (!matches) return page
     scanned += page.rows.length

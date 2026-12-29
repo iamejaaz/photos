@@ -31,7 +31,7 @@ export async function privateCall<T>(method: string, data: object = {}): Promise
     headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
     body: JSON.stringify(data),
   })
-  if (!response.ok) throw new Error(__('Could not reach Photos. Try again.'))
+  if (!response.ok) throw Object.assign(new Error(__('Could not reach Photos. Try again.')), { status: response.status })
   const { message } = await response.json()
   if (message === undefined) throw new Error(__('Unexpected response from Photos'))
   return message

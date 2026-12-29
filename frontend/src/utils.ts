@@ -10,11 +10,32 @@ export const UNREAD = 'unread'
 export const isUnread = (photo: Photo) => photo.metadata === null
 
 // Keep pagination in server coordinates and sort the loaded set using the grid's date parser.
+const times = new Map<string, number>()
+export function timeOf({ taken }: Pick<Photo, 'taken'>) {
+  let time = times.get(taken)
+  if (time === undefined) times.set(taken, (time = dayjs(taken).valueOf()))
+  return time
+}
+
 export function captureOrder(rows: Photo[]) {
   return rows
-    .map((row) => ({ row, time: dayjs(row.taken).valueOf() }))
+    .map((row) => ({ row, time: timeOf(row) }))
     .sort((a, b) => b.time - a.time)
     .map(({ row }) => row)
+}
+
+type Day = { key: string; label: string; month: string; recent: boolean }
+let days = { today: '', known: new Map<string, Day>() }
+function dayOf(value: string) {
+  const today = new Date().toDateString()
+  if (days.today !== today) days = { today, known: new Map() }
+  let day = days.known.get(value)
+  if (!day) {
+    const date = dayjs(value)
+    day = { key: date.format('YYYY-MM-DD'), label: dayLabel(date), month: date.format('MMMM YYYY'), recent: isRecent(date) }
+    days.known.set(value, day)
+  }
+  return day
 }
 
 export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHeaders?: boolean) {
@@ -24,15 +45,13 @@ export function dayGroups(photos: Photo[], groupBy?: 'taken' | 'added', monthHea
   let previousMonth = ''
   for (const photo of photos) {
     if (unread.length && isUnread(photo)) continue
-    const taken = dayjs((groupBy === 'added' && photo.added) || photo.taken)
-    const key = taken.format('YYYY-MM-DD')
+    const { key, label, month, recent } = dayOf((groupBy === 'added' && photo.added) || photo.taken)
     let group = result[result.length - 1]
     if (!group || group.key !== key) {
-      const month = taken.format('MMMM YYYY')
       group = {
         key,
-        label: dayLabel(taken),
-        month: monthHeaders && month !== previousMonth && !isRecent(taken) ? month : null,
+        label,
+        month: monthHeaders && month !== previousMonth && !recent ? month : null,
         photos: [],
       }
       previousMonth = month

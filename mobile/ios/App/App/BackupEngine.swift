@@ -1,5 +1,6 @@
 import AVFoundation
 import BackgroundTasks
+import CoreLocation
 import CryptoKit
 import Foundation
 import ImageIO
@@ -31,6 +32,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private var backgrounded = true
     private var extensionID = UIBackgroundTaskIdentifier.invalid
     private var deadline: DispatchWorkItem?
+    private var largeRun = false
     var onStatus: (() -> Void)?
 
     var network: String {
@@ -47,6 +49,18 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             self?.networkChanged(online: path.status == .satisfied, wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive)
         }
         monitor.start(queue: .main)
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateScreen() }
+            }
+        }
+    }
+
+    @MainActor private func updateScreen() {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = largeRun
+        let low = device.batteryState == .unplugged && device.batteryLevel <= 0.2
+        UIApplication.shared.isIdleTimerDisabled = largeRun && !backgrounded && !low
     }
 
     private func networkChanged(online: Bool, wifiAvailable: Bool) {
@@ -115,6 +129,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     // processing has its own expiration handler and can run for much longer.
     @MainActor func enteredBackground() {
         backgrounded = true
+        updateScreen()
         guard let run = task, extensionID == .invalid else { return }
         let app = UIApplication.shared
         extensionID = app.beginBackgroundTask(withName: "Photos backup") {
@@ -146,6 +161,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     @MainActor func enteredForeground() {
         backgrounded = false
+        updateScreen()
         endExtension()
         if task?.isCancelled == true { changedWhileRunning = true }
     }
@@ -187,8 +203,10 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if !Task.isCancelled && (!wifiOnly || self.wifiAvailable == true) {
-                await self.run(wifiOnly: wifiOnly, brief: brief)
+                await self.run(wifiOnly: wifiOnly, brief: brief, scheduled: scheduled)
             }
+            self.largeRun = false
+            self.updateScreen()
             self.endExtension()
             self.task = nil
             self.onStatus?()
@@ -224,9 +242,10 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
-    private func run(wifiOnly: Bool, brief: Bool) async {
+    private func run(wifiOnly: Bool, brief: Bool, scheduled: Bool) async {
         let client = BackupClient(store: store, wifiOnly: wifiOnly)
         guard let vault = client.vault, client.active else { return }
+        defer { store.saveDone() }
         defer {
             if Task.isCancelled && !brief {
                 try? client.ifActive(evenIfCancelled: true) {
@@ -278,12 +297,18 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 store.setAttention(attention, reason: reason)
             }
             emit()
+            if !scheduled && pending.count > 50 {
+                await MainActor.run {
+                    largeRun = true
+                    updateScreen()
+                }
+            }
             var cursor = 0
             while cursor < pending.count {
-                var batch: [(asset: PHAsset, file: URL, name: String, mime: String, title: String, size: Int)] = []
+                var batch: [Staged] = []
                 var stagedBytes = 0
                 defer { batch.forEach { try? manager.removeItem(at: $0.file) } }
-                while cursor < pending.count, batch.count < (brief ? 5 : 25), stagedBytes < 64 * 1024 * 1024 {
+                while cursor < pending.count, batch.count < (brief ? 5 : 24), stagedBytes < 64 * 1024 * 1024 {
                     guard client.active else { return }
                     let asset = pending[cursor]
                     if asset.mediaType == .video && !batch.isEmpty { break }
@@ -301,46 +326,56 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 if batch.isEmpty { continue }
                 let titles = batch.map { $0.title }
                 var wanted = try await client.retrying { _ in try await client.missing(titles) }
-                for (asset, file, name, mime, title, size) in batch {
-                    guard client.active else { return }
-                    if asset.mediaType == .video && !store.includeVideos { continue }
-                    do {
-                        guard size > 0 else {
-                            throw BackupError.rejected("Cannot check source size")
-                        }
-                        let taken = asset.creationDate ?? Date()
-                        if wanted.contains(title) {
-                            let target = staging.appendingPathComponent(UUID().uuidString)
-                            defer { try? manager.removeItem(at: target) }
-                            try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
-                                date: taken, title: title, key: vault,
-                                width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
-                            try manager.removeItem(at: file)
-                            try await client.retrying { tried in
-                                var stored = false
-                                if tried > 0 { stored = try await client.missing([title]).isEmpty }
-                                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+                let present = batch.filter { !wanted.contains($0.title) }.map { ($0.title, $0.size) }
+                let proven = try await client.proven(Dictionary(present, uniquingKeysWith: { first, _ in first }))
+                try await withThrowingTaskGroup(of: (at: Int, result: Result<Sent, Error>)?.self) { group in
+                    var waiting = Array(batch.indices)
+                    var sending = Set<String>()
+                    while true {
+                        while sending.count < Self.uploadsAtOnce, let next = waiting.firstIndex(where: { !sending.contains(batch[$0].title) }) {
+                            guard client.active else { throw BackupError.signedOut }
+                            let at = waiting.remove(at: next)
+                            let item = batch[at]
+                            if item.asset.mediaType == .video && !store.includeVideos { continue }
+                            let missing = wanted.contains(item.title)
+                            sending.insert(item.title)
+                            group.addTask {
+                                guard missing || !proven.contains(item.title) else { return (at, .success(("", nil))) }
+                                do {
+                                    return (at, .success(try await self.send(item, missing: missing, client: client, vault: vault, folder: folder)))
+                                } catch {
+                                    return (at, .failure(error))
+                                }
                             }
+                        }
+                        guard let answer = try await group.next() else { break }
+                        guard let (at, result) = answer else { continue }
+                        let (asset, _, name, _, title, _) = batch[at]
+                        sending.remove(title)
+                        do {
+                            let sent = try result.get()
                             wanted.remove(title)
-                        } else {
-                            try await client.retrying { _ in
-                                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
+                            dropsInRow = 0
+                            try client.ifActive {
+                                store.markDone(key(asset), hash: title)
+                                done += 1
+                                store.progress(total: items.count + store.pendingClips, done: done)
                             }
+                            emit()
+                            if let details = sent.details {
+                                group.addTask {
+                                    await client.index(sent.node, details: details)
+                                    return nil
+                                }
+                            }
+                        } catch BackupError.rejected(let message) {
+                            try client.ifActive { hold(key(asset), name + ": " + message) }
+                        } catch where BackupClient.retryable(error) {
+                            dropped = true
+                            dropsInRow += 1
+                            if dropsInRow >= Self.maxDropsInRow { throw error }
+                            skipped = "Some items did not upload. Backup will try them again."
                         }
-                        dropsInRow = 0
-                        try client.ifActive {
-                            store.markDone(key(asset), hash: title)
-                            done += 1
-                            store.progress(total: items.count + store.pendingClips, done: done)
-                        }
-                        emit()
-                    } catch BackupError.rejected(let message) {
-                        try client.ifActive { hold(key(asset), name + ": " + message) }
-                    } catch where BackupClient.retryable(error) {
-                        dropped = true
-                        dropsInRow += 1
-                        if dropsInRow >= Self.maxDropsInRow { throw error }
-                        skipped = "Some items did not upload. Backup will try them again."
                     }
                 }
             }
@@ -356,6 +391,40 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         } catch {
             if client.active && !brief { store.finished("Backup paused. Check your connection and available space.") }
         }
+    }
+
+    private typealias Staged = (asset: PHAsset, file: URL, name: String, mime: String, title: String, size: Int)
+    private typealias Sent = (node: String, details: VaultPhoto.Details?)
+
+    private static var uploadsAtOnce: Int {
+        let device = ProcessInfo.processInfo
+        return device.isLowPowerModeEnabled || device.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 1 : 3
+    }
+
+    private func send(_ item: Staged, missing: Bool, client: BackupClient, vault: SymmetricKey, folder: String) async throws -> Sent {
+        let (asset, file, name, mime, title, size) = item
+        guard size > 0 else { throw BackupError.rejected("Cannot check source size") }
+        let taken = asset.creationDate ?? Date()
+        guard missing else {
+            let node = try await client.retrying { _ in
+                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
+            }
+            return (node, nil)
+        }
+        let manager = FileManager.default
+        let target = staging.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: target) }
+        try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
+            date: taken, title: title, key: vault,
+            width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
+        let details = VaultPhoto.details(file, mime: mime, location: asset.location)
+        try manager.removeItem(at: file)
+        let node = try await client.retrying { tried in
+            var stored = false
+            if tried > 0 { stored = try await client.missing([title]).isEmpty }
+            return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+        }
+        return (node, details)
     }
 
     private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String,
@@ -616,6 +685,62 @@ enum VaultPhoto {
               let bytes = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet.dropFirst(id.count).prefix(wrappedSize)), secretKey: master,
                                        additionalData: Array("PHS1:key:".utf8) + id) else { throw BackupError.rejected("Invalid encrypted backup") }
         return bytes
+    }
+
+    struct Details: Encodable {
+        var camera: String?
+        var latitude, longitude: Double?
+    }
+
+    static func details(_ file: URL, mime: String, location: CLLocation?) -> Details? {
+        guard mime.hasPrefix("image/") else { return nil }
+        var details = Details()
+        let source = CGImageSourceCreateWithURL(file as CFURL, nil)
+        let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any]
+        let tags = properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let words = [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel].compactMap { tags?[$0] as? String }
+            .joined(separator: " ").split(whereSeparator: \.isWhitespace).map(String.init)
+        if let first = words.first {
+            let start = words.dropFirst().firstIndex { $0.lowercased() == first.lowercased() } ?? 0
+            details.camera = String(words[start...].joined(separator: " ").prefix(140))
+        }
+        if let point = location?.coordinate, CLLocationCoordinate2DIsValid(point) {
+            details.latitude = (point.latitude * 1_000_000).rounded() / 1_000_000
+            details.longitude = (point.longitude * 1_000_000).rounded() / 1_000_000
+        }
+        return details.camera == nil && details.latitude == nil ? nil : details
+    }
+
+    static func index(_ details: Details, node: String, key: SymmetricKey) throws -> String {
+        var master = key.withUnsafeBytes { Array($0) }
+        defer { Sodium().utils.zero(&master) }
+        return try seal(Array(JSONEncoder().encode(details)), key: master, context: "index:" + node).base64EncodedString()
+    }
+
+    static func proven(_ data: Data, sizes: [String: Int], key: SymmetricKey) -> Set<String> {
+        var found = Set<String>()
+        var rest = data
+        while rest.count > 4 {
+            let length = rest.prefix(4).reduce(0) { $0 * 256 + Int($1) }
+            rest = Data(rest.dropFirst(4))
+            guard let head = try? JSONSerialization.jsonObject(with: rest.prefix(length)) as? [String: Any],
+                  let count = head["size"] as? Int, count >= 0, count <= rest.count - length else { break }
+            let packet = Data(rest.dropFirst(length).prefix(count))
+            rest = Data(rest.dropFirst(length + count))
+            if let title = head["title"] as? String, let size = sizes[title], let stored = head["stored"] as? Int,
+               proves(packet, stored: stored, title: title, size: size, key: key) { found.insert(title) }
+        }
+        return found
+    }
+
+    private static func proves(_ packet: Data, stored: Int, title: String, size: Int, key: SymmetricKey) -> Bool {
+        guard size > 0, stored == 8 + packet.count + Stream.HeaderBytes + size + Stream.ABytes * ((size + block - 1) / block),
+              var fileKey = try? fileKey(packet, title: title, key: key) else { return false }
+        defer { Sodium().utils.zero(&fileKey) }
+        let id = String(title.dropLast(5))
+        guard let preview = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet.dropFirst(64 + wrappedSize)), secretKey: fileKey,
+                                         additionalData: Array(("PHS1:preview:" + id).utf8)) else { return false }
+        return validPreview(Data(preview), size: size)
     }
 
     static func liveKey(_ clip: [UInt8], still: [UInt8], node: String) throws -> String {

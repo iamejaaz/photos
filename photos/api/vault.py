@@ -327,11 +327,16 @@ def second_way(account):
     return bool(account.has_password or account.recovery_saved or json.loads(account.passkey or "[]"))
 
 
+def _titles(names, limit):
+    names = json.loads(names) if isinstance(names, str) else names
+    if len(names) > limit or not all(isinstance(name, str) and TITLE.fullmatch(name) for name in names):
+        frappe.throw("Invalid encrypted filenames")
+    return names
+
+
 @frappe.whitelist(methods=["POST"])
 def missing(names: list[str] | str):
-    names = json.loads(names) if isinstance(names, str) else names
-    if len(names) > 2000 or not all(isinstance(name, str) and TITLE.fullmatch(name) for name in names):
-        frappe.throw("Invalid encrypted filenames")
+    names = _titles(names, 2000)
     if not names:
         return []
     node = frappe.qb.DocType(drive.NODE)
@@ -506,7 +511,7 @@ def preview(node: str):
         return response
 
 
-def _batch(nodes, read):
+def _batch(nodes, read, about=None):
     nodes = frappe.parse_json(nodes)
     if not isinstance(nodes, list) or not 0 < len(nodes) <= MAX_BATCH or not all(isinstance(node, str) for node in nodes):
         frappe.throw("Invalid files")
@@ -518,7 +523,8 @@ def _batch(nodes, read):
             frappe.clear_last_message()
             continue
         data = response.get_data()
-        head = json.dumps({"name": node, "size": len(data), "keys": response.headers.get("X-Photos-Keys")}).encode()
+        head = {"name": node, "size": len(data), "keys": response.headers.get("X-Photos-Keys"), **(about or {}).get(node, {})}
+        head = json.dumps(head).encode()
         parts += [len(head).to_bytes(4, "big"), head, data]
     return _binary(b"".join(parts))
 
@@ -526,6 +532,15 @@ def _batch(nodes, read):
 @frappe.whitelist(methods=["POST"])
 def previews(nodes: str | list):
     return _batch(nodes, preview)
+
+
+@frappe.whitelist(methods=["POST"])
+def proofs(names: list[str] | str):
+    names = _titles(names, MAX_BATCH)
+    node = frappe.qb.DocType(drive.NODE)
+    rows = _files().where(node.title.isin(names or [""])).select(node.name, node.title, node.size).run()
+    about = {name: {"title": title, "stored": size} for name, title, size in rows[:MAX_BATCH]}
+    return _batch(list(about), preview, about) if about else _binary(b"")
 
 
 def _companion(node):

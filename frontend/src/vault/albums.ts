@@ -223,10 +223,14 @@ export async function readIndex(master: VaultKey, rows: IndexRow[], read: SavedI
           keys.set(sealed, s.crypto_box_seal_open(decode(sealed, 80), pair.publicKey, pair.privateKey))
         }
         const key = sealed ? keys.get(sealed)! : master
-        const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
-        Object.assign(entry, JSON.parse(new TextDecoder().decode(raw)))
-        raw.fill(0)
-        read[name] = [packet.slice(0, 32), { ...entry }]
+        try {
+          const raw = open(s, key, s.from_base64(packet, s.base64_variants.ORIGINAL), 'index:' + name)
+          Object.assign(entry, JSON.parse(new TextDecoder().decode(raw)))
+          raw.fill(0)
+          read[name] = [packet.slice(0, 32), { ...entry }]
+        } catch {
+          console.warn('Skipped photo details that could not be read')
+        }
       }
       if (edits) {
         const { latitude, longitude, place } = shown(await readEdits(name, edits).catch(() => ({})))

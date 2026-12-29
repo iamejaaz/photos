@@ -4,7 +4,7 @@ import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../
 import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
 import { encryptedName, isHeic, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
-import { pause, uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
+import { indexed, pause, uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
 
 export type UploadStatus = 'waiting' | 'uploading' | 'done' | 'failed' | 'skipped' | 'cancelled' | 'unsupported'
 export interface UploadItem {
@@ -100,7 +100,10 @@ const online = () =>
   })
 
 export async function savePersonalCopy(file: File) {
-  if (await requestUnlock()) return uploadFile(file, await getUploadFolder(), () => {})
+  if (!(await requestUnlock())) return
+  const name = await uploadFile(file, await getUploadFolder(), () => {})
+  await indexed
+  return name
 }
 
 export async function uploadToAlbum(files: File[], album: string) {

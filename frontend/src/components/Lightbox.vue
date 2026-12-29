@@ -176,23 +176,24 @@
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
-                  v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
+                  v-if="isVideo(photo) && (!photo.encrypted || (loaded && !broken && photo.download !== 0))"
                   :key="photo.name"
                   :src="photo.encrypted ? videoSource : streamUrl(photo.name, photo.album)"
                   :poster="videoStill(photo)"
                   ref="videoEl"
                   class="max-h-full max-w-full bg-contain bg-center bg-no-repeat"
                   :style="[fitStyle(photo), !videoMoving && { backgroundImage: `url('${videoStill(photo)}')` }]"
-                  controls
+                  :controls="!photo.encrypted || videoReady"
                   playsinline
                   @loadedmetadata="checkVideo(photo, $event.target as HTMLVideoElement).catch(() => {})"
+                  @loadeddata="videoReady = true"
                   @error="recoverVideo(photo, $event.target as HTMLVideoElement)"
                   @timeupdate="videoMoving ||= ($event.target as HTMLVideoElement).currentTime > 0"
-                  @pause="chrome = true"
+                  @pause="chrome = videoReady = true"
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
-                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ isVideo(photo) ? __('Could not play this video') : loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
                   <span
                     v-if="photo.encrypted && photo.download === 0 && !broken"
                     class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"
@@ -200,7 +201,7 @@
                     {{ __('Preview only. The owner turned off downloads.') }}
                   </span>
                   <img
-                    v-if="!loaded || broken || (photo.encrypted && photo.download === 0)"
+                    v-if="!painted || broken || (photo.encrypted && photo.download === 0)"
                     :src="
                       lightbox.placeholder?.name === photo.name
                         ? lightbox.placeholder.src
@@ -212,10 +213,12 @@
                   />
                   <img
                     v-if="loaded && !broken && !(photo.encrypted && photo.download === 0)"
+                    ref="fullImage"
                     :src="contentUrl(photo.name, photo.album)"
                     :alt="photo.file_name"
                     decoding="sync"
                     class="relative size-full object-contain"
+                    @load="painted = true"
                   />
                   <img
                     v-if="sharp"
@@ -246,6 +249,17 @@
                     {{ __('Live') }}
                   </button>
                 </div>
+                <Transition
+                  v-if="isVideo(photo) && photo.encrypted && photo.download !== 0 && !broken && !videoReady"
+                  :key="`${photo.name}-loading`"
+                  appear
+                  enter-active-class="transition-opacity delay-500 duration-200"
+                  enter-from-class="opacity-0"
+                >
+                  <div class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2">
+                    <LoadingIndicator class="block size-8 text-white" />
+                  </div>
+                </Transition>
               </StyleLayer>
             </div>
           </StyleLayer>
@@ -542,6 +556,7 @@
     />
     <PhotoEditor
       :photo="editing && photo && !isVideo(photo) ? photo : null"
+      :caption="meta?.description"
       @close="editing = false"
       @saved="openCopy"
     />
@@ -619,7 +634,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, posterUrl, prepareLive, prepareOriginal, prepareVideo, streamFailed, unsureStill } from '../vault/media'
+import { checkVideo, isWaiting, openRows, posterUrl, prepareLive, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -657,7 +672,15 @@ import VideoTrimmer from './VideoTrimmer.vue'
 const router = useRouter()
 const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
-const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
+const photo = computed(() => {
+  const row = lightbox.open ? rows.value[lightbox.index] : undefined
+  return isWaiting(row) ? undefined : row
+})
+const NEAR = 3
+watch(
+  () => lightbox.open && [lightbox.index, rows.value.length],
+  (open) => open && openRows(rows.value.slice(Math.max(0, lightbox.index - NEAR), lightbox.index + NEAR + 1)).catch(() => {}),
+)
 const canWriteMetadata = computed(() => {
   const current = photo.value
   return Boolean(current?.write && (!current.encrypted || (current.own !== 0 && unlocked.value)))
@@ -679,6 +702,7 @@ function edit() {
   else editing.value = true
 }
 const loaded = ref(false)
+const painted = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
 const editing = ref(false)
@@ -766,18 +790,32 @@ async function fixFace(request: Promise<unknown>) {
 const videoEl = ref<HTMLVideoElement>()
 const videoSource = ref<string>()
 const videoMoving = ref(false)
+const videoReady = ref(false)
 const videoStill = (photo: Photo) =>
   photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)
 
 async function recoverVideo(current: Photo, video: HTMLVideoElement) {
-  if (!current.encrypted || !streamFailed(current.name, video.src, current.album)) return
+  if (!current.encrypted) return
   const { currentTime, paused } = video
-  const url = await prepareVideo(current.name, current.album).catch(() => undefined)
-  if (!url || photo.value?.name !== current.name) return
+  videoReady.value = false
+  const url = streamFailed(current.name, video.src, current.album)
+    ? await prepareVideo(current.name, current.album).catch(() => undefined)
+    : undefined
+  if (photo.value?.name !== current.name) return
+  if (!url) return void (broken.value = true)
   videoSource.value = url
   await nextTick()
   video.currentTime = currentTime
-  if (!paused) video.play().catch(() => {})
+  if (paused) videoReady.value = true
+  else startVideo(video)
+}
+
+function startVideo(video: HTMLVideoElement) {
+  video.play().catch((error) => {
+    if (error.name !== 'NotAllowedError') return
+    video.muted = true
+    video.play().catch(() => (videoReady.value = true))
+  })
 }
 
 async function setLandscape(landscape: boolean) {
@@ -802,12 +840,9 @@ let playOnOpen: string | undefined
 watch(() => sharePhotos.open, (open) => open && videoEl.value?.pause())
 watch(videoEl, (video) => {
   videoMoving.value = false
-  if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return
-  video?.play().catch((error) => {
-    if (error.name !== 'NotAllowedError') return
-    video.muted = true
-    video.play().catch(() => {})
-  })
+  if (!video) return
+  if (!lightbox.slideshow && photo.value?.name !== playOnOpen) videoReady.value = true
+  else startVideo(video)
 })
 
 function seek(timestamp: number | null) {
@@ -929,6 +964,8 @@ watch(
   async ([name], previous) => {
     if (name !== previous?.[0]) {
       loaded.value = Boolean(photo.value && readySource(photo.value))
+      painted.value = false
+      videoReady.value = false
       broken.value = false
       sharp.value = false
       details.value = null
@@ -947,6 +984,7 @@ async function loadDetails(name: string) {
     const open = photo.value
     const own = open.album && open.write && unlocked.value
     details.value = { ...open, metadata: open, albums: [], reading: own }
+    if (open.edited_from && !open.album) void showOriginal(name, open.edited_from)
     const row = own && (await getPhotoRow(name).catch(() => null))
     if (!own || photo.value?.name !== name) return
     if (row) {
@@ -966,6 +1004,12 @@ async function loadDetails(name: string) {
     const found = await getPhotoPeople(name, photo.value?.album).catch(() => [])
     if (photo.value?.name === name) photoPeople.value = found
   }
+}
+
+async function showOriginal(name: string, from: string) {
+  const original = await getPhotoRow(from).catch(() => null)
+  if (original && original.metadata !== 'unavailable' && photo.value?.name === name && details.value)
+    details.value.original = original
 }
 
 async function retryDetails() {
@@ -990,7 +1034,7 @@ watch(
         return
       }
       try {
-        const url = await (isVideo(current) ? prepareVideo : prepareOriginal)(current.name, current.album)
+        const url = await (isVideo(current) ? prepareVideo : prepareView)(current.name, current.album)
         if (photo.value === current && isVideo(current)) videoSource.value = url
       } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
@@ -1055,6 +1099,16 @@ let heroDone: Promise<void> = Promise.resolve()
 const settled = () => heroDone
 const closing = ref(false)
 
+const fullImage = ref<HTMLImageElement>()
+
+function fittedPhoto(width: number, height: number) {
+  const photoWidth = fullImage.value?.naturalWidth || photo.value?.width
+  const photoHeight = fullImage.value?.naturalHeight || photo.value?.height
+  if (!photoWidth || !photoHeight) return { width, height }
+  const scale = Math.min(width / photoWidth, height / photoHeight)
+  return { width: photoWidth * scale, height: photoHeight * scale }
+}
+
 function outsidePhoto(x: number, y: number) {
   const current = photo.value
   const box = stage.value?.getBoundingClientRect()
@@ -1063,10 +1117,7 @@ function outsidePhoto(x: number, y: number) {
     const rect = stage.value?.querySelector('video')?.getBoundingClientRect()
     return Boolean(rect) && (x < rect!.left || x > rect!.right || y < rect!.top || y > rect!.bottom)
   }
-  if (!current.width || !current.height) return false
-  const ratio = current.width / current.height
-  const width = Math.min(box.width, box.height * ratio)
-  const height = width / ratio
+  const { width, height } = fittedPhoto(box.width, box.height)
   return (
     Math.abs(x - (box.left + box.width / 2)) > width / 2 ||
     Math.abs(y - (box.top + box.height / 2)) > height / 2
@@ -1140,7 +1191,10 @@ useBackClose(
 )
 const PRELOAD_LIMIT = 8 * 1024 * 1024
 const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
-const neighbour = (step: number) => rows.value[lightbox.index + step]
+const neighbour = (step: number) => {
+  const row = rows.value[lightbox.index + step]
+  return isWaiting(row) ? undefined : row
+}
 const ready = reactive(new Set<string>())
 
 function readySource(row: Photo) {
@@ -1151,7 +1205,7 @@ function readySource(row: Photo) {
 async function prepareNeighbour(next: Photo) {
   if (next.encrypted) {
     if (next.download === 0 || next.file_size > PRELOAD_LIMIT || dataSaver()) return
-    await prepareOriginal(next.name, next.album)
+    await prepareView(next.name, next.album)
   }
   const image = new Image()
   image.src = contentUrl(next.name, next.album)
@@ -1160,13 +1214,15 @@ async function prepareNeighbour(next: Photo) {
 }
 
 const stillClass = (row: Photo) => (unsureStill(row) ? 'object-cover blur-2xl' : 'object-contain')
+let heading = 1
 watch(
   () => lightbox.open && loaded.value && lightbox.index,
-  () => {
+  async (index) => {
     if (!lightbox.open || !loaded.value) return
-    for (const step of [1, -1]) {
+    for (const step of [heading, -heading]) {
+      if (lightbox.index !== index) return
       const next = neighbour(step)
-      if (next && !isVideo(next)) void prepareNeighbour(next).catch(() => {})
+      if (next && !isVideo(next)) await prepareNeighbour(next).catch(() => {})
     }
   },
 )
@@ -1190,6 +1246,7 @@ const gestures = useViewerGestures({
   },
   zoomable: () => Boolean(photo.value && !isVideo(photo.value)),
   stage: () => stage.value,
+  fitted: fittedPhoto,
 })
 watch(
   () => [photo.value?.name, lightbox.open],
@@ -1260,6 +1317,7 @@ async function toggleArchive() {
 }
 
 async function go(step: number) {
+  heading = step
   if (lightbox.index + step >= rows.value.length) {
     const current = photo.value?.name
     const source = feed.value
@@ -1269,7 +1327,14 @@ async function go(step: number) {
     if (!current || source !== feed.value || current !== photo.value?.name) return
   }
   const next = lightbox.index + step
-  if (next >= 0 && next < rows.value.length) lightbox.index = next
+  const row = rows.value[next]
+  if (!row) return
+  if (isWaiting(row)) {
+    const { index } = lightbox
+    await openRows([row]).catch(() => {})
+    if (lightbox.index !== index || rows.value[next]?.name !== row.name) return
+  }
+  lightbox.index = next
 }
 
 function openOriginal() {

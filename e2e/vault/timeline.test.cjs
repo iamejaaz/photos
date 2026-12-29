@@ -8,6 +8,7 @@ function timeline(pages) {
   const offsets = []
   const { createFeed } = load('data/feed', {
     vue,
+    dayjs: { default: require('dayjs') },
     '../utils': utils,
     '../resources/drive': { errorText: String },
     '../vault/media': { hydrate: async (rows) => rows },

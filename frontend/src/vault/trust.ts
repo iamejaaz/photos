@@ -18,7 +18,6 @@ export function hasDeviceKey(site: string) {
 export const ownsDeviceKey = (site: string) => held(localStorage.getItem(marker(site)))
 
 export async function openDevice(site: string) {
-  if (navigator.onLine === false) return
   try {
     const scope = localStorage.getItem(marker(site))
     if (!scope || !held(scope)) return
