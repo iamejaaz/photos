@@ -284,7 +284,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 var batch: [(asset: PHAsset, file: URL, name: String, mime: String, title: String, size: Int)] = []
                 var stagedBytes = 0
                 defer { batch.forEach { try? manager.removeItem(at: $0.file) } }
-                while cursor < pending.count, batch.count < (brief ? 5 : 25), stagedBytes < 64 * 1024 * 1024 {
+                while cursor < pending.count, batch.count < (brief ? 5 : 24), stagedBytes < 64 * 1024 * 1024 {
                     guard client.active else { return }
                     let asset = pending[cursor]
                     if asset.mediaType == .video && !batch.isEmpty { break }
@@ -302,6 +302,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 if batch.isEmpty { continue }
                 let titles = batch.map { $0.title }
                 var wanted = try await client.retrying { _ in try await client.missing(titles) }
+                let present = batch.filter { !wanted.contains($0.title) }.map { ($0.title, $0.size) }
+                let proven = try await client.proven(Dictionary(present, uniquingKeysWith: { first, _ in first }))
                 for (asset, file, name, mime, title, size) in batch {
                     guard client.active else { return }
                     if asset.mediaType == .video && !store.includeVideos { continue }
@@ -323,7 +325,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                                 try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
                             }
                             wanted.remove(title)
-                        } else {
+                        } else if !proven.contains(title) {
                             try await client.retrying { _ in
                                 try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
                             }
@@ -617,6 +619,32 @@ enum VaultPhoto {
               let bytes = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet.dropFirst(id.count).prefix(wrappedSize)), secretKey: master,
                                        additionalData: Array("PHS1:key:".utf8) + id) else { throw BackupError.rejected("Invalid encrypted backup") }
         return bytes
+    }
+
+    static func proven(_ data: Data, sizes: [String: Int], key: SymmetricKey) -> Set<String> {
+        var found = Set<String>()
+        var rest = data
+        while rest.count > 4 {
+            let length = rest.prefix(4).reduce(0) { $0 * 256 + Int($1) }
+            rest = Data(rest.dropFirst(4))
+            guard let head = try? JSONSerialization.jsonObject(with: rest.prefix(length)) as? [String: Any],
+                  let count = head["size"] as? Int, count >= 0, count <= rest.count - length else { break }
+            let packet = Data(rest.dropFirst(length).prefix(count))
+            rest = Data(rest.dropFirst(length + count))
+            if let title = head["title"] as? String, let size = sizes[title], let stored = head["stored"] as? Int,
+               proves(packet, stored: stored, title: title, size: size, key: key) { found.insert(title) }
+        }
+        return found
+    }
+
+    private static func proves(_ packet: Data, stored: Int, title: String, size: Int, key: SymmetricKey) -> Bool {
+        guard size > 0, stored == 8 + packet.count + Stream.HeaderBytes + size + Stream.ABytes * ((size + block - 1) / block),
+              var fileKey = try? fileKey(packet, title: title, key: key) else { return false }
+        defer { Sodium().utils.zero(&fileKey) }
+        let id = String(title.dropLast(5))
+        guard let preview = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet.dropFirst(64 + wrappedSize)), secretKey: fileKey,
+                                         additionalData: Array(("PHS1:preview:" + id).utf8)) else { return false }
+        return validPreview(Data(preview), size: size)
     }
 
     static func liveKey(_ clip: [UInt8], still: [UInt8], node: String) throws -> String {

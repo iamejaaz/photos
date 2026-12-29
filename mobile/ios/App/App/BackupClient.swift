@@ -94,6 +94,7 @@ final class BackupClient {
     private let generation: UUID
     private let refreshLock = NSLock()
     private var refreshing: Task<Void, Error>?
+    private var proofsMissing = false
 
     var active: Bool { !Task.isCancelled && currentAccount }
 
@@ -153,6 +154,19 @@ final class BackupClient {
             throw BackupError.failed("Could not check encrypted backups")
         }
         return Set(missing)
+    }
+
+    func proven(_ sizes: [String: Int]) async throws -> Set<String> {
+        guard let key = vault, !sizes.isEmpty, !proofsMissing else { return [] }
+        let body = try JSONSerialization.data(withJSONObject: ["names": Array(sizes.keys)])
+        do {
+            let data = try await retrying { _ in try await answer("/api/method/photos.api.vault.proofs", body: body, contentType: "application/json") }
+            return VaultPhoto.proven(data, sizes: sizes, key: key)
+        } catch {
+            guard active else { throw error }
+            proofsMissing = !Self.retryable(error)
+            return []
+        }
     }
 
     func stored(_ title: String) async throws -> (node: String, paired: Bool, pairs: Bool)? {
@@ -334,6 +348,11 @@ final class BackupClient {
     }
 
     private func call(_ path: String, method: String = "POST", body: Data, contentType: String) async throws -> [String: Any] {
+        let data = try await answer(path, method: method, body: body, contentType: contentType)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    private func answer(_ path: String, method: String = "POST", body: Data, contentType: String) async throws -> Data {
         try await ensureFresh()
         let token = store.accessToken
         var (status, data) = try await send(path, token: token, method: method, body: body, contentType: contentType)
@@ -346,7 +365,7 @@ final class BackupClient {
         if [400, 415, 417, 422].contains(status) { throw BackupError.rejected(Self.message(data) ?? "The site rejected an item (HTTP \(status))") }
         if Self.retryable(status) { throw BackupError.unavailable(status) }
         if !(200..<300).contains(status) { throw BackupError.failed("The site refused backup (HTTP \(status))") }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return data
     }
 
     private func send(_ path: String, token: String, method: String, body: Data, contentType: String) async throws -> (Int, Data) {
