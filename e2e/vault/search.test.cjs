@@ -10,7 +10,7 @@ function fixture(request, read, unlocked = true, enrolled = true) {
   const media = load('vault/media', {
     vue,
     './session': session,
-    './packets': { savedPacket: async () => undefined, savePacket() {} },
+    './packets': { savedPacket: async () => undefined, savedPackets: async () => new Map(), savePacket() {} },
     './transport': {
       privateFetch: async (url, options) =>
         url.endsWith('.previews')
