@@ -32,8 +32,8 @@ export function retryFailedImages() {
   document.addEventListener(
     'load',
     (event) => {
-      if (!isPhoto(event.target) || !failed.delete(event.target)) return
-      event.target.style.visibility = ''
+      const image = event.target as HTMLImageElement
+      if (failed.delete(image)) image.style.visibility = ''
     },
     true,
   )
