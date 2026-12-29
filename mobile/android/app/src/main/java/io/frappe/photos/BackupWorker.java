@@ -54,6 +54,8 @@ public class BackupWorker extends Worker {
     static volatile boolean running;
     private static final ReentrantLock LOCK = new ReentrantLock();
     private volatile String skipped;
+    private volatile String heldReason;
+    private int heldShared;
 
     private final BackupStore store;
     private final BackupClient client;
@@ -95,6 +97,7 @@ public class BackupWorker extends Worker {
             key = android.util.Base64.decode(client.vaultKey, android.util.Base64.NO_WRAP);
             String folder = client.uploadFolder();
             uploadShared(folder);
+            store.attention(heldShared, heldReason);
             if (store.enabled() && hasPermission(getApplicationContext())) {
                 scanGallery(store, this::generation, () -> {
                     client.checkAccount();
@@ -108,6 +111,9 @@ public class BackupWorker extends Worker {
             }
             return Result.success();
         } catch (BackupClient.SignedOut e) {
+            return Result.success();
+        } catch (BackupClient.StorageFull e) {
+            if (client.account.equals(store.account())) store.finished(e.getMessage());
             return Result.success();
         } catch (IOException | RuntimeException e) {
             if (!client.account.equals(store.account())) return Result.success();
@@ -128,7 +134,7 @@ public class BackupWorker extends Worker {
     private void retryIncomplete() {
         synchronized (BackupStore.class) {
             if (!store.signedIn() || !store.enabled() || !client.account.equals(store.account())
-                    || store.done() >= store.total()) return;
+                    || store.done() + store.attention() >= store.total()) return;
             store.finished("Encrypted backup interrupted. Will retry.");
         }
         BackupScheduler.runSoon(getApplicationContext(), store);
@@ -138,9 +144,15 @@ public class BackupWorker extends Worker {
         for (File file : SharedItems.list(getApplicationContext(), client.account)) {
             if (isStopped()) return;
             String name = SharedItems.originalName(file);
+            String held = store.held("shared:" + file.getName());
+            if (held != null) {
+                heldShared++;
+                heldReason = held;
+                continue;
+            }
             String mime = mimeOf(name);
             if (!(mime.startsWith("image/") || mime.startsWith("video/"))) {
-                skipped = "Unsupported media format";
+                holdShared(file, name + ": Unsupported media format");
                 continue;
             }
             String filename = VaultPhoto.filename(key, sha256(new FileInputStream(file)));
@@ -149,12 +161,18 @@ public class BackupWorker extends Worker {
                     uploadPhoto(folder, filename, () -> new FileInputStream(file), name, mime, file.length(), file.lastModified());
                 }
             } catch (BackupClient.Rejected e) {
-                skipped = name + ": " + e.getMessage();
+                holdShared(file, name + ": " + e.getMessage());
                 continue;
             }
             client.checkAccount();
             file.delete();
         }
+    }
+
+    private void holdShared(File file, String reason) {
+        store.hold("shared:" + file.getName(), reason);
+        heldShared++;
+        heldReason = reason;
     }
 
     private void uploadPhoto(String folder, String filename, VaultPhoto.Source source, String name, String mime,
@@ -209,12 +227,23 @@ public class BackupWorker extends Worker {
         items.removeIf(item -> off.contains(item.folder));
         items.sort((a, b) -> Long.compare(b.modified, a.modified));
         List<Item> pending = new ArrayList<>();
-        for (Item item : items) if (!store.isDone(item.key)) pending.add(item);
-        AtomicInteger done = new AtomicInteger(items.size() - pending.size());
+        AtomicInteger held = new AtomicInteger();
+        for (Item item : items) {
+            if (store.isDone(item.key)) continue;
+            String reason = store.held(item.key);
+            if (reason == null) {
+                pending.add(item);
+                continue;
+            }
+            held.incrementAndGet();
+            heldReason = reason;
+        }
+        AtomicInteger done = new AtomicInteger(items.size() - pending.size() - held.get());
         AtomicInteger dropsInRow = new AtomicInteger();
         AtomicReference<BackupClient.Dropped> dropped = new AtomicReference<>();
         AtomicReference<IOException> fatal = new AtomicReference<>();
         store.progress(items.size(), done.get());
+        store.attention(heldShared + held.get(), heldReason);
         PhotosBackupPlugin.emit(getApplicationContext());
         if (pending.size() > 50) setForegroundAsync(foregroundInfo(done.get(), items.size()));
 
@@ -253,7 +282,12 @@ public class BackupWorker extends Worker {
                                 dropsInRow.set(0);
                             }
                         } catch (BackupClient.Rejected e) {
-                            skipped = item.name + ": " + e.getMessage();
+                            synchronized (BackupStore.class) {
+                                client.checkAccount();
+                                heldReason = item.name + ": " + e.getMessage();
+                                store.hold(item.key, heldReason);
+                                store.attention(heldShared + held.incrementAndGet(), heldReason);
+                            }
                             return null;
                         } catch (BackupClient.Dropped e) {
                             if (BackupClient.siteDown(e) || dropsInRow.incrementAndGet() >= MAX_DROPS_IN_ROW) fatal.compareAndSet(null, e);

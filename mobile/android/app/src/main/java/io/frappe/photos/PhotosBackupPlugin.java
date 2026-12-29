@@ -121,6 +121,8 @@ public class PhotosBackupPlugin extends Plugin {
         status.put("backedUp", store.backedUp());
         status.put("lastRun", store.lastRun() > 0 ? store.lastRun() : null);
         status.put("lastError", store.lastError().isEmpty() ? null : store.lastError());
+        status.put("attention", store.attention());
+        status.put("attentionReason", store.attentionReason());
         status.put("signedIn", store.signedIn());
         status.put("site", store.site());
         status.put("user", store.user());
@@ -270,6 +272,7 @@ public class PhotosBackupPlugin extends Plugin {
     private void locationResult(PluginCall call) {
         BackupStore store = requireStore(call);
         if (store == null) return;
+        store.releaseHeld();
         BackupScheduler.runNow(getContext(), store, call.getBoolean("anyNetwork", false));
         call.resolve();
     }

@@ -22,7 +22,7 @@ import LucideCloudOff from '~icons/lucide/cloud-off'
 import LucideCloudUpload from '~icons/lucide/cloud-upload'
 import LucideWifiOff from '~icons/lucide/wifi-off'
 
-import { type BackupStatus, backupLabel, waitingFor } from '../native/backup'
+import { type BackupStatus, backupLabel, leftToBackUp, waitingFor } from '../native/backup'
 import { openSettings } from '../data/dialogs'
 
 const props = defineProps<{ status: BackupStatus }>()
@@ -30,7 +30,7 @@ const label = computed(() => backupLabel(props.status, opening.value))
 const icon = computed(() => {
   const value = props.status
   if (label.value === __('Starting…')) return LucideCloudUpload
-  if (value.running && value.done < value.total) return LucideCloudUpload
+  if (value.running && leftToBackUp(value)) return LucideCloudUpload
   if (waitingFor(value)) return LucideWifiOff
   if (value.enabled && (value.done < value.total || value.lastError || value.permission === 'partial')) return LucideCloudAlert
   return LucideCloudOff

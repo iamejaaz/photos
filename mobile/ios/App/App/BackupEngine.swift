@@ -245,13 +245,38 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             let folder = try await client.retrying { _ in try await client.uploadFolder() }
             try Task.checkCancellation()
             let items = assets()
-            var pending = try items.filter {
-                try Task.checkCancellation()
-                return !store.isDone(key($0))
+            let held = store.held()
+            var attention = 0
+            var reason: String?
+            func hold(_ key: String, _ message: String) {
+                store.hold(key, reason: message)
+                attention += 1
+                reason = message
+                store.setAttention(attention, reason: reason)
             }
-            var done = items.count - pending.count
+            var done = 0
+            var pending: [PHAsset] = []
+            for asset in items {
+                try Task.checkCancellation()
+                let name = key(asset)
+                if let message = held["live:" + name] {
+                    attention += 1
+                    reason = message
+                }
+                if store.isDone(name) {
+                    done += 1
+                } else if let message = held[name] {
+                    attention += 1
+                    reason = message
+                } else {
+                    pending.append(asset)
+                }
+            }
             if brief { pending.removeAll { $0.mediaType == .video } }
-            try client.ifActive { store.progress(total: items.count + store.pendingClips, done: done) }
+            try client.ifActive {
+                store.progress(total: items.count + store.pendingClips, done: done)
+                store.setAttention(attention, reason: reason)
+            }
             emit()
             var cursor = 0
             while cursor < pending.count {
@@ -310,7 +335,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                         }
                         emit()
                     } catch BackupError.rejected(let message) {
-                        skipped = message
+                        try client.ifActive { hold(key(asset), name + ": " + message) }
                     } catch where BackupClient.retryable(error) {
                         dropped = true
                         dropsInRow += 1
@@ -320,20 +345,28 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 }
             }
             if !brief {
-                let left = try await backUpClips(of: items, count: done, client: client, vault: vault, folder: folder)
+                let left = try await backUpClips(of: items, count: done, client: client, vault: vault, folder: folder, held: held, hold: hold)
                 skipped = skipped ?? left.message
                 dropped = dropped || left.dropped
             }
             try client.ifActive { store.finished(skipped) }
             if dropped { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.start() } }
+        } catch BackupError.storageFull(let message) {
+            if client.active { store.finished(message) }
         } catch {
             if client.active && !brief { store.finished("Backup paused. Check your connection and available space.") }
         }
     }
 
-    private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String) async throws -> (message: String?, dropped: Bool) {
+    private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String,
+                             held: [String: String], hold: (String, String) -> Void) async throws -> (message: String?, dropped: Bool) {
         var waiting: [(asset: PHAsset, title: String)] = []
+        var failed = 0
         for asset in items where asset.mediaSubtypes.contains(.photoLive) && !store.isDone("live:" + key(asset)) {
+            if held["live:" + key(asset)] != nil {
+                failed += 1
+                continue
+            }
             if let title = store.hashOf(key(asset)), title.hasSuffix(".penc") { waiting.append((asset, title)) }
         }
         for start in stride(from: 0, to: waiting.count, by: 500).reversed() {
@@ -346,7 +379,6 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         var dropped = false
         var dropsInRow = 0
         var left = waiting.count
-        var failed = 0
         func report() throws {
             try client.ifActive {
                 store.pendingClips = left + failed
@@ -371,7 +403,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 dropsInRow = 0
             } catch BackupError.hidden {
             } catch BackupError.rejected(let reason) {
-                message = reason
+                try client.ifActive { hold("live:" + key(asset), reason) }
                 settled = false
             } catch where BackupClient.retryable(error) {
                 dropped = true

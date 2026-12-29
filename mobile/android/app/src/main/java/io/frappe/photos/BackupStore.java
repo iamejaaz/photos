@@ -90,6 +90,8 @@ final class BackupStore {
     String lastError() { return prefs.getString("last_error", ""); }
     int total() { return prefs.getInt("total", 0); }
     int done() { return prefs.getInt("done", 0); }
+    int attention() { return prefs.getInt("attention", 0); }
+    String attentionReason() { return prefs.getString("attention_reason", ""); }
 
     String vaultKey() { return prefs.getString("vault_key", ""); }
 
@@ -122,7 +124,7 @@ final class BackupStore {
         SharedPreferences.Editor editor = prefs.edit();
         if (enabled()) editor.putString("paused_for", account());
         return editor.remove("vault_key").remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")
-            .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).commit();
+            .remove("expires_at").putBoolean("enabled", false).putInt("total", 0).putInt("done", 0).putInt("attention", 0).commit();
     }
 
     void setOptions(Boolean enabled, Boolean wifiOnly, Boolean includeVideos, Set<String> skippedFolders) {
@@ -135,6 +137,10 @@ final class BackupStore {
     }
 
     void progress(int total, int done) { prefs.edit().putInt("total", total).putInt("done", done).apply(); }
+
+    void attention(int count, String reason) {
+        prefs.edit().putInt("attention", count).putString("attention_reason", reason == null ? "" : reason).apply();
+    }
 
     void finished(String error) {
         prefs.edit().putLong("last_run", System.currentTimeMillis()).putString("last_error", error == null ? "" : error).apply();
@@ -163,6 +169,44 @@ final class BackupStore {
         db().getWritableDatabase().insertWithOnConflict("done", null, values, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    String held(String key) {
+        try (Cursor cursor = db().getReadableDatabase().rawQuery(
+                "select reason, at, attempts from held where account = ? and key = ? and version = ?",
+                new String[]{account(), key, version()})) {
+            if (!cursor.moveToFirst()) return null;
+            long waited = System.currentTimeMillis() - cursor.getLong(1);
+            long wait = Math.min(24, 1L << Math.min(5, cursor.getInt(2) - 1)) * 3600_000;
+            return waited >= 0 && waited < wait ? cursor.getString(0) : null;
+        }
+    }
+
+    void hold(String key, String reason) {
+        SQLiteDatabase db = db().getWritableDatabase();
+        int attempts = 1;
+        try (Cursor cursor = db.rawQuery("select attempts from held where account = ? and key = ? and version = ?",
+                new String[]{account(), key, version()})) {
+            if (cursor.moveToFirst()) attempts = cursor.getInt(0) + 1;
+        }
+        ContentValues values = new ContentValues();
+        values.put("account", account());
+        values.put("key", key);
+        values.put("reason", reason);
+        values.put("at", System.currentTimeMillis());
+        values.put("attempts", attempts);
+        values.put("version", version());
+        db.insertWithOnConflict("held", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    void releaseHeld() { db().getWritableDatabase().delete("held", "account = ?", new String[]{account()}); }
+
+    private String version() {
+        try {
+            return String.valueOf(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "";
+        }
+    }
+
     int backedUp() {
         try (Cursor cursor = db().getReadableDatabase().rawQuery("select count(*) from done where account = ?", new String[]{account()})) {
             return cursor.moveToFirst() ? cursor.getInt(0) : 0;
@@ -185,6 +229,10 @@ final class BackupStore {
 
         @Override public void onCreate(SQLiteDatabase db) {
             db.execSQL("create table done (account text not null, key text not null, sha1 text, primary key (account, key))");
+        }
+
+        @Override public void onOpen(SQLiteDatabase db) {
+            db.execSQL("create table if not exists held (account text not null, key text not null, reason text, at integer, attempts integer, version text, primary key (account, key))");
         }
 
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {

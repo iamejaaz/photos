@@ -37,7 +37,7 @@
             <Tooltip v-if="inDrive && photo.write && !inHidden" :text="__('Share')">
               <button
                 class="flex lightbox-button max-sm:hidden"
-                @click="openShare([photo.name], !!photo.encrypted)"
+                @click="openShare([photo.name], !!photo.encrypted, isVideo(photo))"
                 :aria-label="__('Share')"
               >
                 <LucideShare2 class="size-5" />
@@ -290,7 +290,7 @@
           ref="actionBar"
           class="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden [&>button]:pointer-events-auto"
         >
-          <button v-if="inDrive && photo.write && !inHidden" class="viewer-action" @click="openShare([photo.name], !!photo.encrypted)">
+          <button v-if="inDrive && photo.write && !inHidden" class="viewer-action" @click="openShare([photo.name], !!photo.encrypted, isVideo(photo))">
             <LucideShare2 class="size-5" />
             {{ __('Share') }}
           </button>
@@ -638,7 +638,7 @@ import {
   toggleFavourite,
   trash,
 } from '../data/actions'
-import { editMetadata, openShare, editing as metadataEdits } from '../data/dialogs'
+import { editMetadata, openShare, editing as metadataEdits, sharePhotos } from '../data/dialogs'
 import { addressedPhoto, albumActions, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
 import { useBottomBar } from '../data/bottomBar'
@@ -799,6 +799,7 @@ onBeforeUnmount(() => {
 })
 
 let playOnOpen: string | undefined
+watch(() => sharePhotos.open, (open) => open && videoEl.value?.pause())
 watch(videoEl, (video) => {
   videoMoving.value = false
   if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return

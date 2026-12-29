@@ -62,6 +62,8 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             "backedUp": store.backedUp,
             "lastRun": store.lastRun > 0 ? store.lastRun : NSNull(),
             "lastError": store.lastError.isEmpty ? NSNull() : store.lastError,
+            "attention": store.attention,
+            "attentionReason": store.attentionReason,
             "signedIn": store.signedIn,
             "site": store.site,
             "user": store.user,
@@ -176,6 +178,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func runNow(_ call: CAPPluginCall) {
         let anyNetwork = call.getBool("anyNetwork") ?? false
+        store.releaseHeld()
         DispatchQueue.main.async { self.engine.start(anyNetwork: anyNetwork) }
         call.resolve()
     }
