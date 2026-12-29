@@ -159,7 +159,7 @@ public class BackupWorker extends Worker {
             }
             String filename = VaultPhoto.filename(key, sha256(new FileInputStream(file)));
             try {
-                if (!client.verified(filename, file.length())) {
+                if (client.verified(filename, file.length()) == null) {
                     uploadPhoto(folder, filename, () -> new FileInputStream(file), name, mime, file.length(), file.lastModified());
                 }
             } catch (BackupClient.Rejected e) {
@@ -189,9 +189,19 @@ public class BackupWorker extends Worker {
             } catch (IOException | RuntimeException e) {
                 throw new BackupClient.Rejected("Could not encrypt this media file");
             }
-            client.upload(folder, filename, file.length(), size, modified, (offset, length) -> readFile(file, offset, length));
+            String node = client.upload(folder, filename, file.length(), size, modified, (offset, length) -> readFile(file, offset, length));
+            sendDetails(node, VaultPhoto.details(source, mime));
         } finally {
             file.delete();
+        }
+    }
+
+    private void sendDetails(String node, String details) {
+        if (details == null) return;
+        try {
+            client.index(node, details);
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("PhotosBackup", "Place and camera were not saved");
         }
     }
 
@@ -281,7 +291,7 @@ public class BackupWorker extends Worker {
                     uploads.add(() -> {
                         if (isStopped() || fatal.get() != null || store.skippedFolders().contains(item.folder)) return null;
                         try {
-                            if (wanted.contains(hash) || !proven.contains(hash) && !client.verified(hash, item.size)) {
+                            if (wanted.contains(hash) || !proven.contains(hash) && client.verified(hash, item.size) == null) {
                                 uploadPhoto(folder, hash, () -> {
                                     InputStream stream = open(getApplicationContext(), item);
                                     if (stream == null) throw new IOException("Could not read photo");

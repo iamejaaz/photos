@@ -159,6 +159,39 @@ final class VaultPhoto {
         }
     }
 
+    static String details(Source source, String mime) {
+        if (!mime.startsWith("image/")) return null;
+        try (InputStream in = source.open()) {
+            ExifInterface exif = new ExifInterface(in);
+            JSONObject details = new JSONObject();
+            String camera = camera(exif.getAttribute(ExifInterface.TAG_MAKE), exif.getAttribute(ExifInterface.TAG_MODEL));
+            if (!camera.isEmpty()) details.put("camera", camera);
+            float[] point = new float[2];
+            if (exif.getLatLong(point) && (point[0] != 0 || point[1] != 0)) {
+                details.put("latitude", Math.round(point[0] * 1e6) / 1e6);
+                details.put("longitude", Math.round(point[1] * 1e6) / 1e6);
+            }
+            return details.length() == 0 ? null : details.toString();
+        } catch (IOException | JSONException | RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    static String camera(String make, String model) {
+        String[] words = ((make == null ? "" : make) + " " + (model == null ? "" : model)).trim().split("\\s+");
+        int start = 0;
+        for (int i = words.length - 1; i > 0; i--) if (words[i].equalsIgnoreCase(words[0])) start = i;
+        StringBuilder camera = new StringBuilder(words[start]);
+        for (int i = start + 1; i < words.length; i++) camera.append(' ').append(words[i]);
+        return camera.substring(0, Math.min(140, camera.length()));
+    }
+
+    static String index(byte[] key, String node, String details) throws IOException {
+        ByteArrayOutputStream packet = new ByteArrayOutputStream();
+        seal(new DataOutputStream(packet), key, "index:" + node, details.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(packet.toByteArray(), Base64.NO_WRAP);
+    }
+
     static boolean proves(byte[] packet, long stored, byte[] key, String title, long size) {
         if (size <= 0 || packet.length <= OVERHEAD || !title.equals(new String(packet, 0, 64, StandardCharsets.US_ASCII) + ".penc")
                 || stored != 8 + packet.length + SecretStream.HEADERBYTES + size + SecretStream.ABYTES * ((size + CHUNK - 1) / CHUNK)) return false;
