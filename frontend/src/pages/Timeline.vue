@@ -193,6 +193,25 @@ async function backUpPhone() {
   openSettings('backup')
 }
 
+const leaving = new AbortController()
+onBeforeUnmount(() => leaving.abort())
+const freeNetwork = () => {
+  if (native) return backup.value?.network === 'wifi'
+  const { connection } = navigator as { connection?: { saveData?: boolean; type?: string } }
+  return !connection?.saveData && connection?.type !== 'cellular'
+}
+let straightening = false
+const straighten = useDebounceFn(async () => {
+  if (straightening || !unlocked.value || document.hidden || !freeNetwork()) return
+  straightening = true
+  const { rows } = handle.feed
+  const { straightenVideos } = await import('../vault/media')
+  const found = await straightenVideos(rows, leaving.signal).finally(() => (straightening = false))
+  if (rows.length !== handle.feed.rows.length) void straighten()
+  else if (found) void handle.refresh()
+}, 4000)
+watch(() => [handle.feed.rows.length, unlocked.value, backup.value?.network], straighten)
+
 usePageMeta(() => appPageMeta(undefined, 'Photos'))
 onDeactivated(handle.pause)
 onBeforeUnmount(handle.cancel)

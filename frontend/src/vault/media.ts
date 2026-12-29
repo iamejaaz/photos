@@ -381,7 +381,7 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
   return job
 }
 
-async function startStream(name: string, entry: Entry, album?: string) {
+async function openVideo(name: string, entry: Entry, album?: string) {
   const key = mediaKey(album)
   const { size, mime, versionKey } = entry.meta!
   const { header, macs } = await privateCall<{ header: string; macs: string }>(
@@ -403,9 +403,40 @@ async function startStream(name: string, entry: Entry, album?: string) {
     stream.close()
     throw error
   }
+  return stream
+}
+
+async function startStream(name: string, entry: Entry, album?: string) {
+  const stream = await openVideo(name, entry, album)
   keep(entry)
   entry.stream = stream
   return stream.url
+}
+
+const checked = new Set<string>()
+
+export async function straightenVideos(photos: Photo[], signal: AbortSignal) {
+  let found = false
+  if (!(await canStream())) return found
+  for (const photo of photos) {
+    const entry = personal.get(photo.name)
+    if (signal.aborted) return found
+    if (!unsureStill(photo) || photo.album || photo.own === 0 || !('edits' in photo) || checked.has(photo.name)) continue
+    if (!entry?.meta || !entry.packetSize) continue
+    checked.add(photo.name)
+    try {
+      const stream = await openVideo(photo.name, entry)
+      const turn = await videoTurn(stream).finally(() => stream.close())
+      if (signal.aborted) return found
+      if (turn === undefined || photo.turn !== undefined) continue
+      await turnStill(photo, entry, turn)
+      await saveEdits(photo.name, { still: { title: entry.title, turn } })
+      found = true
+    } catch {
+      if (signal.aborted) return found
+    }
+  }
+  return found
 }
 
 export async function prepareVideo(name: string, album?: string, preload = 0): Promise<string> {
