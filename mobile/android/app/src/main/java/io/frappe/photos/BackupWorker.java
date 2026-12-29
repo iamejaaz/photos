@@ -31,7 +31,9 @@ import java.nio.channels.FileChannel;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -47,7 +49,7 @@ import org.json.JSONArray;
 public class BackupWorker extends Worker {
     private static final String CHANNEL = "photos_backup";
     private static final int NOTIFICATION_ID = 4120;
-    private static final int BATCH = 25;
+    private static final int BATCH = 24;
     private static final int MAX_DROPS_IN_ROW = 3;
     private static final int PARALLEL = 3;
     private byte[] key;
@@ -265,6 +267,12 @@ public class BackupWorker extends Worker {
                 List<String> hashes = results(pool.invokeAll(hashing));
                 List<String> wanted = missing(hashes);
                 if (!wanted.isEmpty() && readsLocation(getApplicationContext())) useStoredCopies(pool, batch, hashes, wanted);
+                Map<String, Long> present = new HashMap<>();
+                for (int i = 0; i < batch.size(); i++) {
+                    String hash = hashes.get(i);
+                    if (hash != null && !wanted.contains(hash)) present.put(hash, batch.get(i).size);
+                }
+                Set<String> proven = client.proven(present);
                 List<Callable<Void>> uploads = new ArrayList<>();
                 for (int i = 0; i < batch.size(); i++) {
                     Item item = batch.get(i);
@@ -273,7 +281,7 @@ public class BackupWorker extends Worker {
                     uploads.add(() -> {
                         if (isStopped() || fatal.get() != null || store.skippedFolders().contains(item.folder)) return null;
                         try {
-                            if (wanted.contains(hash) || !client.verified(hash, item.size)) {
+                            if (wanted.contains(hash) || !proven.contains(hash) && !client.verified(hash, item.size)) {
                                 uploadPhoto(folder, hash, () -> {
                                     InputStream stream = open(getApplicationContext(), item);
                                     if (stream == null) throw new IOException("Could not read photo");

@@ -8,6 +8,7 @@ import android.util.Base64;
 import android.media.MediaMetadataRetriever;
 import java.io.FileInputStream;
 import java.security.SecureRandom;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -145,21 +146,43 @@ final class VaultPhoto {
         byte[] fileKey = null;
         try {
             fileKey = open(in, key, "key:" + id, WRAP);
-            byte[] preview = open(in, fileKey, "preview:" + id, length - 64 - WRAP);
-            String json = new String(preview, StandardCharsets.UTF_8);
-            if (!java.util.Arrays.equals(preview, json.getBytes(StandardCharsets.UTF_8)) ||
-                    !validPreview(new JSONObject(json), size)) throw new InvalidBackup("Invalid backup metadata");
+            checkPreview(in, fileKey, id, length, size);
             byte[] header = new byte[SecretStream.HEADERBYTES];
             in.readFully(header);
             if (SODIUM.crypto_secretstream_xchacha20poly1305_init_pull(state, header, fileKey) != 0)
                 throw new InvalidBackup("Invalid stream header");
             stream(in, null, state, size, title, key);
-        } catch (JSONException e) {
-            throw new InvalidBackup(e);
         } finally {
             state.clear();
             java.util.Arrays.fill(state.k, (byte) 0);
             if (fileKey != null) java.util.Arrays.fill(fileKey, (byte) 0);
+        }
+    }
+
+    static boolean proves(byte[] packet, long stored, byte[] key, String title, long size) {
+        if (size <= 0 || packet.length <= OVERHEAD || !title.equals(new String(packet, 0, 64, StandardCharsets.US_ASCII) + ".penc")
+                || stored != 8 + packet.length + SecretStream.HEADERBYTES + size + SecretStream.ABYTES * ((size + CHUNK - 1) / CHUNK)) return false;
+        String id = title.substring(0, 64);
+        byte[] fileKey = null;
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(packet, 64, packet.length - 64))) {
+            fileKey = open(in, key, "key:" + id, WRAP);
+            checkPreview(in, fileKey, id, packet.length, size);
+            return true;
+        } catch (IOException e) {
+            return false;
+        } finally {
+            if (fileKey != null) java.util.Arrays.fill(fileKey, (byte) 0);
+        }
+    }
+
+    private static void checkPreview(DataInputStream in, byte[] fileKey, String id, int length, long size) throws IOException {
+        byte[] preview = open(in, fileKey, "preview:" + id, length - 64 - WRAP);
+        String json = new String(preview, StandardCharsets.UTF_8);
+        try {
+            if (!java.util.Arrays.equals(preview, json.getBytes(StandardCharsets.UTF_8)) ||
+                    !validPreview(new JSONObject(json), size)) throw new InvalidBackup("Invalid backup metadata");
+        } catch (JSONException e) {
+            throw new InvalidBackup(e);
         }
     }
 

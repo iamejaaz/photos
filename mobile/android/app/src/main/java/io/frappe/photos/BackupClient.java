@@ -1,6 +1,9 @@
 package io.frappe.photos;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -11,6 +14,8 @@ import java.net.URL;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.net.UnknownHostException;
 import java.net.URLEncoder;
@@ -108,6 +113,7 @@ final class BackupClient {
     final String account;
     final String site;
     final String vaultKey;
+    private boolean proofsMissing;
 
     BackupClient(BackupStore store) {
         this.store = store;
@@ -150,6 +156,55 @@ final class BackupClient {
             if (!requested.remove(answer.optString(i))) throw new IOException("Invalid encrypted backup response");
         }
         return answer;
+    }
+
+    Set<String> proven(Map<String, Long> sizes) throws IOException {
+        if (sizes.isEmpty() || proofsMissing) return new HashSet<>();
+        try {
+            return retrying(tried -> readProofs(sizes));
+        } catch (Dropped e) {
+            return new HashSet<>();
+        }
+    }
+
+    private Set<String> readProofs(Map<String, Long> sizes) throws IOException {
+        Set<String> found = new HashSet<>();
+        JSONObject query = new JSONObject();
+        put(query, "names", new JSONArray(sizes.keySet()));
+        byte[] key = android.util.Base64.decode(vaultKey, android.util.Base64.NO_WRAP);
+        ensureFresh();
+        HttpURLConnection connection = authenticated("POST", "/api/method/photos.api.vault.proofs");
+        try {
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", JSON);
+            try (OutputStream out = connection.getOutputStream()) { out.write(query.toString().getBytes(StandardCharsets.UTF_8)); }
+            int status = connection.getResponseCode();
+            if (status >= 500) throw new ServerError(status);
+            proofsMissing = status == 404 || status == 417;
+            if (status != 200) return found;
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(connection.getInputStream()))) {
+                for (int i = 0; i < sizes.size(); i++) {
+                    JSONObject head = new JSONObject(new String(read(in, in.readInt()), StandardCharsets.UTF_8));
+                    byte[] packet = read(in, head.optInt("size", -1));
+                    String title = head.optString("title");
+                    Long size = sizes.get(title);
+                    if (size != null && VaultPhoto.proves(packet, head.optLong("stored"), key, title, size)) found.add(title);
+                }
+            } catch (EOFException | JSONException e) {
+                return found;
+            }
+        } finally {
+            connection.disconnect();
+        }
+        checkAccount();
+        return found;
+    }
+
+    private static byte[] read(DataInputStream in, int length) throws IOException {
+        if (length < 0 || length > 524288) throw new IOException("Invalid backup proof");
+        byte[] bytes = new byte[length];
+        in.readFully(bytes);
+        return bytes;
     }
 
     boolean verified(String title, long originalSize) throws IOException {
