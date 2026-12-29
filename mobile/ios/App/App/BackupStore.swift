@@ -238,11 +238,16 @@ final class BackupStore {
             kSecAttrService as String: "io.frappe.photos.backup",
             kSecAttrAccount as String: name,
         ]
+        guard let value = value, !value.isEmpty else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let item: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        guard SecItemUpdate(query as CFDictionary, item as CFDictionary) != errSecSuccess else { return }
         SecItemDelete(query as CFDictionary)
-        guard let value = value, !value.isEmpty else { return }
-        var item = query
-        item[kSecValueData as String] = Data(value.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        SecItemAdd(query.merging(item) { $1 } as CFDictionary, nil)
     }
 }
