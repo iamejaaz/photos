@@ -222,6 +222,7 @@ import { notifyUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openLightbox } from '../data/viewer'
 import { pickAlbumFor } from '../data/albums'
 import { errorText } from '../resources/drive'
+import { openRows } from '../vault/media'
 
 type Mode = 'library' | 'album' | 'archive' | 'trash' | 'person' | 'hidden'
 interface Action {
@@ -230,6 +231,7 @@ interface Action {
   keepSelection?: boolean
   more?: boolean
   requiresPlaintext?: boolean
+  light?: boolean
   run: (names: string[]) => unknown
 }
 
@@ -325,12 +327,13 @@ const selectionActions = computed<Action[]>(() => {
     },
   }
   const favourite: Action = {
+    light: true,
     label: __('Favourite'),
     icon: LucideStar,
     more: !phone.value,
     run: () => toggleFavourite(selected(), undefined, true),
   }
-  const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, run: () => trash(writable()) }
+  const toTrash: Action = { label: __('Move to trash'), icon: LucideTrash2, light: true, run: () => trash(writable()) }
   const movie: Action = {
     label: __('Create movie'),
     requiresPlaintext: true,
@@ -357,8 +360,8 @@ const selectionActions = computed<Action[]>(() => {
   if (encrypted && props.mode !== 'album' && props.mode !== 'hidden' && props.mode !== 'archive') {
     const allEncrypted = selected().length === selection.size && selected().every((row) => row.encrypted)
     const tidy: Action[] = [
-      { label: __('Hide'), icon: LucideEyeOff, more: true, run: () => hide(writable()) },
-      { label: __('Archive'), icon: LucideArchive, more: true, run: (names) => archive(names) },
+      { label: __('Hide'), icon: LucideEyeOff, more: true, light: true, run: () => hide(writable()) },
+      { label: __('Archive'), icon: LucideArchive, more: true, light: true, run: (names) => archive(names) },
     ]
     if (unlocked.value)
       tidy.unshift(
@@ -497,10 +500,11 @@ const selectionActions = computed<Action[]>(() => {
     {
       label: __('Hide'),
       icon: LucideEyeOff,
+      light: true,
       more: true,
       run: () => hide(writable()),
     },
-    { label: __('Archive'), icon: LucideArchive, more: true, run: (names) => archive(names) },
+    { label: __('Archive'), icon: LucideArchive, more: true, light: true, run: (names) => archive(names) },
     toTrash,
   ]
 })
@@ -544,7 +548,11 @@ async function run(action: Action) {
   if (busy.value) return
   busy.value = action.label
   try {
+    if (!action.light) await openRows(selected())
     if ((await action.run([...selection])) === false) return
+  } catch (error) {
+    toast.error(errorText(error))
+    return
   } finally {
     busy.value = null
   }

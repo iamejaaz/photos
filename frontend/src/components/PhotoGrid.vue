@@ -57,7 +57,7 @@
               class="group/tile relative shrink-0 cursor-pointer overflow-hidden bg-surface-gray-2 outline-none focus-visible:z-10 focus-visible:ring focus-visible:ring-outline-gray-4"
               role="button"
               tabindex="0"
-              :aria-label="tile.photo.file_name"
+              :aria-label="closed(tile.photo) ? __('Photo is loading') : tile.photo.file_name"
               :aria-pressed="selection.size ? selection.has(tile.photo.name) : undefined"
               :style="
                 square
@@ -79,8 +79,13 @@
                 "
               >
                 <span v-if="tile.photo.metadata === 'unavailable'" class="absolute inset-2 text-sm text-ink-gray-8">{{ tile.photo.file_name }}</span>
+                <span
+                  v-else-if="tile.photo.metadata === 'retry'"
+                  class="absolute inset-0 flex items-center justify-center text-ink-gray-5"
+                  :title="__('Could not load. Tap to try again.')"
+                ><LucideRotateCw class="size-5" /></span>
                 <img
-                  v-else
+                  v-else-if="!closed(tile.photo)"
                   :src="
                     flinging && !loadedThumbs.has(tile.photo.name)
                       ? undefined
@@ -212,8 +217,9 @@ import {
   ref,
   watch,
 } from 'vue'
-import { useResizeObserver } from '@vueuse/core'
+import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { Avatar, Button, LoadingIndicator, shellScrollContainer, useKeyboardShortcut } from 'frappe-ui'
+import LucideRotateCw from '~icons/lucide/rotate-cw'
 import LucidePlay from '~icons/lucide/play'
 import LucideSlidersHorizontal from '~icons/lucide/sliders-horizontal'
 import LucideStar from '~icons/lucide/star'
@@ -224,6 +230,7 @@ import SelectCheck from './SelectCheck.vue'
 import LucideLock from '~icons/lucide/lock'
 import { mayBeLocked, requestUnlock, settling, unlocked } from '../vault/session'
 import { UNREAD, dayGroups } from '../utils'
+import { isWaiting, late, openRows } from '../vault/media'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
@@ -345,7 +352,7 @@ function justify(photos: Photo[]): { rows: Tile[][]; open: boolean } {
     const heroes = columns.value >= 3 && !props.dense ? Math.floor(photos.length / 6) : 0
     let used = 0
     const tiles = photos.map((photo) => {
-      const hero = used < heroes && Boolean(photo.is_favourite || (isVideo(photo) && used === 0))
+      const hero = used < heroes && Boolean(photo.is_favourite || (isVideo(photo) && used === 0 && !late.has(photo.name)))
       if (hero) used++
       return { photo, width: 0, height: 0, span: hero ? 2 : 1 }
     })
@@ -591,9 +598,53 @@ function onTileClick(event: MouseEvent, photo: Photo) {
   openTile(event, photo)
 }
 
-function openTile(event: MouseEvent | KeyboardEvent, photo: Photo) {
+const closed = (photo: Photo) => isWaiting(photo) || photo.metadata === 'retry'
+
+async function openTile(event: MouseEvent | KeyboardEvent, photo: Photo) {
   if (selection.size) return toggle(photo, event)
-  openLightbox(props.handle, photo.name, false, sharpestSrc(event.currentTarget as HTMLElement | null))
+  const tile = event.currentTarget as HTMLElement | null
+  if (closed(photo)) {
+    photo.metadata = 'waiting'
+    await openRows([photo]).catch(() => {})
+    if (closed(photo)) return
+  }
+  openLightbox(props.handle, photo.name, false, sharpestSrc(tile))
+}
+
+const OPEN_AT_ONCE = 48
+let pumping = false
+async function openVisible() {
+  if (pumping) return
+  pumping = true
+  try {
+    while (visible && !flinging.value) {
+      const middle = view.top + view.height / 2
+      const near: { photo: Photo; away: number }[] = []
+      visibleLines.value.forEach((line, index) => {
+        const at = rangeStart.value + index
+        const top = offsets.value[at]
+        const height = offsets.value[at + 1] - top
+        for (const group of line.groups)
+          group.photos.forEach((photo, place) => {
+            if (isWaiting(photo)) near.push({ photo, away: Math.abs(top + (height * place) / group.photos.length - middle) })
+          })
+      })
+      if (!near.length) break
+      near.sort((a, b) => a.away - b.away)
+      await openRows(near.slice(0, OPEN_AT_ONCE).map(({ photo }) => photo))
+      props.handle.sort()
+      await nextTick()
+    }
+  } catch {
+    return
+  } finally {
+    pumping = false
+  }
+}
+
+function retryRows() {
+  for (const row of flat.value) if (row.metadata === 'retry') row.metadata = 'waiting'
+  void openVisible()
 }
 
 const LARGE_FROM = 640
@@ -826,6 +877,8 @@ onBeforeUnmount(() => {
   if (gridNav.jump === jumpToMonth) gridNav.jump = null
 })
 watch(() => lines.value.length, onScroll)
+watch([visibleLines, flinging], openVisible, { immediate: true, flush: 'post' })
+useEventListener(window, 'online', retryRows)
 watch(shellScrollContainer, watchEnd, { flush: 'post' })
 
 onDeactivated(() => {
@@ -839,6 +892,7 @@ onDeactivated(() => {
 })
 onActivated(async () => {
   visible = true
+  void openVisible()
   watchEnd()
   activeFeed.value = props.handle
   gridNav.jump = jumpToMonth

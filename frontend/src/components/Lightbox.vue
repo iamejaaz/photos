@@ -634,7 +634,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, posterUrl, prepareLive, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
+import { checkVideo, isWaiting, openRows, posterUrl, prepareLive, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -672,7 +672,15 @@ import VideoTrimmer from './VideoTrimmer.vue'
 const router = useRouter()
 const feed = computed(() => activeFeed.value)
 const rows = computed(() => feed.value?.feed.rows ?? [])
-const photo = computed(() => lightbox.open ? rows.value[lightbox.index] : undefined)
+const photo = computed(() => {
+  const row = lightbox.open ? rows.value[lightbox.index] : undefined
+  return isWaiting(row) ? undefined : row
+})
+const NEAR = 3
+watch(
+  () => lightbox.open && [lightbox.index, rows.value.length],
+  (open) => open && openRows(rows.value.slice(Math.max(0, lightbox.index - NEAR), lightbox.index + NEAR + 1)).catch(() => {}),
+)
 const canWriteMetadata = computed(() => {
   const current = photo.value
   return Boolean(current?.write && (!current.encrypted || (current.own !== 0 && unlocked.value)))
@@ -1183,7 +1191,10 @@ useBackClose(
 )
 const PRELOAD_LIMIT = 8 * 1024 * 1024
 const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
-const neighbour = (step: number) => rows.value[lightbox.index + step]
+const neighbour = (step: number) => {
+  const row = rows.value[lightbox.index + step]
+  return isWaiting(row) ? undefined : row
+}
 const ready = reactive(new Set<string>())
 
 function readySource(row: Photo) {
@@ -1316,7 +1327,14 @@ async function go(step: number) {
     if (!current || source !== feed.value || current !== photo.value?.name) return
   }
   const next = lightbox.index + step
-  if (next >= 0 && next < rows.value.length) lightbox.index = next
+  const row = rows.value[next]
+  if (!row) return
+  if (isWaiting(row)) {
+    const { index } = lightbox
+    await openRows([row]).catch(() => {})
+    if (lightbox.index !== index || rows.value[next]?.name !== row.name) return
+  }
+  lightbox.index = next
 }
 
 function openOriginal() {

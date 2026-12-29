@@ -1,16 +1,15 @@
 import { reactive, shallowRef } from "vue";
-import dayjs from "dayjs";
-import { type Photo, fetchPage } from "../resources/photos";
-import { hydrate } from "../vault/media";
+import { FIRST_PAGE, type Photo, fetchPage } from "../resources/photos";
+import { hold, hydrate } from "../vault/media";
 import { settled, unlocked } from "../vault/session";
 import { keptRows } from "./kept";
-import { captureOrder } from "../utils";
+import { captureOrder, timeOf as takenAt } from "../utils";
 import { errorText } from "../resources/drive";
 
 const PAGE_SIZE = 120;
-const FIRST_PAGE = 36;
+const OWN_PAGE = 480;
 const FIRST_SCREEN = 15;
-const timeOf = (row?: Photo) => (row ? dayjs(row.taken).valueOf() : Infinity);
+const timeOf = (row?: Photo) => (row ? takenAt(row) : Infinity);
 
 export interface Feed {
   method: string;
@@ -61,6 +60,7 @@ export function createFeed(
   let confirmed = Infinity;
   let lastLoaded: string | undefined;
   let filling: Promise<void> | undefined;
+  const own = method === "timeline" && !Object.keys(params).length;
 
   function pause() {
     paused = true;
@@ -83,7 +83,10 @@ export function createFeed(
     if (pending) return pending;
     if (!feed.hasNext) return Promise.resolve();
     const first = !feed.nextStart && !limit && !feed.params.search;
-    const request = fetchMore(first ? FIRST_PAGE : limit, generation).finally(
+    const request = fetchMore(
+      first ? FIRST_PAGE : limit ?? (own ? OWN_PAGE : undefined),
+      generation
+    ).finally(
       () => pending === request && (pending = null)
     );
     pending = request;
@@ -115,9 +118,10 @@ export function createFeed(
   }
 
   async function showKept(started: number) {
-    const add = async (shown: Photo[]) => {
+    const add = async (shown: Photo[], open = true) => {
       if (!shown.length || started !== generation) return;
-      await hydrate(shown, controller.signal);
+      if (open) await hydrate(shown, controller.signal);
+      else hold(shown);
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
       const fresh = shown.filter(
@@ -130,11 +134,9 @@ export function createFeed(
     const head = await keptRows(false);
     await add(head.slice(0, FIRST_SCREEN));
     await add(head.slice(FIRST_SCREEN));
-    filling = (async () => {
-      const rows = await keptRows(true);
-      for (let at = 0; at < rows.length; at += PAGE_SIZE)
-        await add(rows.slice(at, at + PAGE_SIZE));
-    })().catch(() => {});
+    filling = keptRows(true)
+      .then((rows) => add(rows, false))
+      .catch(() => {});
   }
 
   function confirm(page: { rows: Photo[]; has_next: boolean }) {
@@ -155,7 +157,6 @@ export function createFeed(
 
   async function fetchMore(limit: number | undefined, started: number) {
     feed.loading = true;
-    const own = method === "timeline" && !Object.keys(feed.params).length;
     try {
       if (own && !feed.nextStart) {
         const ready = unlocked.value;
@@ -181,7 +182,8 @@ export function createFeed(
         },
         controller.signal,
         show,
-        kept
+        kept,
+        own
       );
       if (started !== generation) return;
       if (!feed.nextStart) feed.total = page.total;
@@ -229,7 +231,10 @@ export function createFeed(
     const probe = await fetchPage(
       feed.method,
       { ...feed.params, start: feed.nextStart + shift - 1, limit: 1 },
-      controller.signal
+      controller.signal,
+      undefined,
+      undefined,
+      own
     );
     if (started !== generation) return true;
     if (probe.rows[0]?.name !== lastLoaded) return false;
@@ -259,7 +264,10 @@ export function createFeed(
           start: 0,
           limit: short ? PAGE_SIZE : Math.max(feed.rows.length, PAGE_SIZE),
         },
-        controller.signal
+        controller.signal,
+        undefined,
+        undefined,
+        own
       );
       if (started !== generation) return;
       if (short) {
@@ -291,13 +299,19 @@ export function createFeed(
     return loadMore();
   }
 
+  function sort() {
+    const { rows } = feed;
+    if (rows.some((row, at) => at && takenAt(row) > takenAt(rows[at - 1])))
+      feed.rows = captureOrder(rows);
+  }
+
   function remove(names: string[]) {
     const gone = new Set(names);
     names.forEach((name) => provisional.delete(name));
     feed.rows = feed.rows.filter((row) => !gone.has(row.name));
   }
 
-  return { feed, loadMore, retryMore, reload, refresh, remove, cancel, pause, resume };
+  return { feed, loadMore, retryMore, reload, refresh, remove, sort, cancel, pause, resume };
 }
 export function createStaticFeed(rows: Photo[]) {
   const handle = createFeed("static");

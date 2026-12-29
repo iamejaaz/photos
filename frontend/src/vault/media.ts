@@ -171,7 +171,7 @@ async function readPreviews(names: string[], signal: AbortSignal, album?: string
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
-export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string; own?: number }>(
+export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & Partial<Pick<Photo, 'metadata'>> & { modified?: string; own?: number }>(
   rows: T[],
   request?: AbortSignal,
   keep?: (row: T) => boolean,
@@ -276,9 +276,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           if (edits.still?.title === entry.title) await turnStill(row as unknown as Photo, entry, edits.still.turn)
         }
         else if (sealed === null) forgetEdits(row.name)
-      } catch {
+      } catch (error) {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-        Object.assign(row, {
+        const { status = 0 } = error as { status?: number }
+        if (!album && late.has(row.name) && (error instanceof TypeError || status === 429 || status >= 500)) row.metadata = 'retry'
+        else Object.assign(row, {
           file_name: __('Cannot verify photo. Refresh to retry.'),
           metadata: 'unavailable',
         })
@@ -326,6 +328,43 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       { once: true }
     )
   return rows
+}
+
+export const late = new Set<string>()
+export const isWaiting = (row?: Pick<Photo, 'metadata'>) => row?.metadata === 'waiting'
+export function hold(rows: Photo[]) {
+  for (const row of rows) {
+    row.metadata = 'waiting'
+    late.add(row.name)
+  }
+}
+
+export function isOpened(row: Pick<Photo, 'name' | 'file_name'> & { modified?: string }) {
+  const entry = personal.get(row.name)
+  return Boolean(entry?.meta && entry.title === row.file_name && entry.revision === row.modified)
+}
+
+const opening = new Map<string, Promise<unknown>>()
+export async function openRows(rows: Photo[]): Promise<void> {
+  const jobs = new Set<Promise<unknown>>()
+  const fresh: Photo[] = []
+  for (const row of rows.filter(isWaiting)) {
+    const job = opening.get(row.name)
+    if (job) jobs.add(job)
+    else fresh.push(row)
+  }
+  for (let at = 0; at < fresh.length; at += BATCH) {
+    const part = fresh.slice(at, at + BATCH)
+    const opened = part.map((row) => ({ ...row }))
+    const job = hydrate(opened)
+      .then(() => part.forEach((row, index) => Object.assign(row, opened[index])))
+      .finally(() => part.forEach((row) => opening.delete(row.name)))
+    part.forEach((row) => opening.set(row.name, job))
+    jobs.add(job)
+  }
+  if (!jobs.size) return
+  await Promise.all(jobs)
+  return openRows(rows)
 }
 
 async function turnStill(row: Photo, entry: Entry, turn: number) {
