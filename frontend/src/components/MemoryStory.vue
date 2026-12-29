@@ -172,6 +172,8 @@ import { errorText } from '../resources/drive'
 
 const PHOTO_MS = 5000
 const HOLD_MS = 220
+const PRELOAD_LIMIT = 60 * 1024 * 1024
+const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
 
 const memory = computed(() => story.memories[story.memory])
 const buffering = ref(false)
@@ -248,6 +250,7 @@ const slides = computed(() => {
 
 function ready(name: string) {
   loaded.add(name)
+  if (story.open && !paused.value && name === photo.value?.name) videos.get(name)?.play().catch(() => {})
 }
 
 function setVideo(name: string, el: HTMLVideoElement | null) {
@@ -280,11 +283,15 @@ const opened = reactive<Record<string, string>>({})
 watch(
   () => (story.open ? photo.value : undefined),
   async (current) => {
-    if (!current?.encrypted || opened[current.name]) return
-    try {
-      opened[current.name] = await prepareOriginal(current.name)
-    } catch {
-      ready(current.name)
+    for (const slide of current ? slides.value : []) {
+      if (!slide.encrypted) continue
+      if (slide !== current && (slide.file_size > PRELOAD_LIMIT || dataSaver())) continue
+      try {
+        opened[slide.name] = await prepareOriginal(slide.name)
+      } catch {
+        ready(slide.name)
+      }
+      if (photo.value !== current) return
     }
   },
   { immediate: true },
@@ -424,7 +431,9 @@ function tick(time: number) {
   if (!story.open) return
   const elapsed = last ? time - last : 0
   last = time
-  if (!paused.value && photo.value && !isVideo(photo.value) && loaded.has(photo.value.name)) {
+  const video = photo.value && videos.get(photo.value.name)
+  if (video?.duration) progress.value = video.currentTime / video.duration
+  else if (!paused.value && photo.value && !isVideo(photo.value) && loaded.has(photo.value.name)) {
     progress.value = Math.min(1, progress.value + elapsed / PHOTO_MS)
     if (progress.value >= 1) next()
   }
