@@ -26,7 +26,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 final class VaultPhoto {
-    private static final SodiumAndroid SODIUM = new SodiumAndroid();
+    static final SodiumAndroid SODIUM = new SodiumAndroid();
     private static final int CHUNK = 4 << 20;
     private static final int NONCE = 24, MAC = 16;
     private static final int WRAP = NONCE + 32 + MAC;

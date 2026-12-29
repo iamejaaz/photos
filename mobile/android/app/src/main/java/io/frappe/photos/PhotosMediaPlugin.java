@@ -1,12 +1,17 @@
 package io.frappe.photos;
 
+import android.util.Base64;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 @CapacitorPlugin(name = "PhotosMedia")
 public class PhotosMediaPlugin extends Plugin {
@@ -17,11 +22,87 @@ public class PhotosMediaPlugin extends Plugin {
             call.reject("Secure media site required");
             return;
         }
+        String token = call.getString("token", "");
+        boolean ended = token.isEmpty() || !origin.equals(PhotosMediaHandler.origin);
         synchronized (PhotosMediaHandler.class) {
             PhotosMediaHandler.origin = origin;
-            PhotosMediaHandler.token = call.getString("token", "");
+            PhotosMediaHandler.token = token;
         }
+        if (ended) PhotosVideoReader.closeAll();
         call.resolve();
+    }
+
+    @PluginMethod
+    public void openVideo(PluginCall call) {
+        String path = call.getString("path", ""), mime = call.getString("mime", ""), id = UUID.randomUUID().toString();
+        byte[] key = {};
+        try {
+            key = bytes(call, "key");
+            if (!path.matches("/api/method/photos\\.api\\.[\\w.]+(\\?[^#\\s]*)?") || number(call, "chunk") != PhotosVideoReader.CHUNK) throw new IOException("Invalid video");
+            PhotosVideoReader video = new PhotosVideoReader(PhotosMediaHandler.origin + path, mime.matches("video/[\\w.+-]+") ? mime : "application/octet-stream",
+                key, bytes(call, "header"), bytes(call, "macs"), number(call, "start"), number(call, "size"));
+            PhotosVideoReader.add(id, video);
+            PhotosVideoReader.POOL.execute(() -> {
+                try {
+                    video.open();
+                    call.resolve(new JSObject().put("id", id).put("url", getBridge().getLocalUrl() + PhotosMediaHandler.PATH + "~video/" + id));
+                } catch (IOException e) {
+                    PhotosVideoReader.close(id);
+                    call.reject("Unreadable video");
+                }
+            });
+        } catch (IOException | IllegalArgumentException e) {
+            call.reject("Invalid video");
+        } finally {
+            Arrays.fill(key, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void readVideo(PluginCall call) {
+        PhotosVideoReader video = PhotosVideoReader.get(call.getString("id", ""));
+        long from = number(call, "from"), to = number(call, "to");
+        if (video == null || from < 0 || from >= to || to > video.size || to - from > PhotosVideoReader.CHUNK + (1 << 20)) {
+            call.reject("Invalid range");
+            return;
+        }
+        PhotosVideoReader.POOL.execute(() -> {
+            try {
+                byte[] data = new byte[(int) (to - from)];
+                for (int at = 0; at < data.length; ) at += video.read(from + at, data, at, data.length - at);
+                call.resolve(new JSObject().put("data", Base64.encodeToString(data, Base64.NO_WRAP)));
+            } catch (IOException e) {
+                call.reject("Unreadable video");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void wakeVideo(PluginCall call) {
+        PhotosVideoReader video = PhotosVideoReader.get(call.getString("id", ""));
+        if (video != null) video.wake();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void closeVideo(PluginCall call) {
+        PhotosVideoReader.close(call.getString("id", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void closeVideos(PluginCall call) {
+        PhotosVideoReader.closeAll();
+        call.resolve();
+    }
+
+    private static byte[] bytes(PluginCall call, String name) {
+        return Base64.decode(call.getString(name, ""), Base64.NO_WRAP);
+    }
+
+    private static long number(PluginCall call, String name) {
+        Object value = call.getData().opt(name);
+        return value instanceof Integer || value instanceof Long ? ((Number) value).longValue() : -1;
     }
 
     @PluginMethod
