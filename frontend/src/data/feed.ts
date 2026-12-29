@@ -8,6 +8,7 @@ import { errorText } from "../resources/drive";
 
 const PAGE_SIZE = 120;
 const FIRST_PAGE = 36;
+const FIRST_SCREEN = 15;
 
 export interface Feed {
   method: string;
@@ -102,11 +103,14 @@ export function createFeed(
   async function showKept(started: number) {
     const rows = await keptRows();
     if (!rows.length || started !== generation) return;
-    await hydrate(rows, controller.signal);
-    if (started !== generation) return;
-    setRows(rows);
-    provisional = true;
-    feed.loaded = true;
+    for (const count of [FIRST_SCREEN, rows.length]) {
+      const shown = rows.slice(0, count);
+      await hydrate(shown, controller.signal);
+      if (started !== generation) return;
+      setRows(shown);
+      provisional = true;
+      feed.loaded = true;
+    }
   }
 
   async function fetchMore(limit: number | undefined, started: number) {
@@ -118,9 +122,10 @@ export function createFeed(
         await settled();
         if (started !== generation || ready !== unlocked.value) return;
       }
-      if (own && !feed.nextStart && !feed.rows.length)
-        await showKept(started).catch(() => {});
-      if (started !== generation) return;
+      const kept =
+        own && !feed.nextStart && !feed.rows.length
+          ? showKept(started).catch(() => {})
+          : undefined;
       const show = (rows: Photo[]) => {
         if (started !== generation || provisional) return;
         const known = new Set(feed.rows.map((row) => row.name));
@@ -135,7 +140,8 @@ export function createFeed(
           ...(limit ? { limit } : {}),
         },
         controller.signal,
-        show
+        show,
+        kept
       );
       if (started !== generation) return;
       if (!feed.nextStart) feed.total = page.total;

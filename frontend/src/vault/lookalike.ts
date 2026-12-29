@@ -1,7 +1,7 @@
 import { call } from 'frappe-ui'
 import type { Photo } from '../resources/photos'
 import { open, requireKey, seal, sodium } from './crypto'
-import { hydrate, previewOf } from './media'
+import { hydrate, localSource } from './media'
 import { savedValue, saveValue } from './packets'
 import { currentKey } from './session'
 
@@ -13,7 +13,7 @@ type Known = Record<string, [string, number, number]>
 
 async function hashOf(thumb: string) {
   const image = new Image()
-  image.src = 'data:image/jpeg;base64,' + thumb
+  image.src = thumb
   await image.decode()
   const canvas = document.createElement('canvas')
   canvas.width = SIZE + 1
@@ -82,7 +82,7 @@ export async function lookalikes(progress: (done: number, total: number) => void
     try {
       await hydrate(chunk, scope.signal, () => true)
       for (const row of chunk) {
-        const thumb = row.metadata === 'encrypted' ? previewOf(row.name)?.thumb : ''
+        const thumb = row.metadata === 'encrypted' ? localSource(row.name, true) : ''
         const video = row.mime_type.startsWith('video/')
         fresh[stamp(row)] = [
           thumb ? await hashOf(thumb).catch(() => '') : '',

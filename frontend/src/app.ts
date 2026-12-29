@@ -9,13 +9,23 @@ import { offline } from './native/offline'
 import { retryFailedImages } from './retryImages'
 import { watchKeyboard } from './keyboard'
 import { watchProblems } from './data/problems'
+import { prepareDevice } from './vault/trust'
+import { sodium } from './vault/crypto'
 import router from './router'
 import { animatePageChanges } from './pageTransitions'
 
 retryFailedImages()
 watchProblems()
 watchKeyboard()
-if (getSessionUser()) userResource.fetch()
+if (getSessionUser()) {
+  userResource.fetch()
+  if (!/^#key=/.test(window.location.hash)) {
+    void import('./vault/VaultDialog.vue')
+    void import('./pages/Timeline.vue')
+    prepareDevice()
+    void sodium()
+  }
+}
 watch(offline, (now) => !now && getSessionUser() && userResource.fetch().catch(() => {}))
 
 const app = createApp(App)

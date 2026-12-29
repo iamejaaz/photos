@@ -44,7 +44,7 @@ test('verify duplicate contents on reselect, retry, conflict and within the same
   const media = load('vault/media', {
     vue: { watch() {} },
     './session': session,
-    './packets': { savedPacket: async () => undefined, savePacket() {} },
+    './packets': { savedPacket: async () => undefined, savedPackets: async () => new Map(), savePacket() {} },
     './transport': { privateFetch },
     './crypto': codec,
   })

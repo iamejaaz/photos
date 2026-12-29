@@ -10,20 +10,22 @@ function fixture(request, read, unlocked = true, enrolled = true) {
   const media = load('vault/media', {
     vue,
     './session': session,
-    './packets': { savedPacket: async () => undefined, savePacket() {} },
+    './packets': { savedPacket: async () => undefined, savedPackets: async () => new Map(), savePacket() {} },
     './transport': {
-      privateFetch:
-        read ||
-        (async (url) =>
-          new Response(url.split('=')[1], {
-            headers: { 'Content-Type': 'application/octet-stream' },
-          })),
+      privateFetch: async (url, options) =>
+        url.endsWith('.previews')
+          ? new Response(null, { status: 404 })
+          : read
+            ? read(url, options)
+            : new Response(url.split('=')[1], {
+                headers: { 'Content-Type': 'application/octet-stream' },
+              }),
     },
     './crypto': {
       base64: (b) => Buffer.from(b).toString('base64'),
       decryptPreview: async (_, title, bytes) => ({
         name: new TextDecoder().decode(bytes),
-        thumb: title,
+        thumb: btoa(title),
         date: Date.UTC(2025, 9, 3),
         mime: title.startsWith('video') ? 'video/mp4' : 'image/jpeg',
       }),
@@ -110,10 +112,11 @@ test('search discards non-matches, releases hits on cancellation and preserves t
   await handle.reload()
   assert.equal(handle.feed.rows.length, 2)
   for (let i = 0; i < 12; i++) assert.equal(localSource('miss' + i, true), undefined)
-  assert.match(localSource('hit', true), /hit.penc$/)
+  const still = async (name) => (await fetch(localSource(name, true))).text()
+  assert.equal(await still('hit'), 'hit.penc')
   handle.cancel()
   assert.equal(localSource('hit', true), undefined)
-  assert.match(localSource('hit-timeline', true), /hit-timeline.penc$/)
+  assert.equal(await still('hit-timeline'), 'hit-timeline.penc')
 })
 
 test('only confirmed legacy accounts use full server search', async () => {
