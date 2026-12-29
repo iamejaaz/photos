@@ -32,5 +32,6 @@ export async function turnImage(src: string, turn: number) {
   context.translate(canvas.width / 2, canvas.height / 2)
   context.rotate((turn * Math.PI) / 2)
   context.drawImage(image, -image.width / 2, -image.height / 2)
-  return canvas.toDataURL('image/jpeg', 0.85)
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
+  return URL.createObjectURL(blob!)
 }

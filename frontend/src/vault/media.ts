@@ -17,8 +17,9 @@ type Entry = {
   owners?: Set<AbortSignal>
   title: string
   revision?: string
-  meta?: Preview
+  meta?: Omit<Preview, 'thumb'>
   thumb?: string
+  turning?: Promise<void>
   details?: Awaited<ReturnType<typeof ownerDetails>>
   digest?: string
   packetSize?: number
@@ -36,7 +37,7 @@ export function useAlbumKey(next?: OpenAlbum) {
     return false
   }
   activeAlbum?.key.fill(0)
-  shared.forEach(release)
+  shared.forEach(dispose)
   shared.clear()
   activeAlbum = next
   return true
@@ -60,12 +61,17 @@ function release(entry: Entry) {
   originals.delete(entry)
 }
 
+function dispose(entry: Entry) {
+  release(entry)
+  if (entry.thumb) URL.revokeObjectURL(entry.thumb)
+}
+
 watch(
   unlocked,
   () => {
     controller.abort()
     controller = new AbortController()
-    originals.forEach(release)
+    personal.forEach(dispose)
     personal.clear()
     useAlbumKey()
     pending.clear()
@@ -78,7 +84,7 @@ export function localSource(name: string, thumb = false, album?: string) {
   if (album && activeAlbum?.album !== album) return undefined
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
-  if (thumb && entry.meta) return entry.thumb ?? 'data:image/jpeg;base64,' + entry.meta.thumb
+  if (thumb && entry.thumb) return entry.thumb
   return entry.url || 'data:,'
 }
 
@@ -157,6 +163,8 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   request?.addEventListener('abort', abort)
   session.addEventListener('abort', abort)
   const retained = new Map<string, Entry>()
+  const made = new Map<string, Entry>()
+  const drop = () => made.forEach((entry, name) => entries.get(name) !== entry && dispose(entry))
   const stampOf = (row: T) => [row.file_name, row.modified ?? '', album ? row.album_key : ''].join('|')
   const stored = new Map<string, Saved | undefined>()
   const batches = new Map<string, Promise<Map<string, Sealed>>>()
@@ -178,6 +186,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       let entry = entries.get(row.name)
       if (entry?.title !== row.file_name || entry?.revision !== row.modified) {
         entry = { title: row.file_name, revision: row.modified }
+        made.set(row.name, entry)
         if (album) entry.wrap = {
           packet: row.album_key || '',
           context: albumContext(activeAlbum!.epoch, row.name),
@@ -204,7 +213,9 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
             }
             target.digest = await fingerprint(packet)
             target.packetSize = packet.byteLength
-            target.meta = meta
+            const { thumb, ...rest } = meta
+            target.meta = rest
+            target.thumb = URL.createObjectURL(new Blob([Uint8Array.from(atob(thumb), (c) => c.charCodeAt(0))], { type: 'image/jpeg' }))
           }
           const stamp = stampOf(row)
           const saved = stored.has(row.name) ? stored.get(row.name) : await savedPacket(row.name, stamp, album)
@@ -251,6 +262,9 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   try {
     await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker))
     if (signal.aborted || mediaKey(album) !== key) throw new DOMException('Cancelled', 'AbortError')
+  } catch (error) {
+    drop()
+    throw error
   } finally {
     request?.removeEventListener('abort', abort)
     session.removeEventListener('abort', abort)
@@ -265,10 +279,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       existing.owners = owners
       continue
     }
-    if (existing && existing !== entry) release(existing)
+    if (existing && existing !== entry) dispose(existing)
     entry.owners = owners
     entries.set(name, entry)
   }
+  drop()
   if (scoped.length)
     request?.addEventListener(
       'abort',
@@ -276,7 +291,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         for (const name of scoped) {
           const entry = entries.get(name)
           if (entry?.owners?.delete(request) && !entry.owners.size) {
-            release(entry)
+            dispose(entry)
             entries.delete(name)
           }
         }
@@ -288,7 +303,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
 
 async function turnStill(row: Photo, entry: Entry, turn: number) {
   if (turn % 2) {
-    entry.thumb ??= await turnImage('data:image/jpeg;base64,' + entry.meta!.thumb, turn)
+    const still = entry.thumb!
+    await (entry.turning ??= turnImage(still, turn).then((url) => {
+      entry.thumb = url
+      URL.revokeObjectURL(still)
+    }))
     Object.assign(row, { width: entry.meta!.height, height: entry.meta!.width })
   }
   row.turn = turn
