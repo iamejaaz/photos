@@ -69,6 +69,8 @@ export function useViewerGestures(options: Options) {
     return finish
   }
 
+  const snap = (change: Partial<typeof state>) => (settle = animate(() => Object.assign(state, change)))
+
   function reset() {
     Object.assign(state, { dx: 0, dy: 0, scale: 1, panX: 0, panY: 0, animating: false })
     if (touching) return void (touching = false)
@@ -80,9 +82,9 @@ export function useViewerGestures(options: Options) {
     const target = event.target as HTMLElement
     if (target.closest('button, a, input')) return
     if (settle) {
-      touching = true
+      touching = state.dx !== 0
       settle()
-      ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+      if (touching) (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     } else if (state.animating) return
     if (target instanceof HTMLVideoElement && event.offsetY > target.clientHeight - 72) return
     const stage = event.currentTarget as HTMLElement
@@ -150,7 +152,7 @@ export function useViewerGestures(options: Options) {
           const dismiss = options.onDismiss
           animate(() => Object.assign(state, { scale: 1, panX: 0, panY: 0 }))
           dismiss()
-        } else if (state.scale < 1.05) animate(() => Object.assign(state, { scale: 1, panX: 0, panY: 0 }))
+        } else if (state.scale < 1.05) snap({ scale: 1, panX: 0, panY: 0 })
       } else if (pointers.size === 1 && state.scale >= 1.05) {
         const [{ x, y }] = pointers.values()
         start = { x, y, time: Date.now(), panX: state.panX, panY: state.panY }
@@ -180,7 +182,7 @@ export function useViewerGestures(options: Options) {
             state.dx = 0
           },
         )
-      } else animate(() => (state.dx = 0))
+      } else snap({ dx: 0 })
     } else if (mode === 'dismiss') {
       if ((y > height * 0.18 || y / elapsed > FLICK) && options.onDismiss) {
         animate(() => (state.dy = 0))
@@ -193,9 +195,9 @@ export function useViewerGestures(options: Options) {
             reset()
           },
         )
-      } else animate(() => (state.dy = 0))
+      } else snap({ dy: 0 })
     } else if (mode === 'info') {
-      animate(() => (state.dy = 0))
+      snap({ dy: 0 })
       if (-y > 50 || -y / elapsed > FLICK) options.onInfo()
     } else if (!mode) {
       tap(event)
@@ -266,8 +268,8 @@ export function useViewerGestures(options: Options) {
     if (double && options.zoomable()) {
       clearTimeout(tapTimer)
       lastTap = { time: 0, x: 0, y: 0 }
-      if (state.scale > 1) animate(() => Object.assign(state, { scale: 1, panX: 0, panY: 0 }))
-      else animate(() => zoomAt(DOUBLE_TAP_SCALE, event.clientX, event.clientY))
+      if (state.scale > 1) snap({ scale: 1, panX: 0, panY: 0 })
+      else settle = animate(() => zoomAt(DOUBLE_TAP_SCALE, event.clientX, event.clientY))
       return
     }
     lastTap = { time: now, x: event.clientX, y: event.clientY }
