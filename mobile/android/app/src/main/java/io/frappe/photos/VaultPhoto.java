@@ -52,7 +52,7 @@ final class VaultPhoto {
         return value.toString();
     }
 
-    static synchronized void encrypt(File target, byte[] key, String filename, Source source, String name, String mime,
+    static void encrypt(File target, byte[] key, String filename, Source source, String name, String mime,
                         long size, long date) throws IOException {
         try {
             JSONObject metadata = new JSONObject().put("name", name).put("mime", mime).put("size", size)
