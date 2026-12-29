@@ -283,8 +283,8 @@ watch(
   () => [photo.value?.name, paused.value, story.open] as const,
   ([current, stopped, open]) => {
     for (const [name, el] of videos) {
-      if (open && name === current && !stopped) el.play().catch(() => {})
-      else el.pause()
+      if (!open || name !== current || stopped) el.pause()
+      else if (el.src) el.play().catch(() => {})
     }
   },
   { flush: 'post' },
