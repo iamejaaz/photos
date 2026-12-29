@@ -395,7 +395,7 @@ useKeyboardShortcut([
 ])
 
 function share() {
-  if (photo.value) openShare([photo.value.name], Boolean(photo.value.encrypted))
+  if (photo.value) openShare([photo.value.name], Boolean(photo.value.encrypted), isVideo(photo.value))
 }
 
 const menu = computed(() => {

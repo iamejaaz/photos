@@ -1,7 +1,7 @@
 <template>
   <Dialog
     v-model:open="sharePhotos.open"
-    :title="count === 1 ? __('Share photo') : __('Share {0} items', [count])"
+    :title="count === 1 ? (sharePhotos.video ? __('Share video') : __('Share photo')) : __('Share {0} items', [count])"
     size="sm"
   >
     <div class="flex flex-col gap-3">
@@ -13,7 +13,13 @@
       </template>
       <template v-else>
         <div class="text-base text-ink-gray-6">
-          {{ count === 1 ? __('Anyone with the link can see this photo.') : __('Anyone with the link can see these photos.') }}
+          {{
+            count > 1
+              ? __('Anyone with the link can see these photos.')
+              : sharePhotos.video
+                ? __('Anyone with the link can see this video.')
+                : __('Anyone with the link can see this photo.')
+          }}
         </div>
         <Button variant="solid" class="w-full" :loading="creating" @click="createLink">
           <template #prefix><LucideLink class="size-4" /></template>

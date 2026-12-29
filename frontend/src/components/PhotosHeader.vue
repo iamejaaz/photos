@@ -319,7 +319,10 @@ const selectionActions = computed<Action[]>(() => {
     label: __('Share'),
     icon: LucideShare2,
     keepSelection: true,
-    run: (names) => openShare(names.filter((name) => rowFor(name)?.write !== 0), encrypted),
+    run: (names) => {
+      const row = rowFor(names[0])
+      openShare(names.filter((name) => rowFor(name)?.write !== 0), encrypted, names.length === 1 && !!row && isVideo(row))
+    },
   }
   const favourite: Action = {
     label: __('Favourite'),
