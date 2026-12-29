@@ -1,4 +1,4 @@
-import { clear, createStore, get, getMany, promisifyRequest, set, update } from 'idb-keyval'
+import { clear, createStore, delMany, get, getMany, keys, promisifyRequest, set, update } from 'idb-keyval'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import type { FileWrap } from './crypto'
@@ -29,12 +29,22 @@ export async function savedPackets(rows: { name: string; stamp: string }[], albu
 export function savePacket(name: string, saved: Saved, album?: string) {
   try {
     set(id(name, album), saved, open()).catch((error) => {
-      if (error?.name === 'QuotaExceededError') void forgetPackets()
+      if (error?.name === 'QuotaExceededError') void makeRoom()
     })
   } catch {
     return
   }
 }
+
+let making: Promise<void> | undefined
+const makeRoom = () =>
+  (making ??= (async () => {
+    await clear(originals())
+    const previews = (await keys<string>(open())).filter((key) => !key.split('|').pop()?.startsWith('~'))
+    await delMany(previews.filter((_, at) => at % 2), open())
+  })()
+    .catch(() => {})
+    .finally(() => (making = undefined)))
 
 export async function forgetPackets() {
   await Promise.allSettled([open, originals].map(async (saved) => clear(saved())))
