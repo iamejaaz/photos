@@ -100,7 +100,7 @@ import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './p
 import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, opensAccount, unlockVault, type VaultKey } from './crypto'
-import { openDevice, remember, restore, trustScope, trustStatus } from './trust'
+import { takeDevice, remember, restore, trustScope, trustStatus } from './trust'
 import { requestApproval, type Compared, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -164,8 +164,8 @@ const current = () => !disposed && site === siteOrigin() && account.value?.user 
 
 async function openEarly() {
   const user = getSessionUser()
-  if (unlocked.value || !user) return
-  const opened = await openDevice(site)
+  if (!user) return
+  const opened = await takeDevice(site, user)
   if (!opened) return
   if (disposed || unlocked.value || site !== siteOrigin() || user !== getSessionUser()) return void opened.key.fill(0)
   activate(opened.key, user, '')

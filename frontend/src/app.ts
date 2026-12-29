@@ -9,6 +9,8 @@ import { offline } from './native/offline'
 import { retryFailedImages } from './retryImages'
 import { watchKeyboard } from './keyboard'
 import { watchProblems } from './data/problems'
+import { prepareDevice } from './vault/trust'
+import { sodium } from './vault/crypto'
 import router from './router'
 import { animatePageChanges } from './pageTransitions'
 
@@ -20,7 +22,8 @@ if (getSessionUser()) {
   if (!/^#key=/.test(window.location.hash)) {
     void import('./vault/VaultDialog.vue')
     void import('./pages/Timeline.vue')
-    void import('libsodium-wrappers-sumo')
+    prepareDevice()
+    void sodium()
   }
 }
 watch(offline, (now) => !now && getSessionUser() && userResource.fetch().catch(() => {}))

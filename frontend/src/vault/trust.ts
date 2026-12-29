@@ -29,6 +29,20 @@ export async function openDevice(site: string) {
   }
 }
 
+let prepared: { site: string; user: string | null; opened: ReturnType<typeof openDevice> } | undefined
+
+export function prepareDevice() {
+  prepared = { site: siteOrigin(), user: getSessionUser(), opened: openDevice(siteOrigin()) }
+}
+
+export function takeDevice(site: string, user: string) {
+  const early = prepared
+  prepared = undefined
+  if (early?.site === site && early.user === user) return early.opened
+  void early?.opened.then((opened) => opened?.key.fill(0))
+  return openDevice(site)
+}
+
 export async function maySignOut(action: 'lock' | 'signOut' = 'lock', confirmed = false) {
   try {
     if (!hasDeviceKey(siteOrigin())) return true
