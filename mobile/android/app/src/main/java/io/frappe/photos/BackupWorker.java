@@ -52,6 +52,8 @@ public class BackupWorker extends Worker {
     private static final int BATCH = 24;
     private static final int MAX_DROPS_IN_ROW = 3;
     private static final int PARALLEL = 3;
+    private static final long LARGE_VIDEO = 50L << 20;
+    private static final long LARGE_RUN = 100L << 20;
     private byte[] key;
     static volatile boolean running;
     private static final ReentrantLock LOCK = new ReentrantLock();
@@ -250,6 +252,7 @@ public class BackupWorker extends Worker {
             held.incrementAndGet();
             heldReason = reason;
         }
+        boolean large = largeRun(pending);
         AtomicInteger done = new AtomicInteger(items.size() - pending.size() - held.get());
         AtomicInteger dropsInRow = new AtomicInteger();
         AtomicReference<BackupClient.Dropped> dropped = new AtomicReference<>();
@@ -257,7 +260,7 @@ public class BackupWorker extends Worker {
         store.progress(items.size(), done.get());
         store.attention(heldShared + held.get(), heldReason);
         PhotosBackupPlugin.emit(getApplicationContext());
-        if (pending.size() > 50) setForegroundAsync(foregroundInfo(done.get(), items.size()));
+        if (large) setForegroundAsync(foregroundInfo(done.get(), items.size()));
 
         ExecutorService pool = Executors.newFixedThreadPool(PARALLEL);
         try {
@@ -322,7 +325,7 @@ public class BackupWorker extends Worker {
                         }
                         int now = done.get();
                         PhotosBackupPlugin.emit(getApplicationContext());
-                        if (pending.size() > 50) setForegroundAsync(foregroundInfo(now, items.size()));
+                        if (large) setForegroundAsync(foregroundInfo(now, items.size()));
                         return null;
                     });
                 }
@@ -336,6 +339,15 @@ public class BackupWorker extends Worker {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private static boolean largeRun(List<Item> pending) {
+        long bytes = 0;
+        for (Item item : pending) {
+            if (item.size > LARGE_VIDEO && item.mime.startsWith("video/")) return true;
+            bytes += item.size;
+        }
+        return pending.size() > 50 || bytes > LARGE_RUN;
     }
 
     private List<String> missing(List<String> hashes) throws IOException {
