@@ -1,5 +1,6 @@
 import Foundation
 import Capacitor
+import Sodium
 
 @objc(PhotosMediaPlugin)
 public class PhotosMediaPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -9,20 +10,58 @@ public class PhotosMediaPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "trim", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openVideo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readVideo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "wakeVideo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeVideo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeVideos", returnType: CAPPluginReturnPromise),
     ]
     private var folder: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("media") }
 
     @objc func setSession(_ call: CAPPluginCall) {
         let origin = call.getString("origin") ?? "", token = call.getString("token") ?? ""
         DispatchQueue.main.async {
-            PhotosMediaHandler.shared.origin = origin
-            PhotosMediaHandler.shared.token = token
+            PhotosMediaHandler.shared.setSession(origin: origin, token: token)
             call.resolve()
         }
     }
 
     @objc func clear(_ call: CAPPluginCall) {
         PhotosMediaHandler.shared.clear()
+        call.resolve()
+    }
+
+    @objc func openVideo(_ call: CAPPluginCall) {
+        let bytes = { (name: String) in [UInt8](Data(base64Encoded: call.getString(name) ?? "") ?? Data()) }
+        var key = bytes("key")
+        defer { Sodium().utils.zero(&key) }
+        guard let path = call.getString("path"), let mime = call.getString("mime"), call.getInt("chunk") == PhotosVideoReader.chunk,
+              let start = call.getInt("start"), let size = call.getInt("size") else { return call.reject("Cannot open video") }
+        PhotosMediaHandler.shared.openVideo(path: path, mime: mime, key: key, header: bytes("header"), macs: bytes("macs"), start: start, size: size) { id in
+            guard let id else { return call.reject("Cannot open video") }
+            call.resolve(["id": id, "url": "photos-media://video/" + id])
+        }
+    }
+
+    @objc func readVideo(_ call: CAPPluginCall) {
+        PhotosMediaHandler.shared.readVideo(call.getString("id") ?? "", from: call.getInt("from") ?? -1, to: call.getInt("to") ?? -1) { data in
+            guard let data else { return call.reject("Cannot read video") }
+            call.resolve(["data": data.base64EncodedString()])
+        }
+    }
+
+    @objc func wakeVideo(_ call: CAPPluginCall) {
+        PhotosMediaHandler.shared.wakeVideo(call.getString("id") ?? "")
+        call.resolve()
+    }
+
+    @objc func closeVideo(_ call: CAPPluginCall) {
+        PhotosMediaHandler.shared.closeVideo(call.getString("id") ?? "")
+        call.resolve()
+    }
+
+    @objc func closeVideos(_ call: CAPPluginCall) {
+        PhotosMediaHandler.shared.closeVideos()
         call.resolve()
     }
 

@@ -1,3 +1,4 @@
+import { base64 } from './crypto'
 import type { Source } from './reader'
 
 const PATH = '/photos/~video/'
@@ -11,11 +12,13 @@ let worker: Worker | undefined
 let probe: Promise<boolean> | undefined
 
 const oldFirefox = Number(/Firefox\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 153) < 153
-export const streamable = () =>
-  !import.meta.env.VITE_NATIVE && !oldFirefox && Boolean(navigator.serviceWorker?.controller)
-export const isStream = (url: string) => url.startsWith(window.location.origin + PATH)
+const native = Boolean(import.meta.env.VITE_NATIVE)
+export const streamable = () => native || (!oldFirefox && Boolean(navigator.serviceWorker?.controller))
+export const isStream = (url: string) =>
+  native ? /\/_photos_media_\/~video\/|^photos-media:\/\/video\//.test(url) : url.startsWith(window.location.origin + PATH)
 
 export async function canStream() {
+  if (native) return true
   if (!streamable()) return false
   probe ??= fetch(PATH + 'ready').then(({ status }) => status === 204, () => false)
   const ready = await probe
@@ -23,7 +26,29 @@ export async function canStream() {
   return ready
 }
 
+const device = async () => (await (await import('../native/media')).media()).plugin
+
+async function openOnDevice(path: string, mime: string, { key, header, macs, start, size, chunk }: Source) {
+  const plugin = await device()
+  const opening = plugin.openVideo({ path, mime, key: base64(key), header: base64(header), macs: base64(macs), start, size, chunk })
+  key.fill(0)
+  const { id, url } = await opening
+  return {
+    url,
+    size,
+    wake: () => void plugin.wakeVideo({ id }).catch(() => {}),
+    slice: (from: number, to: number) => ({
+      arrayBuffer: async () => {
+        const { data } = await plugin.readVideo({ id, from, to: Math.min(to, size) })
+        return Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer
+      },
+    }),
+    close: () => void plugin.closeVideo({ id }).catch(() => {}),
+  }
+}
+
 export function closeStreams() {
+  if (native) return void device().then((plugin) => plugin.closeVideos()).catch(() => {})
   worker?.terminate()
   worker = undefined
   videos.forEach(({ wake }) => wake())
@@ -67,6 +92,7 @@ function close(id: string) {
 }
 
 export async function openStream(path: string, mime: string, source: Source) {
+  if (native) return openOnDevice(path, mime, source)
   const id = crypto.randomUUID()
   const { size, chunk } = source
   let wake = () => {}
@@ -116,7 +142,7 @@ async function answer(id: string, range: string | null, signal: AbortSignal) {
   }
 }
 
-if (!import.meta.env.VITE_NATIVE)
+if (!native)
   navigator.serviceWorker?.addEventListener('message', async ({ data, ports: [port] }) => {
     if (!data?.video || !port) return
     const control = new AbortController()

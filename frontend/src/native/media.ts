@@ -4,8 +4,22 @@ import { nativePlugin } from './platform'
 type PhotosMediaPlugin = {
   setSession(options: { origin: string; token: string }): Promise<void>
   trim(options: { budgetBytes: number }): Promise<void>
+  openVideo(options: {
+    path: string
+    mime: string
+    key: string
+    header: string
+    macs: string
+    start: number
+    size: number
+    chunk: number
+  }): Promise<{ id: string; url: string }>
+  readVideo(options: { id: string; from: number; to: number }): Promise<{ data: string }>
+  wakeVideo(options: { id: string }): Promise<void>
+  closeVideo(options: { id: string }): Promise<void>
+  closeVideos(): Promise<void>
 }
-const media = nativePlugin<PhotosMediaPlugin>('PhotosMedia')
+export const media = nativePlugin<PhotosMediaPlugin>('PhotosMedia')
 
 export const setMediaSession = async (token: string) => {
   const { plugin } = await media()
