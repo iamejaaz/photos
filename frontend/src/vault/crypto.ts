@@ -482,6 +482,17 @@ async function unpack(key: VaultKey, filename: string, packet: ArrayBuffer, orig
   }
 }
 
+export async function streamKey(key: VaultKey, id: string, wrap: FileWrap, versionKey?: string) {
+  const s = await sodium()
+  const fileKey = open(s, requireKey(key), decode(wrap.packet, 72), wrap.context)
+  if (!versionKey) return fileKey
+  try {
+    return open(s, fileKey, decode(versionKey, 72), 'version:' + id)
+  } finally {
+    fileKey.fill(0)
+  }
+}
+
 export async function decryptPreview(key: VaultKey, filename: string, packet: ArrayBuffer, wrap?: FileWrap): Promise<Preview> {
   return (await unpack(key, filename, packet, undefined, wrap)).metadata
 }
