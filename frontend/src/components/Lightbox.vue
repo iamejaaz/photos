@@ -213,6 +213,7 @@
                   />
                   <img
                     v-if="loaded && !broken && !(photo.encrypted && photo.download === 0)"
+                    ref="fullImage"
                     :src="contentUrl(photo.name, photo.album)"
                     :alt="photo.file_name"
                     decoding="sync"
@@ -1079,6 +1080,16 @@ let heroDone: Promise<void> = Promise.resolve()
 const settled = () => heroDone
 const closing = ref(false)
 
+const fullImage = ref<HTMLImageElement>()
+
+function fittedPhoto(width: number, height: number) {
+  const photoWidth = fullImage.value?.naturalWidth || photo.value?.width
+  const photoHeight = fullImage.value?.naturalHeight || photo.value?.height
+  if (!photoWidth || !photoHeight) return { width, height }
+  const scale = Math.min(width / photoWidth, height / photoHeight)
+  return { width: photoWidth * scale, height: photoHeight * scale }
+}
+
 function outsidePhoto(x: number, y: number) {
   const current = photo.value
   const box = stage.value?.getBoundingClientRect()
@@ -1087,10 +1098,7 @@ function outsidePhoto(x: number, y: number) {
     const rect = stage.value?.querySelector('video')?.getBoundingClientRect()
     return Boolean(rect) && (x < rect!.left || x > rect!.right || y < rect!.top || y > rect!.bottom)
   }
-  if (!current.width || !current.height) return false
-  const ratio = current.width / current.height
-  const width = Math.min(box.width, box.height * ratio)
-  const height = width / ratio
+  const { width, height } = fittedPhoto(box.width, box.height)
   return (
     Math.abs(x - (box.left + box.width / 2)) > width / 2 ||
     Math.abs(y - (box.top + box.height / 2)) > height / 2
@@ -1214,6 +1222,7 @@ const gestures = useViewerGestures({
   },
   zoomable: () => Boolean(photo.value && !isVideo(photo.value)),
   stage: () => stage.value,
+  fitted: fittedPhoto,
 })
 watch(
   () => [photo.value?.name, lightbox.open],

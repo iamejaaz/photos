@@ -14,6 +14,7 @@ interface Options {
   onBackdropClick?: (event: PointerEvent) => boolean
   zoomable: () => boolean
   stage: () => HTMLElement | undefined
+  fitted: (width: number, height: number) => { width: number; height: number }
 }
 
 type SafariGesture = UIEvent & { scale: number; clientX: number; clientY: number }
@@ -203,8 +204,9 @@ export function useViewerGestures(options: Options) {
   }
 
   function clampPan() {
-    const limitX = (width * (state.scale - 1)) / 2
-    const limitY = (height * (state.scale - 1)) / 2
+    const fitted = options.fitted(width, height)
+    const limitX = Math.max(0, fitted.width * state.scale - width) / 2
+    const limitY = Math.max(0, fitted.height * state.scale - height) / 2
     state.panX = Math.max(-limitX, Math.min(limitX, state.panX))
     state.panY = Math.max(-limitY, Math.min(limitY, state.panY))
   }
@@ -264,19 +266,8 @@ export function useViewerGestures(options: Options) {
     if (double && options.zoomable()) {
       clearTimeout(tapTimer)
       lastTap = { time: 0, x: 0, y: 0 }
-      const stage = (event.currentTarget as HTMLElement).getBoundingClientRect()
       if (state.scale > 1) animate(() => Object.assign(state, { scale: 1, panX: 0, panY: 0 }))
-      else {
-        const offsetX = event.clientX - stage.left - stage.width / 2
-        const offsetY = event.clientY - stage.top - stage.height / 2
-        animate(() =>
-          Object.assign(state, {
-            scale: DOUBLE_TAP_SCALE,
-            panX: -offsetX * (DOUBLE_TAP_SCALE - 1),
-            panY: -offsetY * (DOUBLE_TAP_SCALE - 1),
-          }),
-        )
-      }
+      else animate(() => zoomAt(DOUBLE_TAP_SCALE, event.clientX, event.clientY))
       return
     }
     lastTap = { time: now, x: event.clientX, y: event.clientY }
