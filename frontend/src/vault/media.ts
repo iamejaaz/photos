@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, open, seal, sodium, streamKey, type Preview } from './crypto'
+import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, isHeic, open, seal, sodium, streamKey, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
@@ -30,6 +30,8 @@ type Entry = {
   opening?: Promise<string>
   whole?: boolean
   url?: string
+  view?: string
+  viewing?: Promise<string>
   motion?: string
   embedded?: Blob
 }
@@ -60,12 +62,14 @@ let controller = new AbortController()
 
 function release(entry: Entry) {
   if (entry.url) URL.revokeObjectURL(entry.url)
+  if (entry.view) URL.revokeObjectURL(entry.view)
   if (entry.motion) URL.revokeObjectURL(entry.motion)
   entry.stream?.close()
   entry.stream = undefined
   entry.motion = undefined
   entry.embedded = undefined
   entry.url = undefined
+  entry.view = undefined
   originals.delete(entry)
 }
 
@@ -104,7 +108,7 @@ export function localSource(name: string, thumb = false, album?: string) {
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
   if (thumb && entry.thumb) return entry.thumb
-  return entry.stream?.url || entry.url || 'data:,'
+  return entry.stream?.url || entry.view || entry.url || 'data:,'
 }
 
 export const isEncrypted = (name: string) => personal.has(name) || shared.has(name)
@@ -390,6 +394,24 @@ export async function prepareOriginal(name: string, album?: string, keeping = tr
   })().finally(() => pending.delete(entry))
   pending.set(entry, job)
   return job
+}
+
+export async function prepareView(name: string, album?: string) {
+  const url = await prepareOriginal(name, album)
+  const entry = (album ? shared : personal).get(name)
+  if (!import.meta.env.VITE_NATIVE || !entry || !isHeic(entry.meta?.mime ?? '')) return url
+  return entry.view ?? (entry.viewing ??= showHeic(entry, url).finally(() => (entry.viewing = undefined)))
+}
+
+async function showHeic(entry: Entry, url: string) {
+  try {
+    const { decodeHeic } = await import('./heic')
+    const { blob } = await decodeHeic(await (await fetch(url)).blob())
+    if (entry.url === url) entry.view = URL.createObjectURL(blob)
+  } catch {
+    return url
+  }
+  return entry.view ?? url
 }
 
 async function openVideo(name: string, entry: Entry, album?: string) {

@@ -413,8 +413,8 @@ async function load() {
   }
   if (props.photo.encrypted) {
     try {
-      const { prepareOriginal } = await import('../vault/media')
-      const url = await prepareOriginal(name, props.photo.album)
+      const { prepareView } = await import('../vault/media')
+      const url = await prepareView(name, props.photo.album)
       if (props.photo?.name === name) image.src = url
     } catch {
       if (props.photo?.name === name) status.value = 'failed'

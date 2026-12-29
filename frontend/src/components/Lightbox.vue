@@ -634,7 +634,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, posterUrl, prepareLive, prepareOriginal, prepareVideo, streamFailed, unsureStill } from '../vault/media'
+import { checkVideo, posterUrl, prepareLive, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -1026,7 +1026,7 @@ watch(
         return
       }
       try {
-        const url = await (isVideo(current) ? prepareVideo : prepareOriginal)(current.name, current.album)
+        const url = await (isVideo(current) ? prepareVideo : prepareView)(current.name, current.album)
         if (photo.value === current && isVideo(current)) videoSource.value = url
       } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
@@ -1194,7 +1194,7 @@ function readySource(row: Photo) {
 async function prepareNeighbour(next: Photo) {
   if (next.encrypted) {
     if (next.download === 0 || next.file_size > PRELOAD_LIMIT || dataSaver()) return
-    await prepareOriginal(next.name, next.album)
+    await prepareView(next.name, next.album)
   }
   const image = new Image()
   image.src = contentUrl(next.name, next.album)

@@ -1,13 +1,19 @@
 package io.frappe.photos;
 
+import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
+import android.graphics.ImageDecoder;
+import android.os.Build;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -15,6 +21,8 @@ import java.util.UUID;
 
 @CapacitorPlugin(name = "PhotosMedia")
 public class PhotosMediaPlugin extends Plugin {
+    private static final int PHOTO_EDGE = 4096;
+
     @PluginMethod
     public void setSession(PluginCall call) {
         String origin = call.getString("origin", "");
@@ -94,6 +102,35 @@ public class PhotosMediaPlugin extends Plugin {
     public void closeVideos(PluginCall call) {
         PhotosVideoReader.closeAll();
         call.resolve();
+    }
+
+    @PluginMethod
+    public void decodePhoto(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 28) {
+            call.reject("Unreadable photo");
+            return;
+        }
+        PhotosVideoReader.POOL.execute(() -> {
+            Bitmap photo = null;
+            try {
+                int[] size = new int[2];
+                photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes(call, "data"))), (decoder, info, source) -> {
+                    size[0] = info.getSize().getWidth();
+                    size[1] = info.getSize().getHeight();
+                    double scale = Math.min(1, (double) PHOTO_EDGE / Math.max(size[0], size[1]));
+                    decoder.setTargetSize(Math.max(1, (int) (size[0] * scale)), Math.max(1, (int) (size[1] * scale)));
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB));
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+                ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+                if (!photo.compress(Bitmap.CompressFormat.JPEG, 90, jpeg)) throw new IOException("Unreadable photo");
+                call.resolve(new JSObject().put("data", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)).put("width", size[0]).put("height", size[1]));
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                call.reject("Unreadable photo");
+            } finally {
+                if (photo != null) photo.recycle();
+            }
+        });
     }
 
     private static byte[] bytes(PluginCall call, String name) {
