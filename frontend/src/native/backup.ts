@@ -46,7 +46,7 @@ export type PhotosBackupPlugin = {
   getFolders(): Promise<{ folders: BackupFolder[] }>
   requestPermission(): Promise<BackupStatus>
   openSettings(): Promise<void>
-  runNow(): Promise<void>
+  runNow(options?: { anyNetwork: boolean }): Promise<void>
   signOut(options?: { site: string }): Promise<void>
   saveToDevice(options: {
     url: string

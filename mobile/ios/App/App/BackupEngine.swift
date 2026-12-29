@@ -21,6 +21,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private var online: Bool?
     private var wifiAvailable: Bool?
     private var runningWifiOnly = false
+    private var allowMobileData = false
     private var runningBrief = false
     private var runningSkippedFolders = Set<String>()
     private var task: Task<Void, Never>?
@@ -49,7 +50,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     private func networkChanged(online: Bool, wifiAvailable: Bool) {
-        let wifiOnly = store.wifiOnly
+        let wifiOnly = store.wifiOnly && !allowMobileData
         let previous = wifiOnly ? self.wifiAvailable : self.online
         let available = wifiOnly ? wifiAvailable : online
         self.online = online
@@ -150,10 +151,11 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     @discardableResult
-    func start(scheduled: Bool = false, brief: Bool = false) -> Task<Void, Never>? {
+    func start(scheduled: Bool = false, brief: Bool = false, anyNetwork: Bool = false) -> Task<Void, Never>? {
         dispatchPrecondition(condition: .onQueue(.main))
-        let wifiOnly = store.wifiOnly
+        let wifiOnly = store.wifiOnly && !anyNetwork && !allowMobileData
         if let task = task {
+            if anyNetwork { allowMobileData = true }
             // Recreate the session when the user changes its network policy.
             if runningWifiOnly != wifiOnly || runningSkippedFolders != store.skippedFolders {
                 changedWhileRunning = true
@@ -168,6 +170,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             store.finished("Unlock Photos to resume backup")
             return nil
         }
+        if anyNetwork { allowMobileData = true }
         if !watching {
             watching = true
             PHPhotoLibrary.shared().register(self)
@@ -193,6 +196,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 self.changedWhileRunning = false
                 if !self.backgrounded { self.start() }
             }
+            if self.task == nil { self.allowMobileData = false }
         }
         task = run
         onStatus?()

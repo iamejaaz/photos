@@ -166,7 +166,8 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func runNow(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { self.engine.start() }
+        let anyNetwork = call.getBool("anyNetwork") ?? false
+        DispatchQueue.main.async { self.engine.start(anyNetwork: anyNetwork) }
         call.resolve()
     }
 

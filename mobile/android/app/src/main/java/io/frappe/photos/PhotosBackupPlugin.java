@@ -270,7 +270,7 @@ public class PhotosBackupPlugin extends Plugin {
     private void locationResult(PluginCall call) {
         BackupStore store = requireStore(call);
         if (store == null) return;
-        BackupScheduler.runNow(getContext(), store, true);
+        BackupScheduler.runNow(getContext(), store, call.getBoolean("anyNetwork", false));
         call.resolve();
     }
 
