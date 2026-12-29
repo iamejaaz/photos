@@ -171,10 +171,11 @@ import LucideX from '~icons/lucide/x'
 import type { Photo } from '../resources/photos'
 import { originalUrl, thumbnailUrl } from '../resources/media'
 import { savePersonalCopy } from '../data/uploads'
+import { withDetails } from '../data/exif'
 import { useBackClose } from '../composables/useBackClose'
 import { applyFilter } from '../data/canvasFilter'
 
-const props = defineProps<{ photo: Photo | null }>()
+const props = defineProps<{ photo: Photo | null; caption?: string }>()
 const emit = defineEmits<{ close: []; saved: [name: string] }>()
 const root = ref<HTMLElement>()
 providePortalTarget(root)
@@ -445,21 +446,31 @@ function draw() {
 watch([state, active], draw, { deep: true })
 
 async function save() {
-  if (!props.photo || !source) return
+  const { photo, caption } = props
+  if (!photo || !source) return
   saving.value = true
   try {
     const output = document.createElement('canvas')
     render(output, 8000, true)
-    const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, 'image/jpeg', 0.92))
+    const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, 'image/jpeg', 0.95))
     if (!blob) throw new Error(__('Could not export the image'))
-    const base = props.photo.file_name.replace(/\.[^.]+$/, '')
-    const file = new File([blob], `${base}-edited.jpg`, {
+    const base = photo.file_name.replace(/\.[^.]+$/, '')
+    const file = new File([await withDetails(blob, photo)], `${base}-edited.jpg`, {
       type: 'image/jpeg',
-      lastModified: new Date(props.photo.taken).getTime(),
+      lastModified: new Date(photo.taken).getTime(),
     })
     const name = await savePersonalCopy(file)
     if (!name) return
-    toast.success(__('Saved to Photos'))
+    const { place, latitude, longitude } = photo
+    const { saveEdits } = await import('../vault/edits')
+    await saveEdits(name, {
+      description: caption,
+      original: photo.name,
+      ...(place && latitude != null && longitude != null ? { place, latitude, longitude } : {}),
+    }).then(
+      () => toast.success(__('Saved to Photos')),
+      () => toast.warning(__('Saved to Photos, but some details could not be copied')),
+    )
     emit('close')
     emit('saved', name)
   } catch {

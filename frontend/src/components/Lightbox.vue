@@ -556,6 +556,7 @@
     />
     <PhotoEditor
       :photo="editing && photo && !isVideo(photo) ? photo : null"
+      :caption="meta?.description"
       @close="editing = false"
       @saved="openCopy"
     />
@@ -975,6 +976,7 @@ async function loadDetails(name: string) {
     const open = photo.value
     const own = open.album && open.write && unlocked.value
     details.value = { ...open, metadata: open, albums: [], reading: own }
+    if (open.edited_from && !open.album) void showOriginal(name, open.edited_from)
     const row = own && (await getPhotoRow(name).catch(() => null))
     if (!own || photo.value?.name !== name) return
     if (row) {
@@ -994,6 +996,12 @@ async function loadDetails(name: string) {
     const found = await getPhotoPeople(name, photo.value?.album).catch(() => [])
     if (photo.value?.name === name) photoPeople.value = found
   }
+}
+
+async function showOriginal(name: string, from: string) {
+  const original = await getPhotoRow(from).catch(() => null)
+  if (original && original.metadata !== 'unavailable' && photo.value?.name === name && details.value)
+    details.value.original = original
 }
 
 async function retryDetails() {
