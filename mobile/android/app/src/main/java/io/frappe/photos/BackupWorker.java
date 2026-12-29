@@ -9,10 +9,12 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.provider.MediaStore;
 import androidx.annotation.NonNull;
@@ -121,7 +123,7 @@ public class BackupWorker extends Worker {
             return Result.success();
         } catch (IOException | RuntimeException e) {
             if (!client.account.equals(store.account())) return Result.success();
-            store.finished("Encrypted backup interrupted. Will retry.");
+            store.finished(e instanceof LowBattery ? e.getMessage() : "Encrypted backup interrupted. Will retry.");
             if (!isStopped()) BackupScheduler.runSoon(getApplicationContext(), store);
             return Result.success();
         } finally {
@@ -266,6 +268,7 @@ public class BackupWorker extends Worker {
         try {
             for (int start = 0; start < pending.size(); start += BATCH) {
                 if (isStopped() || !store.enabled()) return;
+                if (batteryLow()) throw new LowBattery();
                 client.checkAccount();
                 List<Item> batch = pending.subList(start, Math.min(pending.size(), start + BATCH));
                 List<Callable<String>> hashing = new ArrayList<>();
@@ -339,6 +342,17 @@ public class BackupWorker extends Worker {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private static final class LowBattery extends IOException {
+        LowBattery() { super("Battery is low. Backup continues after charging."); }
+    }
+
+    private boolean batteryLow() {
+        if (Build.VERSION.SDK_INT < 28 || getTags().contains(BackupScheduler.ASKED)) return false;
+        Intent battery = getApplicationContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        return battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == 0
+            && battery.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false);
     }
 
     private static boolean largeRun(List<Item> pending) {
