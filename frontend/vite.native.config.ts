@@ -4,6 +4,8 @@ import vue from '@vitejs/plugin-vue'
 import frappeui from 'frappe-ui/vite'
 import { defineConfig } from 'vite'
 
+import { startFiles } from './startFiles'
+
 const suiteSrc = path.resolve(__dirname, '../../suite/frontend/src')
 
 const stripJinja = () => ({
@@ -42,6 +44,7 @@ export default defineConfig({
     outDir: 'dist-native',
     emptyOutDir: true,
     target: 'es2020',
+    rolldownOptions: startFiles,
     commonjsOptions: { include: [/tailwind.config.js/, /node_modules/] },
   },
 })
