@@ -42,7 +42,7 @@ final class BackupScheduler {
             .setConstraints(anyNetwork ? new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build() : network(store))
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, anyNetwork ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.APPEND_OR_REPLACE, request);
     }
 
     static void cancelNow(Context context) {
