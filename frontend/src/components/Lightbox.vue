@@ -1195,13 +1195,15 @@ async function prepareNeighbour(next: Photo) {
 }
 
 const stillClass = (row: Photo) => (unsureStill(row) ? 'object-cover blur-2xl' : 'object-contain')
+let heading = 1
 watch(
   () => lightbox.open && loaded.value && lightbox.index,
-  () => {
+  async (index) => {
     if (!lightbox.open || !loaded.value) return
-    for (const step of [1, -1]) {
+    for (const step of [heading, -heading]) {
+      if (lightbox.index !== index) return
       const next = neighbour(step)
-      if (next && !isVideo(next)) void prepareNeighbour(next).catch(() => {})
+      if (next && !isVideo(next)) await prepareNeighbour(next).catch(() => {})
     }
   },
 )
@@ -1296,6 +1298,7 @@ async function toggleArchive() {
 }
 
 async function go(step: number) {
+  heading = step
   if (lightbox.index + step >= rows.value.length) {
     const current = photo.value?.name
     const source = feed.value
