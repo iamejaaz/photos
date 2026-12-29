@@ -32,6 +32,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private var backgrounded = true
     private var extensionID = UIBackgroundTaskIdentifier.invalid
     private var deadline: DispatchWorkItem?
+    private var largeRun = false
     var onStatus: (() -> Void)?
 
     var network: String {
@@ -48,6 +49,18 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             self?.networkChanged(online: path.status == .satisfied, wifiAvailable: path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive)
         }
         monitor.start(queue: .main)
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateScreen() }
+            }
+        }
+    }
+
+    @MainActor private func updateScreen() {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = largeRun
+        let low = device.batteryState == .unplugged && device.batteryLevel <= 0.2
+        UIApplication.shared.isIdleTimerDisabled = largeRun && !backgrounded && !low
     }
 
     private func networkChanged(online: Bool, wifiAvailable: Bool) {
@@ -116,6 +129,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     // processing has its own expiration handler and can run for much longer.
     @MainActor func enteredBackground() {
         backgrounded = true
+        updateScreen()
         guard let run = task, extensionID == .invalid else { return }
         let app = UIApplication.shared
         extensionID = app.beginBackgroundTask(withName: "Photos backup") {
@@ -147,6 +161,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
 
     @MainActor func enteredForeground() {
         backgrounded = false
+        updateScreen()
         endExtension()
         if task?.isCancelled == true { changedWhileRunning = true }
     }
@@ -188,8 +203,10 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if !Task.isCancelled && (!wifiOnly || self.wifiAvailable == true) {
-                await self.run(wifiOnly: wifiOnly, brief: brief)
+                await self.run(wifiOnly: wifiOnly, brief: brief, scheduled: scheduled)
             }
+            self.largeRun = false
+            self.updateScreen()
             self.endExtension()
             self.task = nil
             self.onStatus?()
@@ -225,7 +242,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
-    private func run(wifiOnly: Bool, brief: Bool) async {
+    private func run(wifiOnly: Bool, brief: Bool, scheduled: Bool) async {
         let client = BackupClient(store: store, wifiOnly: wifiOnly)
         guard let vault = client.vault, client.active else { return }
         defer { store.saveDone() }
@@ -280,6 +297,12 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 store.setAttention(attention, reason: reason)
             }
             emit()
+            if !scheduled && pending.count > 50 {
+                await MainActor.run {
+                    largeRun = true
+                    updateScreen()
+                }
+            }
             var cursor = 0
             while cursor < pending.count {
                 var batch: [Staged] = []
