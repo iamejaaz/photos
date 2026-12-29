@@ -482,9 +482,10 @@ export async function saveOriginal(photo: Photo) {
   if (import.meta.env.VITE_NATIVE) {
     const { photosBackup } = await import('../native/backup')
     const { plugin } = await photosBackup()
-    const data = base64(await (await fetch(url)).arrayBuffer())
+    const { stage } = await import('../native/save')
+    await stage(0, name, await (await fetch(url)).blob())
     mediaKey(photo.album)
-    await plugin.saveVaultPhoto({ name, mime, data })
+    await plugin.saveVaultPhoto({ slot: 0, name, mime })
   } else {
     const link = document.createElement('a')
     link.href = url

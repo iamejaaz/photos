@@ -9,6 +9,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "PhotosBackup"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "setVaultKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stageFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveVaultPhoto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "configure", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise),
@@ -26,7 +27,17 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     private let store = BackupStore.shared
     private let engine = BackupEngine.shared
 
+    private let staging = DispatchQueue(label: "photos.staging")
+    private var shareFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true) }
+
+    private func staged(_ slot: Int, _ name: String) -> URL {
+        shareFolder.appendingPathComponent(String(slot), isDirectory: true)
+            .appendingPathComponent(name.replacingOccurrences(of: "/", with: "_"))
+    }
+
     override public func load() {
+        let leftover = shareFolder
+        staging.async { try? FileManager.default.removeItem(at: leftover) }
         engine.onStatus = { [weak self] in
             guard let self = self else { return }
             self.notifyListeners("status", data: self.status())
@@ -67,16 +78,41 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func stageFile(_ call: CAPPluginCall) {
+        let file = staged(call.getInt("slot") ?? 0, call.getString("name") ?? "photo")
+        staging.async {
+            do {
+                if let value = call.getString("data") {
+                    guard let data = Data(base64Encoded: value) else { return call.reject("Invalid media") }
+                    let handle = try FileHandle(forWritingTo: file)
+                    defer { try? handle.close() }
+                    try handle.seekToEnd()
+                    try handle.write(contentsOf: data)
+                } else {
+                    let slot = file.deletingLastPathComponent()
+                    try? FileManager.default.removeItem(at: slot)
+                    try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
+                    try Data().write(to: file, options: .completeFileProtectionUntilFirstUserAuthentication)
+                }
+                call.resolve()
+            } catch {
+                call.reject("Could not prepare the file")
+            }
+        }
+    }
+
     @objc func saveVaultPhoto(_ call: CAPPluginCall) {
-        guard let value = call.getString("data"), let data = Data(base64Encoded: value), !data.isEmpty,
-              let mime = call.getString("mime"), mime.hasPrefix("image/") || mime.hasPrefix("video/") else { return call.reject("Invalid media") }
         let name = (call.getString("name") ?? "photo").replacingOccurrences(of: "/", with: "_")
+        let file = staged(call.getInt("slot") ?? 0, name)
+        guard FileManager.default.fileExists(atPath: file.path),
+              let mime = call.getString("mime"), mime.hasPrefix("image/") || mime.hasPrefix("video/") else { return call.reject("Invalid media") }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else { return call.reject("Allow Frappe Photos to add to your library") }
             PHPhotoLibrary.shared().performChanges({
                 let options = PHAssetResourceCreationOptions()
                 options.originalFilename = name
-                PHAssetCreationRequest.forAsset().addResource(with: mime.hasPrefix("video/") ? .video : .photo, data: data, options: options)
+                options.shouldMoveFile = true
+                PHAssetCreationRequest.forAsset().addResource(with: mime.hasPrefix("video/") ? .video : .photo, fileURL: file, options: options)
             }) { success, error in
                 success ? call.resolve() : call.reject(error?.localizedDescription ?? "Could not save")
             }
@@ -190,10 +226,13 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         let headers = call.getObject("headers") ?? [:]
         Task {
             var downloaded: [URL] = []
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true)
-            try? FileManager.default.removeItem(at: folder)
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (index, file) in files.enumerated() {
+                if file["mime"] != nil {
+                    let target = self.staged(index, (file["name"] as? String) ?? "photo")
+                    guard FileManager.default.fileExists(atPath: target.path) else { return call.reject("Nothing to share") }
+                    downloaded.append(target)
+                    continue
+                }
                 guard let address = file["url"] as? String, let url = URL(string: address), PhotosTransport.allows(url, site: store.site) else { continue }
                 var request = URLRequest(url: url)
                 for (key, value) in headers { request.setValue("\(value)", forHTTPHeaderField: key) }
@@ -202,9 +241,10 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
                     return call.reject("The site could not send the files")
                 }
                 let name = ((file["name"] as? String) ?? http.suggestedFilename ?? "photo").replacingOccurrences(of: "/", with: "_")
-                let slot = folder.appendingPathComponent(String(index), isDirectory: true)
+                let target = self.staged(index, name)
+                let slot = target.deletingLastPathComponent()
+                try? FileManager.default.removeItem(at: slot)
                 try? FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
-                let target = slot.appendingPathComponent(name)
                 try? FileManager.default.moveItem(at: location, to: target)
                 downloaded.append(target)
             }
