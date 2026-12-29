@@ -155,8 +155,8 @@ onBeforeUnmount(
   }),
 )
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
-const headSoon = useDebounceFn(() => handle.refresh(true), 1000, { maxWait: 5000 })
-onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
+const headSoon = useThrottleFn(() => handle.refresh(true), 10_000, true)
+onBeforeUnmount(subscribe('photos-metadata-ready', () => (backup.value?.running ? headSoon() : refreshSoon())))
 const catchUp = useThrottleFn(() => document.visibilityState === 'visible' && !upload.active && handle.refresh(), 30_000, true)
 const catchUpHead = useThrottleFn(() => document.visibilityState === 'visible' && !upload.active && handle.refresh(true), 30_000, true)
 onBeforeUnmount(subscribe('photos-added', catchUpHead))
