@@ -154,9 +154,11 @@ onBeforeUnmount(
   }),
 )
 const refreshSoon = useDebounceFn(() => handle.refresh(), 1000, { maxWait: 5000 })
+const headSoon = useDebounceFn(() => handle.refresh(true), 1000, { maxWait: 5000 })
 onBeforeUnmount(subscribe('photos-metadata-ready', refreshSoon))
 const catchUp = useThrottleFn(() => document.visibilityState === 'visible' && !upload.active && handle.refresh(), 30_000, true)
-onBeforeUnmount(subscribe('photos-added', catchUp))
+const catchUpHead = useThrottleFn(() => document.visibilityState === 'visible' && !upload.active && handle.refresh(true), 30_000, true)
+onBeforeUnmount(subscribe('photos-added', catchUpHead))
 useEventListener(document, 'visibilitychange', catchUp)
 const RECHECK_MS = 3000
 const MAX_RECHECKS = 20
@@ -184,7 +186,7 @@ const backupLine = computed(() =>
     : backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
 watch(
   () => backup.value?.done,
-  (done, before) => before !== undefined && done! > before && refreshSoon(),
+  (done, before) => before !== undefined && done! > before && headSoon(),
 )
 
 async function backUpPhone() {

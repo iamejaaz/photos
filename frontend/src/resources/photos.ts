@@ -175,8 +175,8 @@ export async function fetchPage(
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
     await ready
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-    if (include && method === 'timeline' && !args.start && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
-      keepRows(page.rows)
+    if (include && method === 'timeline' && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
+      keepRows(page.rows, Number(args.start || 0), page.has_next)
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
     if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
     else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted)) {

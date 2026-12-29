@@ -1,4 +1,5 @@
 import { reactive, shallowRef } from "vue";
+import dayjs from "dayjs";
 import { type Photo, fetchPage } from "../resources/photos";
 import { hydrate } from "../vault/media";
 import { settled, unlocked } from "../vault/session";
@@ -9,6 +10,7 @@ import { errorText } from "../resources/drive";
 const PAGE_SIZE = 120;
 const FIRST_PAGE = 36;
 const FIRST_SCREEN = 15;
+const timeOf = (row?: Photo) => (row ? dayjs(row.taken).valueOf() : Infinity);
 
 export interface Feed {
   method: string;
@@ -55,11 +57,14 @@ export function createFeed(
   let paused = false;
   let needsRefresh = false;
   let refreshing = false;
-  let provisional = false;
+  let provisional = new Set<string>();
+  let confirmed = Infinity;
+  let lastLoaded: string | undefined;
+  let filling: Promise<void> | undefined;
 
   function pause() {
     paused = true;
-    needsRefresh ||= refreshing;
+    needsRefresh ||= refreshing || provisional.size > 0;
     cancel();
   }
 
@@ -83,8 +88,17 @@ export function createFeed(
     );
     pending = request;
     if (first)
-      void request.then(() => {
-        if (feed.hasNext && !feed.error) void loadMore();
+      void request.then(async () => {
+        const started = generation;
+        await loadMore();
+        await filling;
+        while (
+          started === generation &&
+          provisional.size &&
+          feed.hasNext &&
+          !feed.error
+        )
+          await loadMore(Math.max(provisional.size, PAGE_SIZE));
       });
     return request;
   }
@@ -101,16 +115,42 @@ export function createFeed(
   }
 
   async function showKept(started: number) {
-    const rows = await keptRows();
-    if (!rows.length || started !== generation) return;
-    for (const count of [FIRST_SCREEN, rows.length]) {
-      const shown = rows.slice(0, count);
+    const add = async (shown: Photo[]) => {
+      if (!shown.length || started !== generation) return;
       await hydrate(shown, controller.signal);
       if (started !== generation) return;
-      setRows(shown);
-      provisional = true;
+      const known = new Set(feed.rows.map((row) => row.name));
+      const fresh = shown.filter(
+        (row) => !known.has(row.name) && timeOf(row) < confirmed
+      );
+      fresh.forEach((row) => provisional.add(row.name));
+      setRows(fresh, true);
       feed.loaded = true;
-    }
+    };
+    const head = await keptRows(false);
+    await add(head.slice(0, FIRST_SCREEN));
+    await add(head.slice(FIRST_SCREEN));
+    filling = (async () => {
+      const rows = await keptRows(true);
+      for (let at = 0; at < rows.length; at += PAGE_SIZE)
+        await add(rows.slice(at, at + PAGE_SIZE));
+    })().catch(() => {});
+  }
+
+  function confirm(page: { rows: Photo[]; has_next: boolean }) {
+    const names = new Set(page.rows.map((row) => row.name));
+    confirmed = page.has_next ? timeOf(page.rows.at(-1)) : -Infinity;
+    const stale = new Set(
+      [...provisional].filter((name) => names.has(name))
+    );
+    for (const row of feed.rows)
+      if (provisional.has(row.name) && timeOf(row) >= confirmed)
+        stale.add(row.name);
+    stale.forEach((name) => provisional.delete(name));
+    const kept = feed.rows.filter(
+      (row) => !stale.has(row.name) && !names.has(row.name)
+    );
+    setRows(kept.concat(page.rows));
   }
 
   async function fetchMore(limit: number | undefined, started: number) {
@@ -127,7 +167,7 @@ export function createFeed(
           ? showKept(started).catch(() => {})
           : undefined;
       const show = (rows: Photo[]) => {
-        if (started !== generation || provisional) return;
+        if (started !== generation || provisional.size) return;
         const known = new Set(feed.rows.map((row) => row.name));
         setRows(rows.filter((row) => !known.has(row.name)), true);
         feed.loaded = true;
@@ -145,14 +185,14 @@ export function createFeed(
       );
       if (started !== generation) return;
       if (!feed.nextStart) feed.total = page.total;
-      if (provisional) {
-        setRows(page.rows);
-        provisional = false;
-      } else {
+      if (provisional.size) confirm(page);
+      else {
+        confirmed = page.has_next ? timeOf(page.rows.at(-1)) : -Infinity;
         const known = new Set(feed.rows.map((row) => row.name));
         setRows(page.rows.filter((row) => !known.has(row.name)), true);
       }
       feed.nextStart = page.next_start;
+      lastLoaded = page.rows.at(-1)?.name ?? lastLoaded;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
       feed.error = null;
@@ -171,7 +211,8 @@ export function createFeed(
 
   async function reload() {
     cancel();
-    provisional = false;
+    provisional = new Set();
+    confirmed = Infinity;
     feed.rows = [];
     feed.nextStart = 0;
     feed.hasNext = true;
@@ -179,7 +220,28 @@ export function createFeed(
     await loadMore();
   }
 
-  async function refresh() {
+  async function mergeHead(page: { rows: Photo[] }, started: number) {
+    const last = feed.rows.findIndex(
+      (row) => row.name === page.rows.at(-1)?.name
+    );
+    const shift = page.rows.length - last - 1;
+    if (last < 0 || !lastLoaded) return false;
+    const probe = await fetchPage(
+      feed.method,
+      { ...feed.params, start: feed.nextStart + shift - 1, limit: 1 },
+      controller.signal
+    );
+    if (started !== generation) return true;
+    if (probe.rows[0]?.name !== lastLoaded) return false;
+    const names = new Set(page.rows.map((row) => row.name));
+    const tail = feed.rows.slice(last + 1);
+    if (tail.some((row) => names.has(row.name))) return false;
+    setRows(page.rows.concat(tail));
+    feed.nextStart += shift;
+    return true;
+  }
+
+  async function refresh(head = false): Promise<void> {
     if (paused) {
       needsRefresh = true;
       return;
@@ -188,21 +250,29 @@ export function createFeed(
     cancel();
     refreshing = true;
     const started = generation;
+    const short = head && !provisional.size && feed.rows.length > PAGE_SIZE;
     try {
       const page = await fetchPage(
         feed.method,
         {
           ...feed.params,
           start: 0,
-          limit: Math.max(feed.rows.length, PAGE_SIZE),
+          limit: short ? PAGE_SIZE : Math.max(feed.rows.length, PAGE_SIZE),
         },
         controller.signal
       );
       if (started !== generation) return;
+      if (short) {
+        if (!(await mergeHead(page, started))) return refresh();
+        feed.error = null;
+        return;
+      }
       setRows(page.rows);
-      provisional = false;
+      provisional = new Set();
+      confirmed = page.has_next ? timeOf(page.rows.at(-1)) : -Infinity;
       feed.total = page.total;
       feed.nextStart = page.next_start;
+      lastLoaded = page.rows.at(-1)?.name ?? lastLoaded;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
       feed.error = null;
@@ -223,6 +293,7 @@ export function createFeed(
 
   function remove(names: string[]) {
     const gone = new Set(names);
+    names.forEach((name) => provisional.delete(name));
     feed.rows = feed.rows.filter((row) => !gone.has(row.name));
   }
 
