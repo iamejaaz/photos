@@ -68,10 +68,12 @@
         >
           {{ isVideo(photo) ? __('Could not play this video') : __('Could not open this photo') }}
         </p>
-        <LoadingIndicator
+        <div
           v-else-if="buffering || !loaded.has(photo.name)"
-          class="story-late pointer-events-none absolute left-1/2 top-1/2 size-8 -translate-x-1/2 -translate-y-1/2 text-white"
-        />
+          class="story-late pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+        >
+          <LoadingIndicator class="size-8 text-white" />
+        </div>
       </div>
 
       <div class="absolute inset-x-0 top-0 bg-gradient-to-b from-black/60 to-transparent px-3 pb-10 pt-[calc(0.75rem+var(--inset-top,0px))]">
