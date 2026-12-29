@@ -395,6 +395,11 @@ def content(album: str, node: str, kind: str = "preview"):
 
 
 @frappe.whitelist(methods=["POST"], allow_guest=True)
+def previews(album: str, nodes: str | list):
+    return vault._batch(nodes, lambda node: content(album, node))
+
+
+@frappe.whitelist(methods=["POST"], allow_guest=True)
 def chunks(album: str, node: str):
     with drive.as_user(_member_owner(album, node, "original")):
         return vault._chunks(node)

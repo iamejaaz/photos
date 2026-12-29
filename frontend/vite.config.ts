@@ -5,6 +5,8 @@ import vue from '@vitejs/plugin-vue'
 import frappeui from 'frappe-ui/vite'
 import { defineConfig } from 'vite'
 
+import { startFiles } from './startFiles'
+
 const suiteSrc = path.resolve(__dirname, '../../suite/frontend/src')
 const commonSiteConfigPath = path.resolve(__dirname, '../../../sites/common_site_config.json')
 const commonSiteConfig = fs.existsSync(commonSiteConfigPath)
@@ -43,6 +45,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     target: 'esnext',
+    rolldownOptions: startFiles,
     commonjsOptions: {
       include: [/tailwind.config.js/, /node_modules/],
     },

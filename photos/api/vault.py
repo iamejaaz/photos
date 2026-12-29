@@ -20,6 +20,7 @@ from photos.utils.privacy import impersonating
 
 TITLE = re.compile(r"[a-f0-9]{64}\.penc")
 MAX_PREVIEW = 512 * 1024
+MAX_BATCH = 24
 BINARY = "application/octet-stream"
 PRIVATE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 STREAM_HEADER = 24
@@ -502,6 +503,28 @@ def preview(node: str):
             response.headers["X-Photos-Keys"] = keys
             response.headers["Access-Control-Expose-Headers"] = "X-Photos-Keys"
         return response
+
+
+def _batch(nodes, read):
+    nodes = frappe.parse_json(nodes)
+    if not isinstance(nodes, list) or not 0 < len(nodes) <= MAX_BATCH or not all(isinstance(node, str) for node in nodes):
+        frappe.throw("Invalid files")
+    parts = []
+    for node in dict.fromkeys(nodes):
+        try:
+            response = read(node)
+        except (frappe.PermissionError, frappe.ValidationError, OSError):
+            frappe.clear_last_message()
+            continue
+        data = response.get_data()
+        head = json.dumps({"name": node, "size": len(data), "keys": response.headers.get("X-Photos-Keys")}).encode()
+        parts += [len(head).to_bytes(4, "big"), head, data]
+    return _binary(b"".join(parts))
+
+
+@frappe.whitelist(methods=["POST"])
+def previews(nodes: str | list):
+    return _batch(nodes, preview)
 
 
 def _companion(node):

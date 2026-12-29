@@ -95,12 +95,12 @@ import { openSettings } from '../data/dialogs'
 import { offline } from '../native/offline'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
-import { asked, activate, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
+import { asked, activate, currentKey, lock, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
 import { changePassword, openLink, opensAccount, unlockVault, type VaultKey } from './crypto'
-import { remember, restore, trustScope, trustStatus } from './trust'
+import { openDevice, remember, restore, trustScope, trustStatus } from './trust'
 import { requestApproval, type Compared, type Device } from './approval'
 
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -162,6 +162,17 @@ let scope = ''
 let disposed = false
 const current = () => !disposed && site === siteOrigin() && account.value?.user === getSessionUser()
 
+async function openEarly() {
+  const user = getSessionUser()
+  if (unlocked.value || !user) return
+  const opened = await openDevice(site)
+  if (!opened) return
+  if (disposed || unlocked.value || site !== siteOrigin() || user !== getSessionUser()) return void opened.key.fill(0)
+  activate(opened.key, user, '')
+  settling.value = false
+  return opened.scope
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -170,9 +181,20 @@ async function load() {
       error.value = __('Encryption requires HTTPS and a browser with Web Crypto support.')
       return
     }
-    let status = await vaultStatus()
+    const [opened, answer] = await Promise.allSettled([openEarly(), vaultStatus()])
+    const early = opened.status === 'fulfilled' && opened.value
+    const status = answer.status === 'fulfilled' ? answer.value : undefined
+    if (early) {
+      if (!disposed && status?.envelope && unlocked.value && early === (await trustScope(site, status.user, status.envelope))) {
+        account.value = status
+        scope = early
+        return await ready(currentKey())
+      }
+      lock()
+    }
+    if (answer.status === 'rejected') throw answer.reason
     if (disposed) return
-    account.value = status
+    account.value = answer.value
     creating.value = !status.envelope
     if (!status.envelope) {
       if (!asked() && !(await hasMedia().catch(() => true)) && !asked()) closeVault()
@@ -379,7 +401,7 @@ async function ready(key: VaultKey, save = false) {
   await import('./albums').then(({ useSharing }) => useSharing(key, account.value?.sharing)).catch(() => {})
   if (!current()) return key.fill(0)
   activate(key, account.value!.user, account.value!.envelope!)
-  if (native) await provisionBackup()
+  if (native) void provisionBackup()
   if (!disposed && unlocked.value) {
     finishUnlock()
     void import('./albums').then(({ registerSharing }) => registerSharing(key)).catch(() => {

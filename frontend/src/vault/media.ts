@@ -5,7 +5,7 @@ import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, o
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
-import { savePacket, savedPacket } from './packets'
+import { type Saved, savePacket, savedPacket } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { turnImage, videoTurn } from './turn'
 import { canStream, closeStreams, isStream, openStream } from './player'
@@ -18,8 +18,9 @@ type Entry = {
   owners?: Set<AbortSignal>
   title: string
   revision?: string
-  meta?: Preview
+  meta?: Omit<Preview, 'thumb'>
   thumb?: string
+  turning?: Promise<void>
   details?: Awaited<ReturnType<typeof ownerDetails>>
   digest?: string
   packetSize?: number
@@ -41,7 +42,7 @@ export function useAlbumKey(next?: OpenAlbum) {
     return false
   }
   activeAlbum?.key.fill(0)
-  shared.forEach(release)
+  shared.forEach(dispose)
   shared.clear()
   activeAlbum = next
   return true
@@ -73,12 +74,17 @@ function keep(entry: Entry) {
   originals.add(entry)
 }
 
+function dispose(entry: Entry) {
+  release(entry)
+  if (entry.thumb) URL.revokeObjectURL(entry.thumb)
+}
+
 watch(
   unlocked,
   () => {
     controller.abort()
     controller = new AbortController()
-    originals.forEach(release)
+    personal.forEach(dispose)
     closeStreams()
     personal.clear()
     useAlbumKey()
@@ -92,7 +98,7 @@ export function localSource(name: string, thumb = false, album?: string) {
   if (album && activeAlbum?.album !== album) return undefined
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
-  if (thumb && entry.meta) return entry.thumb ?? 'data:image/jpeg;base64,' + entry.meta.thumb
+  if (thumb && entry.thumb) return entry.thumb
   return entry.stream?.url || entry.url || 'data:,'
 }
 
@@ -110,6 +116,48 @@ export async function readEncrypted(kind: Kind, name: string, signal?: AbortSign
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream')
     throw Object.assign(new Error(__('Could not load encrypted media.')), { status: response.status })
   return response
+}
+
+type Sealed = { packet: ArrayBuffer; header: string | null }
+const BATCH = 24
+
+async function readPreview(name: string, signal: AbortSignal, album?: string): Promise<Sealed> {
+  for (const wait of [1000, 3000, 0]) {
+    try {
+      const response = await readEncrypted('preview', name, signal, album)
+      return { packet: await response.arrayBuffer(), header: response.headers.get('X-Photos-Keys') }
+    } catch (error) {
+      const { status } = error as { status?: number }
+      if (!wait || signal.aborted || (status && status < 500 && status !== 429)) throw error
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+  throw new Error()
+}
+
+async function readPreviews(names: string[], signal: AbortSignal, album?: string) {
+  const found = new Map<string, Sealed>()
+  if (names.length < 2) return found
+  try {
+    const response = await privateFetch('/api/method/photos.api.' + (album ? 'album_keys' : 'vault') + '.previews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
+      body: JSON.stringify({ nodes: names, album }),
+      signal,
+    })
+    if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return found
+    const data = await response.arrayBuffer()
+    const view = new DataView(data)
+    for (let at = 0; at < data.byteLength; ) {
+      const start = at + 4 + view.getUint32(at)
+      const head = JSON.parse(new TextDecoder().decode(new Uint8Array(data, at + 4, start - at - 4)))
+      at = start + head.size
+      found.set(head.name, { packet: data.slice(start, at), header: head.keys })
+    }
+  } catch {
+    return found
+  }
+  return found
 }
 
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
@@ -132,6 +180,22 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   request?.addEventListener('abort', abort)
   session.addEventListener('abort', abort)
   const retained = new Map<string, Entry>()
+  const made = new Map<string, Entry>()
+  const drop = () => made.forEach((entry, name) => entries.get(name) !== entry && dispose(entry))
+  const stampOf = (row: T) => [row.file_name, row.modified ?? '', album ? row.album_key : ''].join('|')
+  const stored = new Map<string, Saved | undefined>()
+  const batches = new Map<string, Promise<Map<string, Sealed>>>()
+  const needed = files.filter((row) => {
+    const entry = entries.get(row.name)
+    return !entry?.meta || entry.title !== row.file_name || entry.revision !== row.modified
+  })
+  await Promise.all(needed.map(async (row) => stored.set(row.name, await savedPacket(row.name, stampOf(row), album))))
+  const missing = needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
+  for (let at = 0; at < missing.length; at += BATCH) {
+    const names = missing.slice(at, at + BATCH)
+    const batch = readPreviews(names, signal, album)
+    for (const name of names) batches.set(name, batch)
+  }
   const worker = async () => {
     while (files.length) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -139,6 +203,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       let entry = entries.get(row.name)
       if (entry?.title !== row.file_name || entry?.revision !== row.modified) {
         entry = { title: row.file_name, revision: row.modified }
+        made.set(row.name, entry)
         if (album) entry.wrap = {
           packet: row.album_key || '',
           context: albumContext(activeAlbum!.epoch, row.name),
@@ -166,15 +231,16 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
             target.id = new TextDecoder().decode(packet.slice(0, 64))
             target.digest = await fingerprint(packet)
             target.packetSize = packet.byteLength
-            target.meta = meta
+            const { thumb, ...rest } = meta
+            target.meta = rest
+            target.thumb = URL.createObjectURL(new Blob([Uint8Array.from(atob(thumb), (c) => c.charCodeAt(0))], { type: 'image/jpeg' }))
           }
-          const stamp = [entry.title, entry.revision ?? '', album ? row.album_key : ''].join('|')
-          const saved = await savedPacket(row.name, stamp, album)
+          const stamp = stampOf(row)
+          const saved = stored.has(row.name) ? stored.get(row.name) : await savedPacket(row.name, stamp, album)
           if (!saved || !(await read(saved.packet, saved.keys, saved).then(() => true, () => false))) {
             if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-            const response = await readEncrypted('preview', row.name, signal, album)
-            const packet = await response.arrayBuffer()
-            const header = response.headers.get('X-Photos-Keys')
+            const { packet, header } =
+              (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
             await read(packet, header)
             const { wrap, details } = target
             const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)
@@ -214,6 +280,9 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   try {
     await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker))
     if (signal.aborted || mediaKey(album) !== key) throw new DOMException('Cancelled', 'AbortError')
+  } catch (error) {
+    drop()
+    throw error
   } finally {
     request?.removeEventListener('abort', abort)
     session.removeEventListener('abort', abort)
@@ -228,10 +297,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       existing.owners = owners
       continue
     }
-    if (existing && existing !== entry) release(existing)
+    if (existing && existing !== entry) dispose(existing)
     entry.owners = owners
     entries.set(name, entry)
   }
+  drop()
   if (scoped.length)
     request?.addEventListener(
       'abort',
@@ -239,7 +309,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         for (const name of scoped) {
           const entry = entries.get(name)
           if (entry?.owners?.delete(request) && !entry.owners.size) {
-            release(entry)
+            dispose(entry)
             entries.delete(name)
           }
         }
@@ -251,7 +321,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
 
 async function turnStill(row: Photo, entry: Entry, turn: number) {
   if (turn % 2) {
-    entry.thumb ??= await turnImage('data:image/jpeg;base64,' + entry.meta!.thumb, turn)
+    const still = entry.thumb!
+    await (entry.turning ??= turnImage(still, turn).then((url) => {
+      entry.thumb = url
+      URL.revokeObjectURL(still)
+    }))
     Object.assign(row, { width: entry.meta!.height, height: entry.meta!.width })
   }
   row.turn = turn
@@ -259,10 +333,11 @@ async function turnStill(row: Photo, entry: Entry, turn: number) {
 
 const wide = (width?: number | null, height?: number | null) => (width ?? 0) > (height ?? 0)
 
+export const unsureStill = (photo: Photo) =>
+  Boolean(photo.encrypted && photo.mime_type?.startsWith('video/') && photo.turn === undefined && wide(photo.width, photo.height))
+
 export const posterUrl = (photo: Photo) =>
-  photo.encrypted && photo.turn === undefined && wide(photo.width, photo.height)
-    ? undefined
-    : localSource(photo.name, true, photo.album)
+  unsureStill(photo) ? undefined : localSource(photo.name, true, photo.album)
 
 export async function checkVideo(photo: Photo, { videoWidth, videoHeight }: HTMLVideoElement) {
   if (!videoWidth || photo.turn !== undefined || !wide(photo.width, photo.height)) return

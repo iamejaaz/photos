@@ -154,7 +154,8 @@
               >
                 <img
                   :src="thumbnailUrl(neighbour(step)!.name, neighbour(step)!.album)"
-                  class="size-full object-contain"
+                  class="size-full"
+                  :class="stillClass(neighbour(step)!)"
                   alt=""
                 />
               </div>
@@ -202,7 +203,8 @@
                         ? lightbox.placeholder.src
                         : thumbnailUrl(photo.name, photo.album)
                     "
-                    class="absolute size-full object-contain"
+                    class="absolute size-full"
+                    :class="stillClass(photo)"
                     alt=""
                   />
                   <img
@@ -614,7 +616,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, posterUrl, prepareLive, prepareOriginal, prepareVideo, streamFailed } from '../vault/media'
+import { checkVideo, posterUrl, prepareLive, prepareOriginal, prepareVideo, streamFailed, unsureStill } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -1131,6 +1133,7 @@ useBackClose(
 const PRELOAD_LIMIT = 8 * 1024 * 1024
 const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
 const neighbour = (step: number) => rows.value[lightbox.index + step]
+const stillClass = (row: Photo) => (unsureStill(row) ? 'object-cover blur-2xl' : 'object-contain')
 watch(
   () => lightbox.open && loaded.value && lightbox.index,
   () => {

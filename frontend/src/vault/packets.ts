@@ -3,7 +3,7 @@ import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import type { FileWrap } from './crypto'
 
-type Saved = { stamp: string; packet: ArrayBuffer; keys: string | null; wrap?: FileWrap; owner?: Uint8Array }
+export type Saved = { stamp: string; packet: ArrayBuffer; keys: string | null; wrap?: FileWrap; owner?: Uint8Array }
 
 let store: ReturnType<typeof createStore> | undefined
 const open = () => (store ??= createStore('photos-previews', 'packets'))

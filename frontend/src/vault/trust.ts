@@ -17,6 +17,18 @@ export function hasDeviceKey(site: string) {
 }
 export const ownsDeviceKey = (site: string) => held(localStorage.getItem(marker(site)))
 
+export async function openDevice(site: string) {
+  if (navigator.onLine === false) return
+  try {
+    const scope = localStorage.getItem(marker(site))
+    if (!scope || !held(scope)) return
+    const { saved, biometric } = await trustStatus(scope)
+    if (saved && !biometric) return { scope, key: await restore(site, scope) }
+  } catch {
+    return
+  }
+}
+
 export async function maySignOut(action: 'lock' | 'signOut' = 'lock', confirmed = false) {
   try {
     if (!hasDeviceKey(siteOrigin())) return true
