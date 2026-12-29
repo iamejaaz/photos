@@ -150,6 +150,7 @@
               <div
                 v-if="neighbour(step)"
                 class="pointer-events-none absolute inset-0 flex items-center justify-center"
+                :class="{ 'max-sm:py-20': isVideo(neighbour(step)!) }"
                 :style="{ transform: `translateX(calc(${step * 100}% + ${step * SWIPE_GAP}px))` }"
               >
                 <img
@@ -171,6 +172,7 @@
             >
               <StyleLayer
                 class="flex size-full items-center justify-center [container-type:size]"
+                :class="{ 'max-sm:py-20': isVideo(photo) }"
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
