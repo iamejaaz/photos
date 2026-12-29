@@ -175,7 +175,7 @@
                 <video
                   v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
                   :key="photo.name"
-                  :src="streamUrl(photo.name, photo.album)"
+                  :src="photo.encrypted ? videoSource : streamUrl(photo.name, photo.album)"
                   :poster="photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)"
                   ref="videoEl"
                   class="max-h-full max-w-full"
@@ -183,6 +183,7 @@
                   controls
                   playsinline
                   @loadedmetadata="checkVideo(photo, $event.target as HTMLVideoElement).catch(() => {})"
+                  @error="recoverVideo(photo, $event.target as HTMLVideoElement)"
                   @pause="chrome = true"
                   @ended="lightbox.slideshow && go(1)"
                 />
@@ -613,7 +614,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, posterUrl, prepareLive, prepareOriginal } from '../vault/media'
+import { checkVideo, posterUrl, prepareLive, prepareOriginal, prepareVideo, streamFailed } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -758,6 +759,18 @@ async function fixFace(request: Promise<unknown>) {
 }
 
 const videoEl = ref<HTMLVideoElement>()
+const videoSource = ref<string>()
+
+async function recoverVideo(current: Photo, video: HTMLVideoElement) {
+  if (!current.encrypted || !streamFailed(current.name, video.src, current.album)) return
+  const { currentTime, paused } = video
+  const url = await prepareVideo(current.name, current.album).catch(() => undefined)
+  if (!url || photo.value?.name !== current.name) return
+  videoSource.value = url
+  await nextTick()
+  video.currentTime = currentTime
+  if (!paused) video.play().catch(() => {})
+}
 
 async function setLandscape(landscape: boolean) {
   if (!import.meta.env.VITE_NATIVE) return
@@ -967,7 +980,8 @@ watch(
         return
       }
       try {
-        await prepareOriginal(current.name, current.album)
+        const url = await (isVideo(current) ? prepareVideo : prepareOriginal)(current.name, current.album)
+        if (photo.value === current && isVideo(current)) videoSource.value = url
       } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
         if ((error as { status?: number }).status === 403 && current.album && albumActions.value?.album === current.album)

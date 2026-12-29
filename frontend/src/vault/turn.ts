@@ -1,7 +1,9 @@
 const MOOV = 0x6d6f6f76
 const TKHD = 0x746b6864
 
-export async function videoTurn(file: Blob) {
+type Sliced = { size: number; slice(from: number, to: number): Pick<Blob, 'arrayBuffer'> }
+
+export async function videoTurn(file: Sliced) {
   for (let at = 0; at + 16 <= file.size; ) {
     const head = new DataView(await file.slice(at, at + 16).arrayBuffer())
     const size = head.getUint32(0) === 1 ? Number(head.getBigUint64(8)) : head.getUint32(0)

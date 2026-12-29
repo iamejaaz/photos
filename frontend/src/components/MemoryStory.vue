@@ -26,7 +26,7 @@
             playsinline
             @loadedmetadata="checkVideo(slide, $event.target as HTMLVideoElement).catch(() => {})"
             @canplay="ready(slide.name)"
-            @error="ready(slide.name)"
+            @error="videoFailed(slide, $event.target as HTMLVideoElement)"
             @waiting="slide.name === photo.name && (buffering = true)"
             @playing="buffering = false"
             @ended="slide.name === photo.name && next()"
@@ -158,8 +158,9 @@ import LucideVolumeX from '~icons/lucide/volume-x'
 import LucideX from '~icons/lucide/x'
 
 import { contentUrl, streamUrl, thumbnailUrl } from '../resources/media'
-import { checkVideo, posterUrl, prepareOriginal } from '../vault/media'
-import { isVideo, markMemoriesSeen } from '../resources/photos'
+import { checkVideo, posterUrl, prepareOriginal, prepareVideo, streamFailed } from '../vault/media'
+import { streamable } from '../vault/player'
+import { type Photo, isVideo, markMemoriesSeen } from '../resources/photos'
 import { useBackClose } from '../composables/useBackClose'
 import { memoriesVersion, memoryStory as story } from '../data/viewer'
 import { type PhotoPerson, getPhotoPeople } from '../resources/people'
@@ -285,9 +286,13 @@ watch(
   async (current) => {
     for (const slide of current ? slides.value : []) {
       if (!slide.encrypted) continue
-      if (slide !== current && (slide.file_size > PRELOAD_LIMIT || dataSaver())) continue
+      const streams = isVideo(slide) && streamable()
+      const ahead = slide !== current
+      if (ahead && (dataSaver() || (streams ? slide !== slides.value[1] : slide.file_size > PRELOAD_LIMIT))) continue
       try {
-        opened[slide.name] = await prepareOriginal(slide.name)
+        opened[slide.name] = await (isVideo(slide)
+          ? prepareVideo(slide.name, undefined, ahead ? PRELOAD_LIMIT : undefined)
+          : prepareOriginal(slide.name))
       } catch {
         ready(slide.name)
       }
@@ -296,6 +301,16 @@ watch(
   },
   { immediate: true },
 )
+
+async function videoFailed(slide: Photo, { src }: HTMLVideoElement) {
+  if (!slide.encrypted || !streamFailed(slide.name, src)) return ready(slide.name)
+  delete opened[slide.name]
+  if (slide.name !== photo.value?.name) return
+  const url = await prepareVideo(slide.name).catch(() => undefined)
+  if (url && story.open) opened[slide.name] = url
+  else ready(slide.name)
+}
+
 watch(
   () => story.open,
   (open) => {
