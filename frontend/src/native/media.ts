@@ -18,6 +18,7 @@ type PhotosMediaPlugin = {
   wakeVideo(options: { id: string }): Promise<void>
   closeVideo(options: { id: string }): Promise<void>
   closeVideos(): Promise<void>
+  decodePhoto(options: { data: string }): Promise<{ data: string; width: number; height: number }>
 }
 export const media = nativePlugin<PhotosMediaPlugin>('PhotosMedia')
 

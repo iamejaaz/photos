@@ -275,11 +275,20 @@ export async function keyNumber(publicKey: string) {
 
 async function thumbnail(file: File): Promise<Visual> {
   if (file.type.startsWith('image/')) {
-    const image = await createImageBitmap(file).catch(() => {
-      throw new Error('Invalid media')
-    })
+    let size: { width: number; height: number } | undefined
+    const image = await createImageBitmap(file)
+      .catch(async () => {
+        const { decodeHeic } = await import('./heic.ts')
+        const decoded = await decodeHeic(file)
+        size = decoded
+        return createImageBitmap(decoded.blob)
+      })
+      .catch(() => {
+        throw new Error('Invalid media')
+      })
+    const { width, height } = size ?? image
     try {
-      return await frame(image, image.width, image.height)
+      return await frame(image, width, height)
     } finally {
       image.close()
     }
