@@ -70,7 +70,7 @@
         />
       </div>
 
-      <div class="absolute inset-x-0 top-0 bg-gradient-to-b from-black/60 to-transparent px-3 pb-10 pt-3">
+      <div class="absolute inset-x-0 top-0 bg-gradient-to-b from-black/60 to-transparent px-3 pb-10 pt-[calc(0.75rem+var(--inset-top,0px))]">
         <div class="flex gap-1">
           <div
             v-for="(item, index) in memory.photos"
