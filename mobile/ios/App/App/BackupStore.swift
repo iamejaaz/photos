@@ -47,6 +47,8 @@ final class BackupStore {
     }
     var total: Int { defaults.integer(forKey: "photos.backup.total") }
     var done: Int { defaults.integer(forKey: "photos.backup.done") }
+    var attention: Int { defaults.integer(forKey: "photos.backup.attention") }
+    var attentionReason: String { defaults.string(forKey: "photos.backup.attentionReason") ?? "" }
     var lastRun: Double { defaults.double(forKey: "photos.backup.lastRun") }
     var lastError: String { defaults.string(forKey: "photos.backup.lastError") ?? "" }
 
@@ -99,7 +101,7 @@ final class BackupStore {
         epoch = UUID()
         setKeychain(vaultAccount, nil)
         if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }
-        for key in ["site", "user", "clientId", "expiresAt", "total", "done", "pendingClips"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
+        for key in ["site", "user", "clientId", "expiresAt", "total", "done", "pendingClips", "attention", "attentionReason", "held"] { defaults.removeObject(forKey: "photos.backup.\(key)") }
         enabled = false
         setKeychain("access", nil)
         setKeychain("refresh", nil)
@@ -109,6 +111,50 @@ final class BackupStore {
     func progress(total: Int, done: Int) {
         defaults.set(total, forKey: "photos.backup.total")
         defaults.set(done, forKey: "photos.backup.done")
+    }
+
+    private struct Held: Codable {
+        let reason: String
+        let at: Double
+        let attempts: Int
+        let version: String
+    }
+
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
+
+    private var heldItems: [String: Held] {
+        get { defaults.data(forKey: "photos.backup.held").flatMap { try? JSONDecoder().decode([String: Held].self, from: $0) } ?? [:] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "photos.backup.held") }
+    }
+
+    func held() -> [String: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = Date().timeIntervalSince1970
+        return heldItems.filter { _, item in
+            let waited = now - item.at
+            return item.version == version && waited >= 0 && waited < Double(min(24, 1 << min(5, item.attempts - 1))) * 3600
+        }.mapValues { $0.reason }
+    }
+
+    func hold(_ key: String, reason: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var items = heldItems
+        let before = items[key].flatMap { $0.version == version ? $0.attempts : nil } ?? 0
+        items[key] = Held(reason: reason, at: Date().timeIntervalSince1970, attempts: before + 1, version: version)
+        heldItems = items
+    }
+
+    func releaseHeld() {
+        lock.lock()
+        defer { lock.unlock() }
+        heldItems = [:]
+    }
+
+    func setAttention(_ count: Int, reason: String?) {
+        defaults.set(count, forKey: "photos.backup.attention")
+        defaults.set(reason ?? "", forKey: "photos.backup.attentionReason")
     }
 
     func finished(_ error: String?) {

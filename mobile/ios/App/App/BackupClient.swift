@@ -6,6 +6,7 @@ enum BackupError: LocalizedError {
     case signedOut
     case hidden
     case rejected(String)
+    case storageFull(String)
     case failed(String)
     case unavailable(Int)
 
@@ -14,7 +15,7 @@ enum BackupError: LocalizedError {
         case .conflict: return "File name conflict"
         case .signedOut: return "Sign in to Frappe Photos again to keep backing up"
         case .hidden: return "Access denied. Unlock hidden photos to verify this item."
-        case .rejected(let message), .failed(let message): return message
+        case .rejected(let message), .storageFull(let message), .failed(let message): return message
         case .unavailable(let status): return "The site is not answering (HTTP \(status))"
         }
     }
@@ -325,6 +326,11 @@ final class BackupClient {
         try await call(path, body: try JSONSerialization.data(withJSONObject: json), contentType: "application/json")
     }
 
+    private static func message(_ data: Data) -> String? {
+        let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return ((answer?["errors"] as? [[String: Any]])?.first?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     private func call(_ path: String, method: String = "POST", body: Data, contentType: String) async throws -> [String: Any] {
         try await ensureFresh()
         var (status, data) = try await send(path, method: method, body: body, contentType: contentType)
@@ -333,7 +339,8 @@ final class BackupClient {
             (status, data) = try await send(path, method: method, body: body, contentType: contentType)
         }
         if status == 409 { throw BackupError.conflict }
-        if [400, 413, 415, 417].contains(status) { throw BackupError.rejected("The site rejected an item (HTTP \(status))") }
+        if status == 413 { throw BackupError.storageFull(Self.message(data) ?? "Your storage is full") }
+        if [400, 415, 417, 422].contains(status) { throw BackupError.rejected(Self.message(data) ?? "The site rejected an item (HTTP \(status))") }
         if Self.retryable(status) { throw BackupError.unavailable(status) }
         if !(200..<300).contains(status) { throw BackupError.failed("The site refused backup (HTTP \(status))") }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]

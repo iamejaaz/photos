@@ -111,7 +111,7 @@ import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
 import { isUnread } from '../utils'
-import { type BackupStatus, startBackup, useBackupStatus, backupLabel } from '../native/backup'
+import { type BackupStatus, startBackup, useBackupStatus, backupLabel, leftToBackUp } from '../native/backup'
 
 const locked = computed(() => mayBeLocked.value && !unlocked.value)
 
@@ -179,7 +179,7 @@ const backupPercent = computed(() =>
 )
 const backupLine = computed(() =>
   backup.value &&
-  (backup.value.running && backup.value.done < backup.value.total
+  (backup.value.running && leftToBackUp(backup.value)
     ? __('Backing up {0} of {1}', [backup.value.done, backup.value.total])
     : backupLabel(backup.value) || __('Backup is on. Backups appear here.')))
 watch(

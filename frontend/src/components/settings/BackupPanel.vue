@@ -54,6 +54,10 @@
             v-if="!waiting && status.lastError && !status.running"
             :message="errorText(status.lastError)"
           />
+          <ErrorMessage
+            v-else-if="status.attention && !status.running"
+            :message="status.attention === 1 ? status.attentionReason : __('{0} items could not be backed up. {1}', [status.attention, status.attentionReason])"
+          />
           <div class="flex flex-wrap gap-2">
             <Button v-if="upToDate" variant="solid" @click="seePhotos">{{ __('See your photos') }}</Button>
             <Button
@@ -101,7 +105,7 @@ import {
 } from 'frappe-ui'
 import dayjs from 'dayjs'
 
-import { type BackupFolder, type BackupStatus, canBackUp, photosBackup, startBackup, useBackupStatus, waitingFor } from '../../native/backup'
+import { type BackupFolder, type BackupStatus, canBackUp, leftToBackUp, photosBackup, startBackup, useBackupStatus, waitingFor } from '../../native/backup'
 import { nativePlatform } from '../../native/platform'
 import { useRouter } from 'vue-router'
 import { requestUnlock, unlockBackup } from '../../vault/session'
@@ -148,6 +152,7 @@ const upToDate = computed(() => {
       !value.running &&
       value.lastRun &&
       !value.lastError &&
+      !value.attention &&
       !waiting.value &&
       value.done >= value.total &&
       value.backedUp,
@@ -160,7 +165,7 @@ const summary = computed(() => {
   if (!canBackUp(value)) return __('Waiting for photo access')
   if (value.running)
     return value.total ? __('Backing up {0} of {1}', [value.done, value.total]) : __('Starting…')
-  const left = value.total - value.done
+  const left = leftToBackUp(value)
   if (waiting.value === 'internet') return __("You're offline")
   if (waiting.value === 'wifi')
     return left > 0 ? __('{0} items waiting for Wi-Fi', [left]) : __('Waiting for Wi-Fi')

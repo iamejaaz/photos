@@ -17,6 +17,8 @@ export type BackupStatus = {
   backedUp: number
   lastRun: number | null
   lastError: string | null
+  attention?: number
+  attentionReason?: string
   signedIn: boolean
   site: string
   user: string
@@ -92,16 +94,20 @@ export function waitingFor(status: BackupStatus): 'wifi' | 'internet' | null {
   return null
 }
 
+export const leftToBackUp = (status: BackupStatus) => Math.max(0, status.total - status.done - (status.attention ?? 0))
+
 export function backupLabel(value: BackupStatus, opening = false) {
   if (value.storageUnavailable) return __('Backup paused')
   if (!value.enabled) return __('Backup is off')
   if (!canBackUp(value)) return __('Allow photo access')
-  if (value.running && value.done < value.total) return __('{0} of {1}', [value.done, value.total])
+  const left = leftToBackUp(value)
+  if (value.running && left) return __('{0} of {1}', [value.done, value.total])
   if (waitingFor(value) === 'wifi') return __('Waiting for Wi-Fi')
   if (waitingFor(value) === 'internet') return __("You're offline")
   if (value.lastError && !value.running) return __('Backup paused')
-  if (value.done < value.total) return opening ? __('Starting…') : __('{0} items waiting', [value.total - value.done])
+  if (left) return opening ? __('Starting…') : __('{0} items waiting', [left])
   if (!value.lastRun || (value.running && !value.total)) return __('Starting…')
+  if (value.attention) return __('{0} not backed up', [value.attention])
   if (value.permission === 'partial') return __('Some backed up')
   return ''
 }

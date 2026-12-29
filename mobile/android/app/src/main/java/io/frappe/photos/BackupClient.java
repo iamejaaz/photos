@@ -26,6 +26,10 @@ final class BackupClient {
         SignedOut() { super("Sign in to Frappe Photos again to keep backing up"); }
     }
 
+    static final class StorageFull extends IOException {
+        StorageFull(String message) { super(message); }
+    }
+
     static final class Rejected extends IOException {
         Rejected(String message) { super(message); }
     }
@@ -295,7 +299,8 @@ final class BackupClient {
             response = send(method, path, body, contentType);
         }
         if (response.status == 429) throw new ServerError(429);
-        if (response.status == 400 || response.status == 413 || response.status == 415 || response.status == 417) throw new Rejected(serverMessage(response));
+        if (response.status == 413) throw new StorageFull(serverMessage(response));
+        if (response.status == 400 || response.status == 415 || response.status == 417 || response.status == 422) throw new Rejected(serverMessage(response));
         if (response.status >= 500) throw new ServerError(response.status);
         if (response.status == 409) throw new Conflict(serverMessage(response));
         if (response.status >= 400) throw new Refused(serverMessage(response));
