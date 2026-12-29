@@ -212,11 +212,15 @@ def camera_name(text):
 def _video_metadata(path):
     import av
 
+    from photos.utils.formats import _rotation
+
     with av.open(path) as container:
         stream = container.streams.video[0]
         width, height = stream.width, stream.height
         created = container.metadata.get("creation_time")
         duration = container.duration / 1_000_000 if container.duration else None
+        if _rotation(container, stream) in (90, 270):
+            width, height = height, width
         phash = _video_hash(container, stream, duration)
 
     taken_on = None

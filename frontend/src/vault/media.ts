@@ -6,7 +6,8 @@ import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './album
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
 import { savePacket, savedPacket } from './packets'
-import { forgetEdits, readEdits, shown } from './edits'
+import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
+import { turnImage, videoTurn } from './turn'
 
 let confirmed = false
 
@@ -17,6 +18,7 @@ type Entry = {
   title: string
   revision?: string
   meta?: Preview
+  thumb?: string
   details?: Awaited<ReturnType<typeof ownerDetails>>
   digest?: string
   packetSize?: number
@@ -76,7 +78,7 @@ export function localSource(name: string, thumb = false, album?: string) {
   if (album && activeAlbum?.album !== album) return undefined
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
-  if (thumb && entry.meta) return 'data:image/jpeg;base64,' + entry.meta.thumb
+  if (thumb && entry.meta) return entry.thumb ?? 'data:image/jpeg;base64,' + entry.meta.thumb
   return entry.url || 'data:,'
 }
 
@@ -175,7 +177,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           metadata: 'encrypted',
         })
         const sealed = (row as { edits?: string }).edits
-        if (sealed) Object.assign(row, await readEdits(row.name, sealed).then(shown, () => ({})))
+        if (sealed) {
+          const edits = await readEdits(row.name, sealed).catch(() => ({}) as Edits)
+          Object.assign(row, shown(edits))
+          if (edits.still?.title === entry.title) await turnStill(row as unknown as Photo, entry, edits.still.turn)
+        }
         else if (sealed === null) forgetEdits(row.name)
       } catch {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -223,6 +229,33 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       { once: true }
     )
   return rows
+}
+
+async function turnStill(row: Photo, entry: Entry, turn: number) {
+  if (turn % 2) {
+    entry.thumb ??= await turnImage('data:image/jpeg;base64,' + entry.meta!.thumb, turn)
+    Object.assign(row, { width: entry.meta!.height, height: entry.meta!.width })
+  }
+  row.turn = turn
+}
+
+const wide = (width?: number | null, height?: number | null) => (width ?? 0) > (height ?? 0)
+
+export const posterUrl = (photo: Photo) =>
+  photo.encrypted && photo.turn === undefined && wide(photo.width, photo.height)
+    ? undefined
+    : localSource(photo.name, true, photo.album)
+
+export async function checkVideo(photo: Photo, { videoWidth, videoHeight }: HTMLVideoElement) {
+  if (!videoWidth || photo.turn !== undefined || !wide(photo.width, photo.height)) return
+  const turned = !wide(videoWidth, videoHeight)
+  if (!photo.encrypted) return void (turned && Object.assign(photo, { width: videoWidth, height: videoHeight }))
+  const entry = (photo.album ? shared : personal).get(photo.name)
+  if (!entry?.url) return
+  const turn = turned ? await videoTurn(await (await fetch(entry.url)).blob()) : 0
+  if (turn === undefined) return
+  await turnStill(photo, entry, turn)
+  if (photo.own !== 0 && 'edits' in photo) await saveEdits(photo.name, { still: { title: entry.title, turn } })
 }
 
 export async function prepareOriginal(name: string, album?: string): Promise<string> {

@@ -176,12 +176,13 @@
                   v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
                   :key="photo.name"
                   :src="streamUrl(photo.name, photo.album)"
-                  :poster="thumbnailUrl(photo.name, photo.album, true)"
+                  :poster="photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)"
                   ref="videoEl"
                   class="max-h-full max-w-full"
                   :style="fitStyle(photo)"
                   controls
                   playsinline
+                  @loadedmetadata="checkVideo(photo, $event.target as HTMLVideoElement).catch(() => {})"
                   @pause="chrome = true"
                   @ended="lightbox.slideshow && go(1)"
                 />
@@ -612,7 +613,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { prepareLive, prepareOriginal } from '../vault/media'
+import { checkVideo, posterUrl, prepareLive, prepareOriginal } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
