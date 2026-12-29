@@ -206,11 +206,16 @@ final class BackupClient {
         try await call("/api/method/photos.api.vault.pair", json: ["still": still, "clip": clip, "packet": packet])["message"] as? Bool ?? false
     }
 
-    func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws {
+    func index(_ node: String, details: VaultPhoto.Details) async {
+        guard let key = vault, let packet = try? VaultPhoto.index(details, node: node, key: key) else { return }
+        _ = try? await call("/api/method/photos.api.vault.set_index", json: ["node": node, "packet": packet])
+    }
+
+    @discardableResult
+    func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws -> String {
         if let upload {
             do {
-                try await sendMedia(folder: folder, name: name, taken: taken, file: upload)
-                return
+                return try await sendMedia(folder: folder, name: name, taken: taken, file: upload)
             } catch BackupError.conflict {
                 try Task.checkCancellation()
             }
@@ -249,11 +254,12 @@ final class BackupClient {
                 guard active else { throw BackupError.signedOut }
                 throw BackupError.rejected("Existing backup could not be verified")
             }
-            return
+            return node
         }
+        throw BackupError.signedOut
     }
 
-    private func sendMedia(folder: String, name: String, taken: Date, file: URL) async throws {
+    private func sendMedia(folder: String, name: String, taken: Date, file: URL) async throws -> String {
         let mime = "application/octet-stream"
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
         let session = try Self.data(try await call(Self.drive + "uploads", json: [
@@ -281,6 +287,7 @@ final class BackupClient {
             "parent_node": folder, "title": name, "content_modified": ISO8601DateFormatter().string(from: taken),
         ]))
         guard let result = node["name"] as? String, !result.isEmpty, node["title"] as? String == name, node["parent_node"] as? String == folder, node["size"] as? Int == size else { throw BackupError.failed("Upload did not return a file") }
+        return result
     }
 
     private func sendDirect(upload: [String: Any], name: String, mime: String, file: URL, size: Int) async throws {

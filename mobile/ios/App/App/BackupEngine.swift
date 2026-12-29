@@ -1,5 +1,6 @@
 import AVFoundation
 import BackgroundTasks
+import CoreLocation
 import CryptoKit
 import Foundation
 import ImageIO
@@ -312,21 +313,24 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                             throw BackupError.rejected("Cannot check source size")
                         }
                         let taken = asset.creationDate ?? Date()
+                        var node = ""
+                        var details: VaultPhoto.Details?
                         if wanted.contains(title) {
                             let target = staging.appendingPathComponent(UUID().uuidString)
                             defer { try? manager.removeItem(at: target) }
                             try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
                                 date: taken, title: title, key: vault,
                                 width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
+                            details = VaultPhoto.details(file, mime: mime, location: asset.location)
                             try manager.removeItem(at: file)
-                            try await client.retrying { tried in
+                            node = try await client.retrying { tried in
                                 var stored = false
                                 if tried > 0 { stored = try await client.missing([title]).isEmpty }
-                                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+                                return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
                             }
                             wanted.remove(title)
                         } else if !proven.contains(title) {
-                            try await client.retrying { _ in
+                            _ = try await client.retrying { _ in
                                 try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
                             }
                         }
@@ -337,6 +341,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                             store.progress(total: items.count + store.pendingClips, done: done)
                         }
                         emit()
+                        if let details { await client.index(node, details: details) }
                     } catch BackupError.rejected(let message) {
                         try client.ifActive { hold(key(asset), name + ": " + message) }
                     } catch where BackupClient.retryable(error) {
@@ -619,6 +624,36 @@ enum VaultPhoto {
               let bytes = aead.decrypt(nonceAndAuthenticatedCipherText: Array(packet.dropFirst(id.count).prefix(wrappedSize)), secretKey: master,
                                        additionalData: Array("PHS1:key:".utf8) + id) else { throw BackupError.rejected("Invalid encrypted backup") }
         return bytes
+    }
+
+    struct Details: Encodable {
+        var camera: String?
+        var latitude, longitude: Double?
+    }
+
+    static func details(_ file: URL, mime: String, location: CLLocation?) -> Details? {
+        guard mime.hasPrefix("image/") else { return nil }
+        var details = Details()
+        let source = CGImageSourceCreateWithURL(file as CFURL, nil)
+        let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any]
+        let tags = properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let words = [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel].compactMap { tags?[$0] as? String }
+            .joined(separator: " ").split(whereSeparator: \.isWhitespace).map(String.init)
+        if let first = words.first {
+            let start = words.dropFirst().firstIndex { $0.lowercased() == first.lowercased() } ?? 0
+            details.camera = String(words[start...].joined(separator: " ").prefix(140))
+        }
+        if let point = location?.coordinate, CLLocationCoordinate2DIsValid(point) {
+            details.latitude = (point.latitude * 1_000_000).rounded() / 1_000_000
+            details.longitude = (point.longitude * 1_000_000).rounded() / 1_000_000
+        }
+        return details.camera == nil && details.latitude == nil ? nil : details
+    }
+
+    static func index(_ details: Details, node: String, key: SymmetricKey) throws -> String {
+        var master = key.withUnsafeBytes { Array($0) }
+        defer { Sodium().utils.zero(&master) }
+        return try seal(Array(JSONEncoder().encode(details)), key: master, context: "index:" + node).base64EncodedString()
     }
 
     static func proven(_ data: Data, sizes: [String: Int], key: SymmetricKey) -> Set<String> {
