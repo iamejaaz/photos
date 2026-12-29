@@ -227,6 +227,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     private func run(wifiOnly: Bool, brief: Bool) async {
         let client = BackupClient(store: store, wifiOnly: wifiOnly)
         guard let vault = client.vault, client.active else { return }
+        defer { store.saveDone() }
         defer {
             if Task.isCancelled && !brief {
                 try? client.ifActive(evenIfCancelled: true) {
