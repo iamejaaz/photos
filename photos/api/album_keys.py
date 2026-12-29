@@ -390,3 +390,8 @@ def content(album: str, node: str, kind: str = "preview"):
     response = vault._binary(iter(lambda: stream.read(256 * 1024), b""))
     response.call_on_close(stream.close)
     return response
+
+
+@frappe.whitelist(methods=["POST"], allow_guest=True)
+def previews(album: str, nodes: str | list):
+    return vault._batch(nodes, lambda node: content(album, node))

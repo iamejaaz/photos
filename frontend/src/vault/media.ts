@@ -5,7 +5,7 @@ import { base64, decryptBlob, decryptLive, decryptPreview, open, seal, sodium, t
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
-import { savePacket, savedPacket } from './packets'
+import { type Saved, savePacket, savedPacket } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { turnImage, videoTurn } from './turn'
 
@@ -95,6 +95,48 @@ export async function readEncrypted(kind: 'preview' | 'original' | 'live', name:
   return response
 }
 
+type Sealed = { packet: ArrayBuffer; header: string | null }
+const BATCH = 24
+
+async function readPreview(name: string, signal: AbortSignal, album?: string): Promise<Sealed> {
+  for (const wait of [1000, 3000, 0]) {
+    try {
+      const response = await readEncrypted('preview', name, signal, album)
+      return { packet: await response.arrayBuffer(), header: response.headers.get('X-Photos-Keys') }
+    } catch (error) {
+      const { status } = error as { status?: number }
+      if (!wait || signal.aborted || (status && status < 500 && status !== 429)) throw error
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+  throw new Error()
+}
+
+async function readPreviews(names: string[], signal: AbortSignal, album?: string) {
+  const found = new Map<string, Sealed>()
+  if (names.length < 2) return found
+  try {
+    const response = await privateFetch('/api/method/photos.api.' + (album ? 'album_keys' : 'vault') + '.previews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
+      body: JSON.stringify({ nodes: names, album }),
+      signal,
+    })
+    if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return found
+    const data = await response.arrayBuffer()
+    const view = new DataView(data)
+    for (let at = 0; at < data.byteLength; ) {
+      const start = at + 4 + view.getUint32(at)
+      const head = JSON.parse(new TextDecoder().decode(new Uint8Array(data, at + 4, start - at - 4)))
+      at = start + head.size
+      found.set(head.name, { packet: data.slice(start, at), header: head.keys })
+    }
+  } catch {
+    return found
+  }
+  return found
+}
+
 const fingerprint = async (packet: ArrayBuffer) => base64(await crypto.subtle.digest('SHA-256', packet))
 
 export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encrypted' | 'album_key'> & { modified?: string; own?: number }>(
@@ -115,6 +157,20 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   request?.addEventListener('abort', abort)
   session.addEventListener('abort', abort)
   const retained = new Map<string, Entry>()
+  const stampOf = (row: T) => [row.file_name, row.modified ?? '', album ? row.album_key : ''].join('|')
+  const stored = new Map<string, Saved | undefined>()
+  const batches = new Map<string, Promise<Map<string, Sealed>>>()
+  const needed = files.filter((row) => {
+    const entry = entries.get(row.name)
+    return !entry?.meta || entry.title !== row.file_name || entry.revision !== row.modified
+  })
+  await Promise.all(needed.map(async (row) => stored.set(row.name, await savedPacket(row.name, stampOf(row), album))))
+  const missing = needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
+  for (let at = 0; at < missing.length; at += BATCH) {
+    const names = missing.slice(at, at + BATCH)
+    const batch = readPreviews(names, signal, album)
+    for (const name of names) batches.set(name, batch)
+  }
   const worker = async () => {
     while (files.length) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -150,13 +206,12 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
             target.packetSize = packet.byteLength
             target.meta = meta
           }
-          const stamp = [entry.title, entry.revision ?? '', album ? row.album_key : ''].join('|')
-          const saved = await savedPacket(row.name, stamp, album)
+          const stamp = stampOf(row)
+          const saved = stored.has(row.name) ? stored.get(row.name) : await savedPacket(row.name, stamp, album)
           if (!saved || !(await read(saved.packet, saved.keys, saved).then(() => true, () => false))) {
             if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-            const response = await readEncrypted('preview', row.name, signal, album)
-            const packet = await response.arrayBuffer()
-            const header = response.headers.get('X-Photos-Keys')
+            const { packet, header } =
+              (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
             await read(packet, header)
             const { wrap, details } = target
             const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)

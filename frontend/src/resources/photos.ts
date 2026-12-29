@@ -178,14 +178,14 @@ export async function fetchPage(
     const matches = local ? localMatcher(query, page.search_ranges) : undefined
     if (target === 'photos.api.albums.album_photos') await hydrate(page.rows, signal, undefined, String(args.album))
     else if (include || (target === 'photos.api.albums.album_candidates' && args.encrypted)) {
-      let at = 0
-      if (show && !matches)
-        for (; at + CHUNK < page.rows.length; at += CHUNK) {
-          const chunk = page.rows.slice(at, at + CHUNK)
-          await hydrate(chunk, signal)
-          show(chunk)
-        }
-      await hydrate(at ? page.rows.slice(at) : page.rows, signal, matches)
+      if (show && !matches) {
+        const chunks = Array.from({ length: Math.ceil(page.rows.length / CHUNK) }, (_, i) =>
+          page.rows.slice(i * CHUNK, (i + 1) * CHUNK),
+        )
+        const jobs = chunks.map((chunk) => hydrate(chunk, signal))
+        void Promise.allSettled(jobs)
+        for (const job of jobs) show(await job)
+      } else await hydrate(page.rows, signal, matches)
     }
     if (!matches) return page
     scanned += page.rows.length
