@@ -5,7 +5,7 @@ import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, o
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
-import { savePacket, savedPacket, savedPackets } from './packets'
+import { keepOriginal, keptOriginal, savePacket, savedPacket, savedPackets } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { turnImage, videoTurn } from './turn'
 import { canStream, closeStreams, isStream, openStream } from './player'
@@ -16,6 +16,7 @@ type Entry = {
   wrap?: FileWrap
   still?: FileWrap
   owners?: Set<AbortSignal>
+  own?: boolean
   title: string
   revision?: string
   meta?: Omit<Preview, 'thumb'>
@@ -212,6 +213,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           context: albumContext(activeAlbum!.epoch, row.name),
         }
       }
+      if (!album && row.own) entry.own = true
       try {
         if (!entry.meta || (!album && row.own && !entry.details && entry.meta.ownerInfo)) {
           const target = entry
@@ -354,7 +356,7 @@ export async function checkVideo(photo: Photo, { videoWidth, videoHeight }: HTML
   if (photo.own !== 0 && 'edits' in photo) await saveEdits(photo.name, { still: { title: entry.title, turn } })
 }
 
-export async function prepareOriginal(name: string, album?: string): Promise<string> {
+export async function prepareOriginal(name: string, album?: string, keeping = true): Promise<string> {
   const key = mediaKey(album)
   const entries = album ? shared : personal
   const entry = entries.get(name)
@@ -366,12 +368,21 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
   }
   const existing = pending.get(entry)
   if (existing) return existing
-  const size = entry.packetSize
-  const job = (async () => {
-    const file = await (await readEncrypted('original', name, controller.signal, album)).blob()
+  const { digest, packetSize: size, own } = entry
+  const { signal } = controller
+  const unpack = async (file: Blob) => {
     const header = await file.slice(8, 8 + size).arrayBuffer()
-    if ((await fingerprint(header)) !== entry.digest) throw new Error(__('Preview changed'))
-    const plain = await decryptBlob(key, entry.title, file, entry.wrap)
+    if ((await fingerprint(header)) !== digest) throw new Error(__('Preview changed'))
+    return decryptBlob(key, entry.title, file, entry.wrap)
+  }
+  const job = (async () => {
+    const kept = own && (await keptOriginal(name, digest!))
+    let plain = kept && (await unpack(kept).catch(() => undefined))
+    if (!plain) {
+      const file = await (await readEncrypted('original', name, signal, album)).blob()
+      plain = await unpack(file)
+      if (own && keeping && !signal.aborted) void keepOriginal(name, digest!, file)
+    }
     if (mediaKey(album) !== key || entries.get(name) !== entry) throw new Error(__('Photos locked'))
     keep(entry)
     if (entry.meta?.motionOffset) entry.embedded = plain.slice(entry.meta.motionOffset, undefined, 'video/mp4')
@@ -496,7 +507,7 @@ export async function prepareLive({ name, album, live_video }: Pick<Photo, 'name
 
 export async function originalFile(photo: Photo) {
   const entries = photo.album ? shared : personal
-  const url = await prepareOriginal(photo.name, photo.album)
+  const url = await prepareOriginal(photo.name, photo.album, false)
   const { name, date, ...meta } = entries.get(photo.name)!.meta!
   const live = meta.live || photo.live_video
   const blob = await (await fetch(url)).blob()

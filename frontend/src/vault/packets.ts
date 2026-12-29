@@ -1,12 +1,15 @@
-import { clear, createStore, get, getMany, set } from 'idb-keyval'
+import { clear, createStore, get, getMany, promisifyRequest, set, update } from 'idb-keyval'
 import { getSessionUser } from '@/boot/session'
 import { siteOrigin } from '../native/site'
 import type { FileWrap } from './crypto'
+import { ownsDeviceKey } from './trust'
 
 export type Saved = { stamp: string; packet: ArrayBuffer; keys: string | null; wrap?: FileWrap; owner?: Uint8Array }
 
 let store: ReturnType<typeof createStore> | undefined
 const open = () => (store ??= createStore('photos-previews', 'packets'))
+let files: ReturnType<typeof createStore> | undefined
+const originals = () => (files ??= createStore('photos-originals', 'files'))
 const id = (name: string, album?: string) => [siteOrigin(), getSessionUser(), album ?? '', name].join('|')
 
 export async function savedPacket(name: string, stamp: string, album?: string) {
@@ -34,10 +37,54 @@ export function savePacket(name: string, saved: Saved, album?: string) {
 }
 
 export async function forgetPackets() {
+  await Promise.allSettled([open, originals].map(async (saved) => clear(saved())))
+}
+
+const SIZES = '~sizes'
+const KEEP_BYTES = 200 * 1024 * 1024
+const FILE_BYTES = 20 * 1024 * 1024
+type Sizes = Map<string, number>
+
+export async function keptOriginal(name: string, stamp: string) {
   try {
-    await clear(open())
+    const key = id(name)
+    const kept = await get<{ stamp: string; file: Blob }>(key, originals())
+    if (kept?.stamp !== stamp) return
+    void update<Sizes>(SIZES, (sizes = new Map()) => {
+      if (sizes.delete(key)) sizes.set(key, kept.file.size)
+      return sizes
+    }, originals()).catch(() => {})
+    return kept.file
   } catch {
-    return
+    return undefined
+  }
+}
+
+export async function keepOriginal(name: string, stamp: string, file: Blob) {
+  if (file.size > FILE_BYTES) return
+  try {
+    if (!ownsDeviceKey(siteOrigin())) return
+    const key = id(name)
+    await originals()('readwrite', (saved) => {
+      const request: IDBRequest<Sizes | undefined> = saved.get(SIZES)
+      request.onsuccess = () => {
+        const sizes = request.result ?? new Map()
+        sizes.delete(key)
+        sizes.set(key, file.size)
+        let total = [...sizes.values()].reduce((sum, size) => sum + size, 0)
+        for (const [oldest, size] of sizes) {
+          if (total <= KEEP_BYTES) break
+          saved.delete(oldest)
+          sizes.delete(oldest)
+          total -= size
+        }
+        saved.put({ stamp, file }, key)
+        saved.put(sizes, SIZES)
+      }
+      return promisifyRequest(saved.transaction)
+    })
+  } catch (error) {
+    if ((error as Error)?.name === 'QuotaExceededError') await clear(originals()).catch(() => {})
   }
 }
 
