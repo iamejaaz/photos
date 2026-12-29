@@ -201,7 +201,7 @@
                     {{ __('Preview only. The owner turned off downloads.') }}
                   </span>
                   <img
-                    v-if="!loaded || broken || (photo.encrypted && photo.download === 0)"
+                    v-if="!painted || broken || (photo.encrypted && photo.download === 0)"
                     :src="
                       lightbox.placeholder?.name === photo.name
                         ? lightbox.placeholder.src
@@ -218,6 +218,7 @@
                     :alt="photo.file_name"
                     decoding="sync"
                     class="relative size-full object-contain"
+                    @load="painted = true"
                   />
                   <img
                     v-if="sharp"
@@ -692,6 +693,7 @@ function edit() {
   else editing.value = true
 }
 const loaded = ref(false)
+const painted = ref(false)
 const broken = ref(false)
 const sharp = ref(false)
 const editing = ref(false)
@@ -953,6 +955,7 @@ watch(
   async ([name], previous) => {
     if (name !== previous?.[0]) {
       loaded.value = Boolean(photo.value && readySource(photo.value))
+      painted.value = false
       videoReady.value = false
       broken.value = false
       sharp.value = false
