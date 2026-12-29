@@ -48,13 +48,13 @@ type Sizes = Map<string, number>
 export async function keptOriginal(name: string, stamp: string) {
   try {
     const key = id(name)
-    const kept = await get<{ stamp: string; file: Blob }>(key, originals())
+    const kept = await get<{ stamp: string; file: ArrayBuffer }>(key, originals())
     if (kept?.stamp !== stamp) return
     void update<Sizes>(SIZES, (sizes = new Map()) => {
-      if (sizes.delete(key)) sizes.set(key, kept.file.size)
+      if (sizes.delete(key)) sizes.set(key, kept.file.byteLength)
       return sizes
     }, originals()).catch(() => {})
-    return kept.file
+    return new Blob([kept.file])
   } catch {
     return undefined
   }
@@ -63,8 +63,9 @@ export async function keptOriginal(name: string, stamp: string) {
 export async function keepOriginal(name: string, stamp: string, file: Blob) {
   if (file.size > FILE_BYTES) return
   try {
-    if (!ownsDeviceKey(siteOrigin())) return
     const key = id(name)
+    const data = await file.arrayBuffer()
+    if (!ownsDeviceKey(siteOrigin())) return
     await originals()('readwrite', (saved) => {
       const request: IDBRequest<Sizes | undefined> = saved.get(SIZES)
       request.onsuccess = () => {
@@ -78,7 +79,7 @@ export async function keepOriginal(name: string, stamp: string, file: Blob) {
           sizes.delete(oldest)
           total -= size
         }
-        saved.put({ stamp, file }, key)
+        saved.put({ stamp, file: data }, key)
         saved.put(sizes, SIZES)
       }
       return promisifyRequest(saved.transaction)
