@@ -176,23 +176,24 @@
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
-                  v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
+                  v-if="isVideo(photo) && (!photo.encrypted || (loaded && !broken && photo.download !== 0))"
                   :key="photo.name"
                   :src="photo.encrypted ? videoSource : streamUrl(photo.name, photo.album)"
                   :poster="videoStill(photo)"
                   ref="videoEl"
                   class="max-h-full max-w-full bg-contain bg-center bg-no-repeat"
                   :style="[fitStyle(photo), !videoMoving && { backgroundImage: `url('${videoStill(photo)}')` }]"
-                  controls
+                  :controls="!photo.encrypted || videoReady"
                   playsinline
                   @loadedmetadata="checkVideo(photo, $event.target as HTMLVideoElement).catch(() => {})"
+                  @loadeddata="videoReady = true"
                   @error="recoverVideo(photo, $event.target as HTMLVideoElement)"
                   @timeupdate="videoMoving ||= ($event.target as HTMLVideoElement).currentTime > 0"
-                  @pause="chrome = true"
+                  @pause="chrome = videoReady = true"
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
-                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ isVideo(photo) ? __('Could not play this video') : loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
                   <span
                     v-if="photo.encrypted && photo.download === 0 && !broken"
                     class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"
@@ -246,6 +247,17 @@
                     {{ __('Live') }}
                   </button>
                 </div>
+                <Transition
+                  v-if="isVideo(photo) && photo.encrypted && photo.download !== 0 && !broken && !videoReady"
+                  :key="`${photo.name}-loading`"
+                  appear
+                  enter-active-class="transition-opacity delay-500 duration-200"
+                  enter-from-class="opacity-0"
+                >
+                  <div class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+                    <LoadingIndicator class="size-8 text-white" />
+                  </div>
+                </Transition>
               </StyleLayer>
             </div>
           </StyleLayer>
@@ -766,18 +778,32 @@ async function fixFace(request: Promise<unknown>) {
 const videoEl = ref<HTMLVideoElement>()
 const videoSource = ref<string>()
 const videoMoving = ref(false)
+const videoReady = ref(false)
 const videoStill = (photo: Photo) =>
   photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)
 
 async function recoverVideo(current: Photo, video: HTMLVideoElement) {
-  if (!current.encrypted || !streamFailed(current.name, video.src, current.album)) return
+  if (!current.encrypted) return
   const { currentTime, paused } = video
-  const url = await prepareVideo(current.name, current.album).catch(() => undefined)
-  if (!url || photo.value?.name !== current.name) return
+  videoReady.value = false
+  const url = streamFailed(current.name, video.src, current.album)
+    ? await prepareVideo(current.name, current.album).catch(() => undefined)
+    : undefined
+  if (photo.value?.name !== current.name) return
+  if (!url) return void (broken.value = true)
   videoSource.value = url
   await nextTick()
   video.currentTime = currentTime
-  if (!paused) video.play().catch(() => {})
+  if (paused) videoReady.value = true
+  else startVideo(video)
+}
+
+function startVideo(video: HTMLVideoElement) {
+  video.play().catch((error) => {
+    if (error.name !== 'NotAllowedError') return
+    video.muted = true
+    video.play().catch(() => (videoReady.value = true))
+  })
 }
 
 async function setLandscape(landscape: boolean) {
@@ -802,12 +828,9 @@ let playOnOpen: string | undefined
 watch(() => sharePhotos.open, (open) => open && videoEl.value?.pause())
 watch(videoEl, (video) => {
   videoMoving.value = false
-  if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return
-  video?.play().catch((error) => {
-    if (error.name !== 'NotAllowedError') return
-    video.muted = true
-    video.play().catch(() => {})
-  })
+  if (!video) return
+  if (!lightbox.slideshow && photo.value?.name !== playOnOpen) videoReady.value = true
+  else startVideo(video)
 })
 
 function seek(timestamp: number | null) {
@@ -929,6 +952,7 @@ watch(
   async ([name], previous) => {
     if (name !== previous?.[0]) {
       loaded.value = Boolean(photo.value && readySource(photo.value))
+      videoReady.value = false
       broken.value = false
       sharp.value = false
       details.value = null
