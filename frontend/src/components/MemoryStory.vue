@@ -15,6 +15,13 @@
           class="absolute inset-0"
           :class="{ invisible: slide.name !== photo.name }"
         >
+          <img
+            v-if="unsureStill(slide) && !loaded.has(slide.name)"
+            :src="thumbnailUrl(slide.name, undefined, true)"
+            class="absolute inset-0 size-full object-cover blur-2xl"
+            draggable="false"
+            alt=""
+          />
           <video
             v-if="isVideo(slide)"
             :ref="(el) => setVideo(slide.name, el as HTMLVideoElement | null)"
@@ -26,7 +33,7 @@
             playsinline
             @loadedmetadata="checkVideo(slide, $event.target as HTMLVideoElement).catch(() => {})"
             @canplay="ready(slide.name)"
-            @error="ready(slide.name)"
+            @error="fail(slide.name)"
             @waiting="slide.name === photo.name && (buffering = true)"
             @playing="buffering = false"
             @ended="slide.name === photo.name && next()"
@@ -46,12 +53,19 @@
               draggable="false"
               alt=""
               @load="ready(slide.name)"
-              @error="ready(slide.name)"
+              @error="fail(slide.name)"
             />
           </template>
         </div>
+        <p
+          v-if="failed.has(photo.name)"
+          role="alert"
+          class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/70 px-3 py-1 text-sm"
+        >
+          {{ isVideo(photo) ? __('Could not play this video') : __('Could not open this photo') }}
+        </p>
         <LoadingIndicator
-          v-if="buffering || !loaded.has(photo.name)"
+          v-else-if="buffering || !loaded.has(photo.name)"
           class="story-late pointer-events-none absolute left-1/2 top-1/2 size-8 -translate-x-1/2 -translate-y-1/2 text-white"
         />
       </div>
@@ -158,7 +172,7 @@ import LucideVolumeX from '~icons/lucide/volume-x'
 import LucideX from '~icons/lucide/x'
 
 import { contentUrl, streamUrl, thumbnailUrl } from '../resources/media'
-import { checkVideo, posterUrl, prepareOriginal } from '../vault/media'
+import { checkVideo, posterUrl, prepareOriginal, unsureStill } from '../vault/media'
 import { isVideo, markMemoriesSeen } from '../resources/photos'
 import { useBackClose } from '../composables/useBackClose'
 import { memoriesVersion, memoryStory as story } from '../data/viewer'
@@ -234,6 +248,7 @@ watch(
 
 const held = ref(false)
 const loaded = reactive(new Set<string>())
+const failed = reactive(new Set<string>())
 const videos = new Map<string, HTMLVideoElement>()
 const AHEAD = 2
 
@@ -251,6 +266,11 @@ const slides = computed(() => {
 function ready(name: string) {
   loaded.add(name)
   if (story.open && !paused.value && name === photo.value?.name) videos.get(name)?.play().catch(() => {})
+}
+
+function fail(name: string) {
+  failed.add(name)
+  ready(name)
 }
 
 function setVideo(name: string, el: HTMLVideoElement | null) {
@@ -288,8 +308,9 @@ watch(
       if (slide !== current && (slide.file_size > PRELOAD_LIMIT || dataSaver())) continue
       try {
         opened[slide.name] = await prepareOriginal(slide.name)
+        failed.delete(slide.name)
       } catch {
-        ready(slide.name)
+        fail(slide.name)
       }
       if (photo.value !== current) return
     }
@@ -432,8 +453,9 @@ function tick(time: number) {
   const elapsed = last ? time - last : 0
   last = time
   const video = photo.value && videos.get(photo.value.name)
-  if (video?.duration) progress.value = video.currentTime / video.duration
-  else if (!paused.value && photo.value && !isVideo(photo.value) && loaded.has(photo.value.name)) {
+  const broken = photo.value && failed.has(photo.value.name)
+  if (video?.duration && !broken) progress.value = video.currentTime / video.duration
+  else if (!paused.value && photo.value && (broken || !isVideo(photo.value)) && loaded.has(photo.value.name)) {
     progress.value = Math.min(1, progress.value + elapsed / PHOTO_MS)
     if (progress.value >= 1) next()
   }

@@ -296,10 +296,11 @@ async function turnStill(row: Photo, entry: Entry, turn: number) {
 
 const wide = (width?: number | null, height?: number | null) => (width ?? 0) > (height ?? 0)
 
+export const unsureStill = (photo: Photo) =>
+  Boolean(photo.encrypted && photo.mime_type?.startsWith('video/') && photo.turn === undefined && wide(photo.width, photo.height))
+
 export const posterUrl = (photo: Photo) =>
-  photo.encrypted && photo.turn === undefined && wide(photo.width, photo.height)
-    ? undefined
-    : localSource(photo.name, true, photo.album)
+  unsureStill(photo) ? undefined : localSource(photo.name, true, photo.album)
 
 export async function checkVideo(photo: Photo, { videoWidth, videoHeight }: HTMLVideoElement) {
   if (!videoWidth || photo.turn !== undefined || !wide(photo.width, photo.height)) return
