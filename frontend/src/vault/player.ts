@@ -26,10 +26,10 @@ export async function canStream() {
   return ready
 }
 
-const device = async () => (await (await import('../native/media')).media()).plugin
+const device = async () => (await import('../native/media')).media()
 
 async function openOnDevice(path: string, mime: string, { key, header, macs, start, size, chunk }: Source) {
-  const plugin = await device()
+  const { plugin } = await device()
   const opening = plugin.openVideo({ path, mime, key: base64(key), header: base64(header), macs: base64(macs), start, size, chunk })
   key.fill(0)
   const { id, url } = await opening
@@ -48,7 +48,7 @@ async function openOnDevice(path: string, mime: string, { key, header, macs, sta
 }
 
 export function closeStreams() {
-  if (native) return void device().then((plugin) => plugin.closeVideos()).catch(() => {})
+  if (native) return void device().then(({ plugin }) => plugin.closeVideos()).catch(() => {})
   worker?.terminate()
   worker = undefined
   videos.forEach(({ wake }) => wake())
