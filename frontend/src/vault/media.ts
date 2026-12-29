@@ -1,13 +1,14 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, decryptBlob, decryptLive, decryptPreview, open, seal, sodium, type Preview } from './crypto'
+import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, open, seal, sodium, streamKey, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
 import { savePacket, savedPacket, savedPackets } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { turnImage, videoTurn } from './turn'
+import { canStream, closeStreams, isStream, openStream } from './player'
 
 let confirmed = false
 
@@ -23,6 +24,10 @@ type Entry = {
   details?: Awaited<ReturnType<typeof ownerDetails>>
   digest?: string
   packetSize?: number
+  id?: string
+  stream?: Awaited<ReturnType<typeof openStream>>
+  opening?: Promise<string>
+  whole?: boolean
   url?: string
   motion?: string
   embedded?: Blob
@@ -55,10 +60,18 @@ let controller = new AbortController()
 function release(entry: Entry) {
   if (entry.url) URL.revokeObjectURL(entry.url)
   if (entry.motion) URL.revokeObjectURL(entry.motion)
+  entry.stream?.close()
+  entry.stream = undefined
   entry.motion = undefined
   entry.embedded = undefined
   entry.url = undefined
   originals.delete(entry)
+}
+
+function keep(entry: Entry) {
+  originals.delete(entry)
+  while (originals.size >= 3) release(originals.values().next().value!)
+  originals.add(entry)
 }
 
 function dispose(entry: Entry) {
@@ -72,6 +85,7 @@ watch(
     controller.abort()
     controller = new AbortController()
     personal.forEach(dispose)
+    closeStreams()
     personal.clear()
     useAlbumKey()
     pending.clear()
@@ -85,17 +99,20 @@ export function localSource(name: string, thumb = false, album?: string) {
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
   if (thumb && entry.thumb) return entry.thumb
-  return entry.url || 'data:,'
+  return entry.stream?.url || entry.url || 'data:,'
 }
 
 export const isEncrypted = (name: string) => personal.has(name) || shared.has(name)
 export const previewOf = (name: string) => (personal.get(name) ?? shared.get(name))?.meta
 
-export async function readEncrypted(kind: 'preview' | 'original' | 'live', name: string, signal?: AbortSignal, album?: string, priority?: RequestPriority) {
-  const path = album
+type Kind = 'preview' | 'original' | 'live'
+const mediaPath = (kind: Kind, name: string, album?: string) =>
+  (album
     ? '/api/method/photos.api.album_keys.content?kind=' + kind + '&album=' + encodeURIComponent(album) + '&node='
-    : '/api/method/photos.api.vault.' + kind + '?node='
-  const response = await privateFetch(path + encodeURIComponent(name), { signal, priority })
+    : '/api/method/photos.api.vault.' + kind + '?node=') + encodeURIComponent(name)
+
+export async function readEncrypted(kind: Kind, name: string, signal?: AbortSignal, album?: string, priority?: RequestPriority) {
+  const response = await privateFetch(mediaPath(kind, name, album), { signal, priority })
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream')
     throw Object.assign(new Error(__('Could not load encrypted media.')), { status: response.status })
   return response
@@ -210,6 +227,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
               packet: base64(new Uint8Array(packet.slice(64, 136))),
               context: 'key:' + target.title.slice(0, 64),
             }
+            target.id = new TextDecoder().decode(packet.slice(0, 64))
             target.digest = await fingerprint(packet)
             target.packetSize = packet.byteLength
             const { thumb, ...rest } = meta
@@ -325,8 +343,8 @@ export async function checkVideo(photo: Photo, { videoWidth, videoHeight }: HTML
   const turned = !wide(videoWidth, videoHeight)
   if (!photo.encrypted) return void (turned && Object.assign(photo, { width: videoWidth, height: videoHeight }))
   const entry = (photo.album ? shared : personal).get(photo.name)
-  if (!entry?.url) return
-  const turn = turned ? await videoTurn(await (await fetch(entry.url)).blob()) : 0
+  if (!entry?.stream && !entry?.url) return
+  const turn = turned ? await videoTurn(entry.stream ?? (await (await fetch(entry.url!)).blob())) : 0
   if (turn === undefined) return
   await turnStill(photo, entry, turn)
   if (photo.own !== 0 && 'edits' in photo) await saveEdits(photo.name, { still: { title: entry.title, turn } })
@@ -351,13 +369,68 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
     if ((await fingerprint(header)) !== entry.digest) throw new Error(__('Preview changed'))
     const plain = await decryptBlob(key, entry.title, file, entry.wrap)
     if (mediaKey(album) !== key || entries.get(name) !== entry) throw new Error(__('Photos locked'))
-    while (originals.size >= 3) release(originals.values().next().value!)
-    originals.add(entry)
+    keep(entry)
     if (entry.meta?.motionOffset) entry.embedded = plain.slice(entry.meta.motionOffset, undefined, 'video/mp4')
     return (entry.url = URL.createObjectURL(plain))
   })().finally(() => pending.delete(entry))
   pending.set(entry, job)
   return job
+}
+
+async function startStream(name: string, entry: Entry, album?: string) {
+  const key = mediaKey(album)
+  const { size, mime, versionKey } = entry.meta!
+  const { header, macs } = await privateCall<{ header: string; macs: string }>(
+    album ? 'photos.api.album_keys.chunks' : 'photos.api.vault.chunks',
+    { node: name, album }
+  )
+  const source = {
+    header: decode(header, 24),
+    macs: decode(macs, 8 * Math.ceil(size / chunkBytes)),
+    start: 8 + entry.packetSize! + 24,
+    size,
+    chunk: chunkBytes,
+  }
+  const secret = await streamKey(key, entry.id!, entry.still!, versionKey)
+  const stream = await openStream(mediaPath('original', name, album), mime, { ...source, key: secret })
+  try {
+    if (mediaKey(album) !== key || (album ? shared : personal).get(name) !== entry) throw new Error(__('Photos locked'))
+  } catch (error) {
+    stream.close()
+    throw error
+  }
+  keep(entry)
+  entry.stream = stream
+  return stream.url
+}
+
+export async function prepareVideo(name: string, album?: string, preload = 0): Promise<string> {
+  const entry = (album ? shared : personal).get(name)
+  if (entry?.stream) {
+    if (!preload) entry.stream.wake()
+    keep(entry)
+    return entry.stream.url
+  }
+  if (!entry?.meta || !entry.packetSize || entry.url || entry.whole || !(await canStream())) return prepareOriginal(name, album)
+  entry.opening ??= startStream(name, entry, album).finally(() => (entry.opening = undefined))
+  try {
+    const url = await entry.opening
+    if (!preload) entry.stream?.wake()
+    return url
+  } catch (error) {
+    if (preload && entry.meta.size > preload) throw error
+    return prepareOriginal(name, album)
+  }
+}
+
+export function streamFailed(name: string, src: string, album?: string) {
+  const entry = (album ? shared : personal).get(name)
+  if (entry?.stream?.url === src) {
+    entry.whole = true
+    entry.stream.close()
+    entry.stream = undefined
+  }
+  return isStream(src)
 }
 
 async function findMotion(url: string) {

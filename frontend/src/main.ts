@@ -13,7 +13,7 @@ async function start() {
     return
   } else if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker
-      .register('/api/method/photos.api.pwa.service_worker', { scope: '/photos/' })
+      .register('/api/method/photos.api.pwa.service_worker', { scope: '/photos' })
       .catch(() => {})
   }
   await import('./app')

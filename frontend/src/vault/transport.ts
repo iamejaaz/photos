@@ -10,7 +10,7 @@ export function secureOrigin(origin: string) {
   )
 }
 
-const privateOptions = { redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' } as const
+export const privateOptions = { redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' } as const
 
 export function privateFetch(path: string, init: RequestInit = {}) {
   const origin = siteOrigin()
