@@ -110,6 +110,7 @@ import { getStorage } from '../resources/account'
 import { onUploaded, pickAndUpload, upload } from '../data/uploads'
 import { openSettings } from '../data/dialogs'
 import { subscribe } from '../realtime'
+import { offline } from '../native/offline'
 import { isUnread } from '../utils'
 import { type BackupStatus, startBackup, useBackupStatus, backupLabel, leftToBackUp } from '../native/backup'
 
@@ -160,6 +161,8 @@ const catchUp = useThrottleFn(() => document.visibilityState === 'visible' && !u
 const catchUpHead = useThrottleFn(() => document.visibilityState === 'visible' && !upload.active && handle.refresh(true), 30_000, true)
 onBeforeUnmount(subscribe('photos-added', catchUpHead))
 useEventListener(document, 'visibilitychange', catchUp)
+useEventListener(window, 'online', catchUp)
+watch(offline, (now) => now || catchUp())
 const RECHECK_MS = 3000
 const MAX_RECHECKS = 20
 const unread = computed(() => handle.feed.rows.filter(isUnread).length)

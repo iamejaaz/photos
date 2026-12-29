@@ -95,7 +95,7 @@ import { openSettings } from '../data/dialogs'
 import { offline } from '../native/offline'
 import { siteOrigin } from '../native/site'
 import { getSessionUser } from '@/boot/session'
-import { asked, activate, currentKey, lock, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked } from './session'
+import { asked, activate, confirmLater, currentKey, lock, vaultStatus, closeVault, finishUnlock, provisionBackup, settling, unlocked, unreachable } from './session'
 import { createPasskey, supportsPasskeys, unlockPasskey, usedPasskey } from './passkey'
 import { enroll } from './setup'
 import { privateCall } from './transport'
@@ -189,6 +189,10 @@ async function load() {
         account.value = status
         scope = early
         return await ready(currentKey())
+      }
+      if (!disposed && unlocked.value && answer.status === 'rejected' && unreachable(answer.reason)) {
+        confirmLater(early)
+        return finishUnlock()
       }
       lock()
     }
