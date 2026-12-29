@@ -158,12 +158,13 @@ const monthLabel = (mark: Mark) =>
     .format('MMM YYYY')
 
 const HIDE_MS = 1500
-const JUMP_MS = 250
+const REST_MS = 300
 const touchTrack = ref<HTMLElement>()
 const visible = ref(false)
 const dragging = ref(false)
 let hideTimer: ReturnType<typeof setTimeout> | undefined
-let lastJump = 0
+let restTimer: ReturnType<typeof setTimeout> | undefined
+let resting = ''
 let jumped = ''
 
 function onScroll() {
@@ -176,6 +177,7 @@ document.addEventListener('scroll', onScroll, { capture: true, passive: true })
 onBeforeUnmount(() => {
   document.removeEventListener('scroll', onScroll, { capture: true })
   clearTimeout(hideTimer)
+  clearTimeout(restTimer)
 })
 
 function markAt(clientY: number) {
@@ -190,23 +192,28 @@ function startDrag(event: PointerEvent) {
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   dragging.value = true
   clearTimeout(hideTimer)
-  jumped = ''
+  jumped = resting = ''
   dragTo(event)
 }
 
 function dragTo(event: PointerEvent) {
   if (!dragging.value) return
   hover.value = markAt(event.clientY)
-  const target = hover.value && key(hover.value.year, hover.value.month)
-  if (target && target !== jumped && performance.now() - lastJump > JUMP_MS) {
-    lastJump = performance.now()
+  const mark = hover.value
+  const target = mark ? key(mark.year, mark.month) : ''
+  if (target === resting) return
+  resting = target
+  clearTimeout(restTimer)
+  restTimer = setTimeout(() => {
+    if (target === jumped) return
     jumped = target
-    jumpTo(hover.value)
-  }
+    jumpTo(mark)
+  }, REST_MS)
 }
 
 function endDrag() {
   if (!dragging.value) return
+  clearTimeout(restTimer)
   if (hover.value && key(hover.value.year, hover.value.month) !== jumped) jumpTo(hover.value)
   dragging.value = false
   hover.value = null
