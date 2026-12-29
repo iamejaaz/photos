@@ -38,24 +38,28 @@
             @playing="buffering = false"
             @ended="slide.name === photo.name && next()"
           />
-          <template v-else>
+          <div
+            v-else
+            class="size-full"
+            :class="{ 'story-image': slide.name === photo.name }"
+            :style="{ animationDuration: `${PHOTO_MS}ms`, animationPlayState: paused || !shown(slide.name) ? 'paused' : 'running' }"
+          >
             <img
               :src="thumbnailUrl(slide.name, undefined, true)"
               class="absolute inset-0 size-full object-contain"
               draggable="false"
               alt=""
+              @load="previewed.add(slide.name)"
             />
             <img
               :src="slide.encrypted ? opened[slide.name] : contentUrl(slide.name)"
               class="relative size-full object-contain"
-              :class="{ 'story-image': slide.name === photo.name }"
-              :style="{ animationDuration: `${PHOTO_MS}ms`, animationPlayState: paused || !loaded.has(slide.name) ? 'paused' : 'running' }"
               draggable="false"
               alt=""
               @load="ready(slide.name)"
               @error="fail(slide.name)"
             />
-          </template>
+          </div>
         </div>
         <p
           v-if="failed.has(photo.name)"
@@ -250,6 +254,8 @@ watch(
 const held = ref(false)
 const loaded = reactive(new Set<string>())
 const failed = reactive(new Set<string>())
+const previewed = reactive(new Set<string>())
+const shown = (name: string) => loaded.has(name) || previewed.has(name)
 const videos = new Map<string, HTMLVideoElement>()
 const AHEAD = 2
 
@@ -343,6 +349,7 @@ watch(
   (open) => {
     if (open) return
     loaded.clear()
+    previewed.clear()
     for (const name of Object.keys(opened)) delete opened[name]
   },
 )
@@ -476,7 +483,7 @@ function tick(time: number) {
   const video = photo.value && videos.get(photo.value.name)
   const broken = photo.value && failed.has(photo.value.name)
   if (video?.duration && !broken) progress.value = video.currentTime / video.duration
-  else if (!paused.value && photo.value && (broken || !isVideo(photo.value)) && loaded.has(photo.value.name)) {
+  else if (!paused.value && photo.value && (broken || !isVideo(photo.value)) && shown(photo.value.name)) {
     progress.value = Math.min(1, progress.value + elapsed / PHOTO_MS)
     if (progress.value >= 1) next()
   }
