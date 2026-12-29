@@ -15,7 +15,14 @@ import { animatePageChanges } from './pageTransitions'
 retryFailedImages()
 watchProblems()
 watchKeyboard()
-if (getSessionUser()) userResource.fetch()
+if (getSessionUser()) {
+  userResource.fetch()
+  if (!/^#key=/.test(window.location.hash)) {
+    void import('./vault/VaultDialog.vue')
+    void import('./pages/Timeline.vue')
+    void import('libsodium-wrappers-sumo')
+  }
+}
 watch(offline, (now) => !now && getSessionUser() && userResource.fetch().catch(() => {}))
 
 const app = createApp(App)
