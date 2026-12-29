@@ -18,6 +18,7 @@ final class BackupScheduler {
     static final String NOW = "photos-backup-now";
     static final String WATCH = "photos-backup-watch";
     static final String SOON = "photos-backup-soon";
+    static final String ASKED = "photos-backup-asked";
     private static final long RETRY_SECONDS = 30;
 
     static void schedule(Context context, BackupStore store) {
@@ -30,19 +31,21 @@ final class BackupScheduler {
             return;
         }
         PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(BackupWorker.class, 15, TimeUnit.MINUTES)
-            .setConstraints(network(store))
+            .setConstraints(charged(store))
             .build();
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic);
         watch(context, store, ExistingWorkPolicy.REPLACE);
         runNow(context, store, false);
     }
 
-    static void runNow(Context context, BackupStore store, boolean anyNetwork) {
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
+    static void runNow(Context context, BackupStore store, boolean anyNetwork) { runNow(context, store, anyNetwork, false); }
+
+    static void runNow(Context context, BackupStore store, boolean anyNetwork, boolean asked) {
+        OneTimeWorkRequest.Builder request = new OneTimeWorkRequest.Builder(BackupWorker.class)
             .setConstraints(anyNetwork ? new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build() : network(store))
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .build();
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, anyNetwork ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.APPEND_OR_REPLACE, request);
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
+        if (asked) request.addTag(ASKED);
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, anyNetwork ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.APPEND_OR_REPLACE, request.build());
     }
 
     static void cancelNow(Context context) {
@@ -51,7 +54,7 @@ final class BackupScheduler {
 
     static void runSoon(Context context, BackupStore store) {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
-            .setConstraints(network(store))
+            .setConstraints(charged(store))
             .setInitialDelay(RETRY_SECONDS, TimeUnit.SECONDS)
             .build();
         WorkManager.getInstance(context).enqueueUniqueWork(SOON, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
@@ -67,8 +70,7 @@ final class BackupScheduler {
 
     private static void watch(Context context, BackupStore store, ExistingWorkPolicy policy) {
         if (!store.signedIn() || !store.enabled()) return;
-        Constraints.Builder constraints = new Constraints.Builder()
-            .setRequiredNetworkType(store.wifiOnly() ? NetworkType.UNMETERED : NetworkType.CONNECTED)
+        Constraints.Builder constraints = new Constraints.Builder(charged(store))
             .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
             .setTriggerContentUpdateDelay(10, TimeUnit.SECONDS)
             .setTriggerContentMaxDelay(2, TimeUnit.MINUTES);
@@ -76,6 +78,10 @@ final class BackupScheduler {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackupWorker.class)
             .addTag(WATCH).setConstraints(constraints.build()).build();
         WorkManager.getInstance(context).enqueueUniqueWork(WATCH, policy, request);
+    }
+
+    private static Constraints charged(BackupStore store) {
+        return new Constraints.Builder(network(store)).setRequiresBatteryNotLow(true).build();
     }
 
     private static Constraints network(BackupStore store) {

@@ -16,6 +16,7 @@ SWIFT
 {
     echo 'import AVFoundation
 import Sodium
+import CoreLocation
 import ImageIO'
     sed -e 's/private let session: URLSession/private let session: FixtureSession/' \
         -e 's/^        session = PhotosTransport.makeSession(wifiOnly: wifiOnly)/        session = store.fixture/' "$src/BackupClient.swift"

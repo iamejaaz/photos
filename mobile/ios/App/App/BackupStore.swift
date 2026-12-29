@@ -184,10 +184,28 @@ final class BackupStore {
     func markDone(_ key: String, hash: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        var done = loadDone()
-        done[key] = hash ?? done[key] ?? ""
-        doneHashes = done
-        try? JSONEncoder().encode(done).write(to: doneFile, options: .atomic)
+        let value = hash ?? loadDone()[key] ?? ""
+        doneHashes?[key] = value
+        guard let entry = try? JSONEncoder().encode([key, value]) else { return }
+        let line = Data("\n".utf8) + entry
+        if !FileManager.default.fileExists(atPath: doneLog.path) { try? Data().write(to: doneLog) }
+        guard let log = try? FileHandle(forWritingTo: doneLog) else { return }
+        defer { try? log.close() }
+        _ = try? log.seekToEnd()
+        try? log.write(contentsOf: line)
+    }
+
+    func saveDone() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let done = doneHashes, FileManager.default.fileExists(atPath: doneLog.path) else { return }
+        _ = writeDone(done)
+    }
+
+    private func writeDone(_ done: [String: String]) -> Bool {
+        do { try JSONEncoder().encode(done).write(to: doneFile, options: .atomic) } catch { return false }
+        try? FileManager.default.removeItem(at: doneLog)
+        return true
     }
 
     private func resetDoneCache() {
@@ -207,17 +225,27 @@ final class BackupStore {
         return folder.appendingPathComponent("backup-done-\(account).json")
     }
 
+    private var doneLog: URL { doneFile.appendingPathExtension("log") }
+
     private func loadDone() -> [String: String] {
         if let done = doneHashes { return done }
-        var done = (try? Data(contentsOf: doneFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
-        if done == nil {
-            let legacy = folder.appendingPathComponent("backup-done.json")
+        let data = try? Data(contentsOf: doneFile)
+        if data == nil && FileManager.default.fileExists(atPath: doneFile.path) { return [:] }
+        let saved = data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+        var done = saved ?? [:]
+        let legacy = folder.appendingPathComponent("backup-done.json")
+        if saved == nil {
             let keys = (try? Data(contentsOf: legacy)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-            done = Dictionary(keys.map { ($0, "") }, uniquingKeysWith: { first, _ in first })
-            try? FileManager.default.removeItem(at: legacy)
+            for key in keys { done[key] = "" }
+        }
+        let log = (try? Data(contentsOf: doneLog)) ?? Data()
+        for line in log.split(separator: 10) {
+            if let entry = try? JSONDecoder().decode([String].self, from: line), entry.count == 2 { done[entry[0]] = entry[1] }
         }
         doneHashes = done
-        return done ?? [:]
+        let changed = !log.isEmpty || (saved == nil && !done.isEmpty)
+        if !changed || writeDone(done), saved == nil { try? FileManager.default.removeItem(at: legacy) }
+        return done
     }
 
     private func keychain(_ name: String) -> String? {
@@ -238,11 +266,16 @@ final class BackupStore {
             kSecAttrService as String: "io.frappe.photos.backup",
             kSecAttrAccount as String: name,
         ]
+        guard let value = value, !value.isEmpty else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let item: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        guard SecItemUpdate(query as CFDictionary, item as CFDictionary) != errSecSuccess else { return }
         SecItemDelete(query as CFDictionary)
-        guard let value = value, !value.isEmpty else { return }
-        var item = query
-        item[kSecValueData as String] = Data(value.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        SecItemAdd(query.merging(item) { $1 } as CFDictionary, nil)
     }
 }

@@ -92,6 +92,9 @@ final class BackupClient {
 
     let vault: SymmetricKey?
     private let generation: UUID
+    private let refreshLock = NSLock()
+    private var refreshing: Task<Void, Error>?
+    private var proofsMissing = false
 
     var active: Bool { !Task.isCancelled && currentAccount }
 
@@ -153,6 +156,19 @@ final class BackupClient {
         return Set(missing)
     }
 
+    func proven(_ sizes: [String: Int]) async throws -> Set<String> {
+        guard let key = vault, !sizes.isEmpty, !proofsMissing else { return [] }
+        let body = try JSONSerialization.data(withJSONObject: ["names": Array(sizes.keys)])
+        do {
+            let data = try await retrying { _ in try await answer("/api/method/photos.api.vault.proofs", body: body, contentType: "application/json") }
+            return VaultPhoto.proven(data, sizes: sizes, key: key)
+        } catch {
+            guard active else { throw error }
+            proofsMissing = !Self.retryable(error)
+            return []
+        }
+    }
+
     func stored(_ title: String) async throws -> (node: String, paired: Bool, pairs: Bool)? {
         let result = try await call("/api/method/photos.api.vault.library", json: ["title": title])
         guard let rows = result["message"] as? [[String: Any]], rows.count < 2 else { throw BackupError.rejected("Cannot identify a unique backup") }
@@ -175,7 +191,7 @@ final class BackupClient {
             guard active else { throw BackupError.signedOut }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401 && attempt == 0 {
-                try await refresh()
+                try await refresh(token)
                 continue
             }
             if status == 403 { throw BackupError.hidden }
@@ -190,11 +206,16 @@ final class BackupClient {
         try await call("/api/method/photos.api.vault.pair", json: ["still": still, "clip": clip, "packet": packet])["message"] as? Bool ?? false
     }
 
-    func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws {
+    func index(_ node: String, details: VaultPhoto.Details) async {
+        guard let key = vault, let packet = try? VaultPhoto.index(details, node: node, key: key) else { return }
+        _ = try? await call("/api/method/photos.api.vault.set_index", json: ["node": node, "packet": packet])
+    }
+
+    @discardableResult
+    func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws -> String {
         if let upload {
             do {
-                try await sendMedia(folder: folder, name: name, taken: taken, file: upload)
-                return
+                return try await sendMedia(folder: folder, name: name, taken: taken, file: upload)
             } catch BackupError.conflict {
                 try Task.checkCancellation()
             }
@@ -219,7 +240,7 @@ final class BackupClient {
             guard active else { throw BackupError.signedOut }
             guard let http = response as? HTTPURLResponse, http.url == url else { throw BackupError.failed("Unexpected backup response") }
             if http.statusCode == 401 && attempt == 0 {
-                try await refresh()
+                try await refresh(token)
                 continue
             }
             if http.statusCode == 403 {
@@ -233,11 +254,12 @@ final class BackupClient {
                 guard active else { throw BackupError.signedOut }
                 throw BackupError.rejected("Existing backup could not be verified")
             }
-            return
+            return node
         }
+        throw BackupError.signedOut
     }
 
-    private func sendMedia(folder: String, name: String, taken: Date, file: URL) async throws {
+    private func sendMedia(folder: String, name: String, taken: Date, file: URL) async throws -> String {
         let mime = "application/octet-stream"
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
         let session = try Self.data(try await call(Self.drive + "uploads", json: [
@@ -265,6 +287,7 @@ final class BackupClient {
             "parent_node": folder, "title": name, "content_modified": ISO8601DateFormatter().string(from: taken),
         ]))
         guard let result = node["name"] as? String, !result.isEmpty, node["title"] as? String == name, node["parent_node"] as? String == folder, node["size"] as? Int == size else { throw BackupError.failed("Upload did not return a file") }
+        return result
     }
 
     private func sendDirect(upload: [String: Any], name: String, mime: String, file: URL, size: Int) async throws {
@@ -332,22 +355,27 @@ final class BackupClient {
     }
 
     private func call(_ path: String, method: String = "POST", body: Data, contentType: String) async throws -> [String: Any] {
+        let data = try await answer(path, method: method, body: body, contentType: contentType)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    private func answer(_ path: String, method: String = "POST", body: Data, contentType: String) async throws -> Data {
         try await ensureFresh()
-        var (status, data) = try await send(path, method: method, body: body, contentType: contentType)
+        let token = store.accessToken
+        var (status, data) = try await send(path, token: token, method: method, body: body, contentType: contentType)
         if status == 401 {
-            try await refresh()
-            (status, data) = try await send(path, method: method, body: body, contentType: contentType)
+            try await refresh(token)
+            (status, data) = try await send(path, token: store.accessToken, method: method, body: body, contentType: contentType)
         }
         if status == 409 { throw BackupError.conflict }
         if status == 413 { throw BackupError.storageFull(Self.message(data) ?? "Your storage is full") }
         if [400, 415, 417, 422].contains(status) { throw BackupError.rejected(Self.message(data) ?? "The site rejected an item (HTTP \(status))") }
         if Self.retryable(status) { throw BackupError.unavailable(status) }
         if !(200..<300).contains(status) { throw BackupError.failed("The site refused backup (HTTP \(status))") }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return data
     }
 
-    private func send(_ path: String, method: String, body: Data, contentType: String) async throws -> (Int, Data) {
-        let token = store.accessToken
+    private func send(_ path: String, token: String, method: String, body: Data, contentType: String) async throws -> (Int, Data) {
         guard active, PhotosTransport.validToken(token), let url = URL(string: site + path) else { throw BackupError.signedOut }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -361,10 +389,25 @@ final class BackupClient {
 
     private func ensureFresh() async throws {
         if !active { throw BackupError.signedOut }
-        if store.expiresAt.timeIntervalSinceNow < 60 { try await refresh() }
+        let token = store.accessToken
+        if store.expiresAt.timeIntervalSinceNow < 60 { try await refresh(token) }
     }
 
-    private func refresh() async throws {
+    private func refresh(_ used: String) async throws {
+        let current = refreshLock.withLock { () -> Task<Void, Error>? in
+            if let refreshing { return refreshing }
+            guard store.accessToken == used else { return nil }
+            let task = Task {
+                defer { refreshLock.withLock { refreshing = nil } }
+                try await requestTokens()
+            }
+            refreshing = task
+            return task
+        }
+        try await current?.value
+    }
+
+    private func requestTokens() async throws {
         let refreshToken = store.refreshToken
         guard active, let url = URL(string: site + "/api/method/frappe.integrations.oauth2.get_token") else { throw BackupError.signedOut }
         var request = URLRequest(url: url)
