@@ -3,9 +3,12 @@ import hashlib
 import json
 import mimetypes
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 import frappe
 from frappe.query_builder.functions import Locate
+from frappe.storage import get_driver
 from frappe.utils import cint, get_datetime
 from pypika import Order
 from pypika import functions as fn
@@ -18,6 +21,9 @@ from photos.utils.privacy import impersonating
 TITLE = re.compile(r"[a-f0-9]{64}\.penc")
 MAX_PREVIEW = 512 * 1024
 BINARY = "application/octet-stream"
+PRIVATE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+STREAM_HEADER = 24
+STREAM_CHUNK = 4 * 1024 * 1024 + 17
 
 
 def _user():
@@ -430,18 +436,60 @@ def _access(node):
     return meta.library_keys
 
 
-def _read(node):
-    _access(node)
-    stream, _ = storage.read_file(node)
-    return stream
-
-
 def _binary(data):
-    return Response(
-        data,
-        mimetype=BINARY,
-        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    return Response(data, mimetype=BINARY, headers=PRIVATE)
+
+
+def _content(node):
+    request = getattr(frappe.local, "request", None)
+    if request and request.headers.get("Range"):
+        response = drive.stream(node, as_attachment=True)
+        response.headers.update(PRIVATE)
+        return response
+    stream, _ = storage.read_file(node)
+    response = _binary(iter(lambda: stream.read(256 * 1024), b""))
+    response.call_on_close(stream.close)
+    return response
+
+
+def _read_macs(node, blob):
+    file = frappe.db.get_value("File Blob", blob, ["key", "driver", "file_size"], as_dict=True)
+    migrated = bool(frappe.db.get_value("Photo Metadata", {"file": node}, "library_keys"))
+    stream, _ = storage.read_file(node)
+    with stream:
+        start = 8 + len(_packet(stream, migrated=migrated)) + STREAM_HEADER
+        header = stream.read(STREAM_HEADER)
+        ends = [min(at + STREAM_CHUNK, file.file_size) for at in range(start, file.file_size, STREAM_CHUNK)]
+        if stream.seekable():
+            macs = []
+            for end in ends:
+                stream.seek(end - 16)
+                macs.append(stream.read(8))
+        else:
+            driver = get_driver(file.driver)
+
+            def read(end):
+                with closing(driver.read_range(file.key, end - 16, end - 9, is_private=True)) as part:
+                    return part.read()
+
+            with ThreadPoolExecutor(8) as pool:
+                macs = list(pool.map(read, ends))
+    if len(header) != STREAM_HEADER or not macs or any(len(mac) != 8 for mac in macs):
+        raise frappe.ValidationError
+    return {
+        "blob": blob,
+        "header": base64.b64encode(header).decode(),
+        "macs": base64.b64encode(b"".join(macs)).decode(),
+    }
+
+
+def _chunks(node):
+    blob = frappe.db.get_value(drive.NODE, node, "blob")
+    saved = json.loads(frappe.db.get_value("Photo Metadata", {"file": node}, "chunk_macs") or "{}")
+    if saved.get("blob") != blob:
+        saved = _read_macs(node, blob)
+        frappe.db.set_value("Photo Metadata", {"file": node}, "chunk_macs", json.dumps(saved), update_modified=False)
+    return {"header": saved["header"], "macs": saved["macs"]}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -481,10 +529,14 @@ def live(node: str):
 
 @frappe.whitelist(methods=["GET"])
 def original(node: str):
-    stream = _read(node)
-    response = _binary(iter(lambda: stream.read(256 * 1024), b""))
-    response.call_on_close(stream.close)
-    return response
+    _access(node)
+    return _content(node)
+
+
+@frappe.whitelist(methods=["POST"])
+def chunks(node: str):
+    _access(node)
+    return _chunks(node)
 
 
 PLAINTEXT_METHODS = {

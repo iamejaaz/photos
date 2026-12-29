@@ -371,22 +371,30 @@ def open_album(album: str):
     return state
 
 
-@frappe.whitelist(methods=["GET"], allow_guest=True)
-def content(album: str, node: str, kind: str = "preview"):
+def _member_owner(album, node, kind):
     access = albums.album_access(album)
     _check(access["read"] and (kind == "preview" or access["download"]))
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
     _check(doc and doc.encrypted and kind in ("preview", "original", "live"))
     rows = members(album).where(Node.name == node).select(Node.owner).run(pluck=True)
     _check(len(rows) == 1)
-    with drive.as_user(rows[0]):
+    return rows[0]
+
+
+@frappe.whitelist(methods=["GET"], allow_guest=True)
+def content(album: str, node: str, kind: str = "preview"):
+    with drive.as_user(_member_owner(album, node, kind)):
         if kind == "live":
             return vault._live(node)
+        if kind == "original":
+            return vault._content(node)
         stream, _ = storage.read_file(node)
-    if kind == "preview":
-        with stream:
-            migrated = bool(frappe.db.get_value("Photo Metadata", {"file": node}, "library_keys"))
-            return vault._binary(vault._packet(stream, migrated=migrated))
-    response = vault._binary(iter(lambda: stream.read(256 * 1024), b""))
-    response.call_on_close(stream.close)
-    return response
+    with stream:
+        migrated = bool(frappe.db.get_value("Photo Metadata", {"file": node}, "library_keys"))
+        return vault._binary(vault._packet(stream, migrated=migrated))
+
+
+@frappe.whitelist(methods=["POST"], allow_guest=True)
+def chunks(album: str, node: str):
+    with drive.as_user(_member_owner(album, node, "original")):
+        return vault._chunks(node)

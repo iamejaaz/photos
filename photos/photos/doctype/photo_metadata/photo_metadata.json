@@ -39,7 +39,8 @@
   "file_grants",
   "version_blobs",
   "retired_blobs",
-  "people_checked"
+  "people_checked",
+  "chunk_macs"
  ],
  "fields": [
   {
@@ -274,10 +275,19 @@
    "read_only": 1,
    "no_copy": 1,
    "permlevel": 1
+  },
+  {
+   "fieldname": "chunk_macs",
+   "fieldtype": "Long Text",
+   "label": "Chunk Checks",
+   "hidden": 1,
+   "no_copy": 1,
+   "read_only": 1,
+   "permlevel": 1
   }
  ],
  "links": [],
- "modified": "2026-12-25 09:30:00.000000",
+ "modified": "2026-12-29 09:30:00.000000",
  "modified_by": "Administrator",
  "module": "Photos",
  "name": "Photo Metadata",
