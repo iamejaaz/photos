@@ -795,16 +795,23 @@ useKeyboardShortcut({
 })
 
 let observer: IntersectionObserver | null = null
+function watchEnd() {
+  observer?.disconnect()
+  if (!visible || !sentinel.value) return
+  const container = shellScrollContainer.value
+  observer = new IntersectionObserver((entries) => visible && entries[0].isIntersecting && props.handle.loadMore(), {
+    root: container?.contains(sentinel.value) ? container : null,
+    rootMargin: '2400px',
+  })
+  observer.observe(sentinel.value)
+}
 onMounted(() => {
   activeFeed.value = props.handle
   gridNav.jump = jumpToMonth
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })
   window.addEventListener('resize', onScroll)
   updateView()
-  observer = new IntersectionObserver((entries) => visible && entries[0].isIntersecting && props.handle.loadMore(), {
-    rootMargin: '1200px',
-  })
-  if (sentinel.value) observer.observe(sentinel.value)
+  watchEnd()
   if (!props.handle.feed.loaded) props.handle.loadMore()
 })
 onBeforeUnmount(() => {
@@ -819,6 +826,7 @@ onBeforeUnmount(() => {
   if (gridNav.jump === jumpToMonth) gridNav.jump = null
 })
 watch(() => lines.value.length, onScroll)
+watch(shellScrollContainer, watchEnd, { flush: 'post' })
 
 onDeactivated(() => {
   visible = false
@@ -831,7 +839,7 @@ onDeactivated(() => {
 })
 onActivated(async () => {
   visible = true
-  if (sentinel.value) observer?.observe(sentinel.value)
+  watchEnd()
   activeFeed.value = props.handle
   gridNav.jump = jumpToMonth
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })
@@ -845,7 +853,7 @@ watch(
   (loading) => {
     if (!visible || loading || !sentinel.value || !props.handle.feed.hasNext) return
     const rect = sentinel.value.getBoundingClientRect()
-    if (rect.top < window.innerHeight + 1200) props.handle.loadMore()
+    if (rect.top < window.innerHeight + 2400) props.handle.loadMore()
   },
 )
 </script>
