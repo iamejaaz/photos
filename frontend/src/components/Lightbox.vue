@@ -177,14 +177,15 @@
                   v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
                   :key="photo.name"
                   :src="photo.encrypted ? videoSource : streamUrl(photo.name, photo.album)"
-                  :poster="photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)"
+                  :poster="videoStill(photo)"
                   ref="videoEl"
-                  class="max-h-full max-w-full"
-                  :style="fitStyle(photo)"
+                  class="max-h-full max-w-full bg-contain bg-center bg-no-repeat"
+                  :style="[fitStyle(photo), !videoMoving && { backgroundImage: `url('${videoStill(photo)}')` }]"
                   controls
                   playsinline
                   @loadedmetadata="checkVideo(photo, $event.target as HTMLVideoElement).catch(() => {})"
                   @error="recoverVideo(photo, $event.target as HTMLVideoElement)"
+                  @timeupdate="videoMoving ||= ($event.target as HTMLVideoElement).currentTime > 0"
                   @pause="chrome = true"
                   @ended="lightbox.slideshow && go(1)"
                 />
@@ -762,6 +763,9 @@ async function fixFace(request: Promise<unknown>) {
 
 const videoEl = ref<HTMLVideoElement>()
 const videoSource = ref<string>()
+const videoMoving = ref(false)
+const videoStill = (photo: Photo) =>
+  photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)
 
 async function recoverVideo(current: Photo, video: HTMLVideoElement) {
   if (!current.encrypted || !streamFailed(current.name, video.src, current.album)) return
@@ -794,6 +798,7 @@ onBeforeUnmount(() => {
 
 let playOnOpen: string | undefined
 watch(videoEl, (video) => {
+  videoMoving.value = false
   if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return
   video?.play().catch((error) => {
     if (error.name !== 'NotAllowedError') return
