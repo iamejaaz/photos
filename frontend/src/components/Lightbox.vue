@@ -153,7 +153,7 @@
                 :style="{ transform: `translateX(calc(${step * 100}% + ${step * SWIPE_GAP}px))` }"
               >
                 <img
-                  :src="thumbnailUrl(neighbour(step)!.name, neighbour(step)!.album)"
+                  :src="readySource(neighbour(step)!) ?? thumbnailUrl(neighbour(step)!.name, neighbour(step)!.album)"
                   class="size-full"
                   :class="stillClass(neighbour(step)!)"
                   alt=""
@@ -211,7 +211,7 @@
                     v-if="loaded && !broken && !(photo.encrypted && photo.download === 0)"
                     :src="contentUrl(photo.name, photo.album)"
                     :alt="photo.file_name"
-                    decoding="async"
+                    decoding="sync"
                     class="relative size-full object-contain"
                   />
                   <img
@@ -920,7 +920,7 @@ watch(
   [() => photo.value?.name, () => metadataEdits.version],
   async ([name], previous) => {
     if (name !== previous?.[0]) {
-      loaded.value = false
+      loaded.value = Boolean(photo.value && readySource(photo.value))
       broken.value = false
       sharp.value = false
       details.value = null
@@ -1133,6 +1133,24 @@ useBackClose(
 const PRELOAD_LIMIT = 8 * 1024 * 1024
 const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
 const neighbour = (step: number) => rows.value[lightbox.index + step]
+const ready = reactive(new Set<string>())
+
+function readySource(row: Photo) {
+  const url = ready.has(row.name) ? contentUrl(row.name, row.album) : undefined
+  return url === 'data:,' ? undefined : url
+}
+
+async function prepareNeighbour(next: Photo) {
+  if (next.encrypted) {
+    if (next.download === 0 || next.file_size > PRELOAD_LIMIT || dataSaver()) return
+    await prepareOriginal(next.name, next.album)
+  }
+  const image = new Image()
+  image.src = contentUrl(next.name, next.album)
+  await image.decode()
+  ready.add(next.name)
+}
+
 const stillClass = (row: Photo) => (unsureStill(row) ? 'object-cover blur-2xl' : 'object-contain')
 watch(
   () => lightbox.open && loaded.value && lightbox.index,
@@ -1140,10 +1158,7 @@ watch(
     if (!lightbox.open || !loaded.value) return
     for (const step of [1, -1]) {
       const next = neighbour(step)
-      if (!next || isVideo(next)) continue
-      if (!next.encrypted) new Image().src = contentUrl(next.name, next.album)
-      else if (step === 1 && next.download !== 0 && next.file_size <= PRELOAD_LIMIT && !dataSaver())
-        void prepareOriginal(next.name, next.album).catch(() => {})
+      if (next && !isVideo(next)) void prepareNeighbour(next).catch(() => {})
     }
   },
 )
