@@ -1,4 +1,5 @@
 import { toast } from 'frappe-ui'
+import { base64 } from '../vault/crypto'
 
 import { photosBackup } from './backup'
 import { accessToken } from './session'
@@ -58,7 +59,16 @@ const preparingText = (index: number, total: number, percent = -1) => {
   return percent >= 0 ? `${label} · ${percent}%` : label
 }
 
-export async function shareFiles(files: { url: string; name: string }[]) {
+const PIECE = 3 * 1024 * 1024
+
+export async function stage(slot: number, name: string, file: Blob) {
+  const { plugin } = await photosBackup()
+  await plugin.stageFile({ slot, name })
+  for (let at = 0; at < file.size; at += PIECE)
+    await plugin.stageFile({ slot, name, data: base64(await file.slice(at, at + PIECE).arrayBuffer()) })
+}
+
+export async function shareFiles(files: { url: string; name: string; open?: (slot: number) => Promise<{ name: string; mime: string }> }[]) {
   const { plugin } = await photosBackup()
   const total = files.length
   const progress = toast.loading(preparingText(1, total), { duration: Infinity })
@@ -66,8 +76,17 @@ export async function shareFiles(files: { url: string; name: string }[]) {
     toast.loading(preparingText(index, total, percent), { id: progress, duration: Infinity })
   })
   try {
+    const ready = []
+    for (const [index, { url, name, open }] of files.entries()) {
+      if (!open) {
+        ready.push({ url: downloadUrl(url), name })
+        continue
+      }
+      toast.loading(preparingText(index + 1, total), { id: progress, duration: Infinity })
+      ready.push(await open(index))
+    }
     await plugin.shareFiles({
-      files: files.map((file) => ({ url: downloadUrl(file.url), name: file.name })),
+      files: ready,
       headers: { ...APP_HEADERS, Authorization: bearer(accessToken()) },
     })
   } finally {

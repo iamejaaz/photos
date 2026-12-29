@@ -26,7 +26,8 @@ export type BackupFolder = { id: string; name?: string; count?: number }
 
 export type PhotosBackupPlugin = {
   setVaultKey(options: { key: string; site: string; user: string }): Promise<void>
-  saveVaultPhoto(options: { data: string; name: string; mime: string }): Promise<void>
+  stageFile(options: { slot: number; name: string; data?: string; video?: string }): Promise<void>
+  saveVaultPhoto(options: { slot: number; name: string; mime: string }): Promise<void>
   configure(options: {
     site: string
     user: string
@@ -45,7 +46,7 @@ export type PhotosBackupPlugin = {
   getFolders(): Promise<{ folders: BackupFolder[] }>
   requestPermission(): Promise<BackupStatus>
   openSettings(): Promise<void>
-  runNow(): Promise<void>
+  runNow(options?: { anyNetwork: boolean }): Promise<void>
   signOut(options?: { site: string }): Promise<void>
   saveToDevice(options: {
     url: string
@@ -55,7 +56,7 @@ export type PhotosBackupPlugin = {
     total?: number
   }): Promise<void>
   shareFiles(options: {
-    files: { url: string; name: string }[]
+    files: { url?: string; name: string; mime?: string }[]
     headers: Record<string, string>
   }): Promise<void>
   addListener(event: 'status', listener: (status: BackupStatus) => void): Promise<{ remove(): Promise<void> }>

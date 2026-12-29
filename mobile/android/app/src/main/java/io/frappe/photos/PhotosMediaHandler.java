@@ -28,13 +28,14 @@ final class PhotosMediaHandler {
         if (path == null || !path.startsWith(PATH)) return null;
         if (request.isForMainFrame()) return reject(403, "not a page");
         String[] parts = path.substring(PATH.length()).split("/");
+        String range = request.getRequestHeaders().get("Range");
+        if (parts.length == 2 && parts[0].equals("~video")) return fromVideo(PhotosVideoReader.get(parts[1]), range);
         String src = uri.getQueryParameter("src");
         if (parts.length != 2 || parts[0].isEmpty() || parts[1].isEmpty() || src == null) return reject(400, "bad media path");
         if (origin.isEmpty() || !src.startsWith(origin + "/")) return reject(403, "not the session's site");
         String folder = parts[0], file = parts[1];
         File target = new File(new File(new File(context.getCacheDir(), "media"), folder), file);
         if (!isInsideMedia(context, target)) return reject(400, "bad media path");
-        String range = request.getRequestHeaders().get("Range");
         return target.isFile() ? fromDisk(target, range) : fromSite(src, target, range);
     }
 
@@ -42,25 +43,46 @@ final class PhotosMediaHandler {
         File folder = file.getParentFile();
         if (folder != null) folder.setLastModified(System.currentTimeMillis());
         try {
-            long length = file.length(), start = 0, end = length - 1;
-            if (range != null && range.startsWith("bytes=")) {
-                String[] parts = range.substring(6).split("-", 2);
-                if (parts[0].isEmpty()) start = Math.max(0, length - Long.parseLong(parts[1]));
-                else {
-                    start = Long.parseLong(parts[0]);
-                    if (parts.length > 1 && !parts[1].isEmpty()) end = Math.min(end, Long.parseLong(parts[1]));
-                }
-            }
-            if (start > end || start >= length) return reject(416, "range not satisfiable");
-            Map<String, String> headers = baseHeaders();
-            headers.put("Accept-Ranges", "bytes");
-            headers.put("Content-Length", String.valueOf(end - start + 1));
-            if (range != null) headers.put("Content-Range", "bytes " + start + "-" + end + "/" + length);
-            boolean partial = range != null;
-            return new WebResourceResponse(inert(mimeOf(file.getName())), null, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers, new RangeStream(new FileInputStream(file), 0, end - start + 1));
+            long length = file.length();
+            long[] span = span(range, length);
+            if (span == null) return reject(416, "range not satisfiable");
+            return respond(inert(mimeOf(file.getName())), range != null, span, length, new RangeStream(new FileInputStream(file), 0, span[1] - span[0] + 1));
         } catch (IOException | NumberFormatException e) {
             return reject(500, "cache read failed");
         }
+    }
+
+    private static WebResourceResponse fromVideo(PhotosVideoReader video, String range) {
+        if (video == null) return reject(503, "video closed");
+        long[] span;
+        try { span = span(range, video.size); }
+        catch (NumberFormatException e) { span = null; }
+        WebResourceResponse response = span == null ? reject(416, "range not satisfiable")
+            : respond(video.mime, range != null, span, video.size, new RangeStream(video.play(span[0]), span[0], span[1] - span[0] + 1));
+        if (span == null) response.getResponseHeaders().put("Content-Range", "bytes */" + video.size);
+        response.getResponseHeaders().put("Cache-Control", "no-store");
+        return response;
+    }
+
+    private static long[] span(String range, long length) {
+        long start = 0, end = length - 1;
+        if (range != null && range.startsWith("bytes=")) {
+            String[] parts = range.substring(6).split("-", 2);
+            if (parts[0].isEmpty()) start = Math.max(0, length - Long.parseLong(parts[1]));
+            else {
+                start = Long.parseLong(parts[0]);
+                if (parts.length > 1 && !parts[1].isEmpty()) end = Math.min(end, Long.parseLong(parts[1]));
+            }
+        }
+        return start > end || start >= length ? null : new long[]{start, end};
+    }
+
+    private static WebResourceResponse respond(String mime, boolean partial, long[] span, long length, InputStream body) {
+        Map<String, String> headers = baseHeaders();
+        headers.put("Accept-Ranges", "bytes");
+        headers.put("Content-Length", String.valueOf(span[1] - span[0] + 1));
+        if (partial) headers.put("Content-Range", "bytes " + span[0] + "-" + span[1] + "/" + length);
+        return new WebResourceResponse(mime, null, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers, body);
     }
 
     private static WebResourceResponse fromSite(String src, File target, String range) {
@@ -128,11 +150,11 @@ final class PhotosMediaHandler {
         RangeStream(InputStream in, long before, long length) { this.in = in; this.before = before; this.length = length < 0 ? Long.MAX_VALUE : length; }
         @Override public long skip(long n) throws IOException {
             if (before <= 0) return in.skip(n);
-            long skipped = Math.min(n, before);
+            long skipped = Math.min(Math.min(n, before), Integer.MAX_VALUE);
             before -= skipped;
             return skipped;
         }
-        @Override public int available() throws IOException { return (int) Math.min(Integer.MAX_VALUE, before + Math.max(length == Long.MAX_VALUE ? 0 : length, in.available())); }
+        @Override public int available() throws IOException { return before >= Integer.MAX_VALUE ? 0 : (int) Math.min(Integer.MAX_VALUE, before + Math.max(length == Long.MAX_VALUE ? 0 : length, in.available())); }
         @Override public int read() throws IOException { if (length <= 0) return -1; int b = in.read(); if (b >= 0) length--; return b; }
         @Override public int read(byte[] buffer, int off, int len) throws IOException {
             if (length <= 0) return -1;

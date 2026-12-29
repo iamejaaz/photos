@@ -237,6 +237,6 @@ function seePhotos() {
 async function runNow() {
   if (!(await unlockBackup())) return
   const { plugin } = await photosBackup()
-  await plugin.runNow()
+  await plugin.runNow({ anyNetwork: true })
 }
 </script>

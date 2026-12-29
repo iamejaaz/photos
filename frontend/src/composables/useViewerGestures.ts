@@ -35,36 +35,54 @@ export function useViewerGestures(options: Options) {
   const pointers = new Map<number, { x: number; y: number }>()
   let mode: Mode = null
   let start = { x: 0, y: 0, time: 0, panX: 0, panY: 0 }
-  let pinch = { distance: 0, scale: 1 }
+  let pinch = { distance: 0, scale: 1, x: 0, y: 0 }
   let lastTap = { time: 0, x: 0, y: 0 }
   let tapTimer: ReturnType<typeof setTimeout> | undefined
   let width = 1
   let height = 1
   let gestureScale = 1
+  let settle: (() => void) | undefined
+  let touching = false
 
   const distance = () => {
     const [a, b] = [...pointers.values()]
     return Math.hypot(a.x - b.x, a.y - b.y)
   }
 
+  const middle = (stage: HTMLElement) => {
+    const [a, b] = [...pointers.values()]
+    const rect = stage.getBoundingClientRect()
+    return { x: (a.x + b.x) / 2 - rect.left - rect.width / 2, y: (a.y + b.y) / 2 - rect.top - rect.height / 2 }
+  }
+
   function animate(apply: () => void, then?: () => void) {
     state.animating = true
     apply()
-    setTimeout(() => {
+    const finish = () => {
+      clearTimeout(timer)
+      settle = undefined
       state.animating = false
       then?.()
-    }, 220)
+    }
+    const timer = setTimeout(finish, 220)
+    return finish
   }
 
   function reset() {
     Object.assign(state, { dx: 0, dy: 0, scale: 1, panX: 0, panY: 0, animating: false })
+    if (touching) return void (touching = false)
     mode = null
     pointers.clear()
   }
 
   function onPointerDown(event: PointerEvent) {
     const target = event.target as HTMLElement
-    if (target.closest('button, a, input') || state.animating) return
+    if (target.closest('button, a, input')) return
+    if (settle) {
+      touching = true
+      settle()
+      ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    } else if (state.animating) return
     if (target instanceof HTMLVideoElement && event.offsetY > target.clientHeight - 72) return
     const stage = event.currentTarget as HTMLElement
     width = stage.clientWidth || 1
@@ -72,7 +90,8 @@ export function useViewerGestures(options: Options) {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (pointers.size === 2 && options.zoomable()) {
       mode = 'pinch'
-      pinch = { distance: distance(), scale: state.scale }
+      const { x, y } = middle(stage)
+      pinch = { distance: distance(), scale: state.scale, x: x - state.panX, y: y - state.panY }
       return
     }
     if (pointers.size === 1) {
@@ -88,6 +107,12 @@ export function useViewerGestures(options: Options) {
       const floor = pinch.scale <= 1.01 && options.onDismiss ? PINCH_CLOSE_FLOOR : 1
       state.scale = Math.min(MAX_SCALE, Math.max(floor, (pinch.scale * distance()) / pinch.distance))
       if (state.scale <= 1) Object.assign(state, { panX: 0, panY: 0 })
+      else {
+        const { x, y } = middle(event.currentTarget as HTMLElement)
+        const ratio = state.scale / pinch.scale
+        Object.assign(state, { panX: x - ratio * pinch.x, panY: y - ratio * pinch.y })
+        clampPan()
+      }
       return
     }
     if (pointers.size !== 1) return
@@ -116,6 +141,7 @@ export function useViewerGestures(options: Options) {
   function onPointerUp(event: PointerEvent) {
     if (!pointers.has(event.pointerId)) return
     pointers.delete(event.pointerId)
+    touching = false
     if (mode === 'pinch') {
       if (pointers.size === 0) {
         mode = null
@@ -124,6 +150,10 @@ export function useViewerGestures(options: Options) {
           animate(() => Object.assign(state, { scale: 1, panX: 0, panY: 0 }))
           dismiss()
         } else if (state.scale < 1.05) animate(() => Object.assign(state, { scale: 1, panX: 0, panY: 0 }))
+      } else if (pointers.size === 1 && state.scale >= 1.05) {
+        const [{ x, y }] = pointers.values()
+        start = { x, y, time: Date.now(), panX: state.panX, panY: state.panY }
+        mode = 'pan'
       }
       return
     }
@@ -134,7 +164,7 @@ export function useViewerGestures(options: Options) {
       const fast = Math.abs(x) / elapsed > FLICK
       const far = Math.abs(x) > width * 0.2
       if ((fast || far) && x < 0 && options.canNext()) {
-        animate(
+        settle = animate(
           () => (state.dx = -width - SWIPE_GAP),
           () => {
             options.onNext()
@@ -142,7 +172,7 @@ export function useViewerGestures(options: Options) {
           },
         )
       } else if ((fast || far) && x > 0 && options.canPrevious()) {
-        animate(
+        settle = animate(
           () => (state.dx = width + SWIPE_GAP),
           () => {
             options.onPrevious()

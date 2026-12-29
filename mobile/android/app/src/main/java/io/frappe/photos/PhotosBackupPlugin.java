@@ -31,6 +31,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -65,6 +66,7 @@ public class PhotosBackupPlugin extends Plugin {
     @Override
     public void load() {
         instance = new WeakReference<>(this);
+        io.execute(() -> deleteChildren(new File(getContext().getCacheDir(), "share")));
         ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);
         connectivity.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
             @Override
@@ -268,7 +270,7 @@ public class PhotosBackupPlugin extends Plugin {
     private void locationResult(PluginCall call) {
         BackupStore store = requireStore(call);
         if (store == null) return;
-        BackupScheduler.runNow(getContext(), store, true);
+        BackupScheduler.runNow(getContext(), store, call.getBoolean("anyNetwork", false));
         call.resolve();
     }
 
@@ -343,6 +345,36 @@ public class PhotosBackupPlugin extends Plugin {
         });
     }
 
+    private File staged(int slot, String name) {
+        return new File(new File(new File(getContext().getCacheDir(), "share"), String.valueOf(slot)), name);
+    }
+
+    @PluginMethod
+    public void stageFile(PluginCall call) {
+        File file = staged(call.getInt("slot", 0), new File(call.getString("name", "photo")).getName());
+        String data = call.getString("data"), video = call.getString("video");
+        io.execute(() -> {
+            try {
+                if (data == null) {
+                    deleteChildren(file.getParentFile());
+                    file.getParentFile().mkdirs();
+                }
+                try (OutputStream out = new FileOutputStream(file, data != null)) {
+                    if (data != null) out.write(android.util.Base64.decode(data, android.util.Base64.DEFAULT));
+                    if (video != null) {
+                        PhotosVideoReader reader = PhotosVideoReader.get(video);
+                        if (reader == null) throw new IOException("Closed");
+                        reader.copy(out);
+                    }
+                }
+                call.resolve();
+            } catch (IOException | RuntimeException e) {
+                if (video != null) file.delete();
+                call.reject("Could not prepare the file");
+            }
+        });
+    }
+
     @PluginMethod
     public void saveVaultPhoto(PluginCall call) {
         String name = new File(call.getString("name", "photo.jpg")).getName();
@@ -353,21 +385,11 @@ public class PhotosBackupPlugin extends Plugin {
         }
         io.execute(() -> {
             try {
-                String data = call.getString("data", "");
-                if (data.isEmpty() || data.length() % 4 != 0) throw new IOException("Invalid media");
-                long bytes = data.length() / 4L * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
-                InputStream encoded = new InputStream() {
-                    int position;
-                    public int read() { return position == data.length() ? -1 : data.charAt(position++); }
-                    public int read(byte[] buffer, int start, int length) {
-                        int count = Math.min(length, data.length() - position);
-                        if (count == 0) return -1;
-                        for (int i = 0; i < count; i++) buffer[start + i] = (byte) data.charAt(position++);
-                        return count;
-                    }
-                };
-                try (InputStream decoded = new android.util.Base64InputStream(encoded, android.util.Base64.DEFAULT)) {
-                    saveStream(decoded, name, mime, bytes, 1, 1);
+                File file = staged(call.getInt("slot", 0), name);
+                try (InputStream in = new FileInputStream(file)) {
+                    saveStream(in, name, mime, file.length(), 1, 1);
+                } finally {
+                    file.delete();
                 }
                 call.resolve();
             } catch (IOException | RuntimeException e) {
@@ -463,17 +485,24 @@ public class PhotosBackupPlugin extends Plugin {
         io.execute(() -> {
             try {
                 File folder = new File(getContext().getCacheDir(), "share");
-                deleteChildren(folder);
                 folder.mkdirs();
                 ArrayList<Uri> uris = new ArrayList<>();
                 String common = null;
                 for (int i = 0; i < files.length(); i++) {
                     JSONObject file = files.getJSONObject(i);
-                    String name = file.optString("name", "photo").replaceAll("[/\\\\]", "_");
-                    File slot = new File(folder, String.valueOf(i));
-                    slot.mkdirs();
-                    File target = new File(slot, name);
-                    String mime = download(file.getString("url"), headers, target, i + 1, files.length());
+                    String mime = file.optString("mime");
+                    File target;
+                    if (mime.isEmpty()) {
+                        String name = file.optString("name", "photo").replaceAll("[/\\\\]", "_");
+                        File slot = new File(folder, String.valueOf(i));
+                        deleteChildren(slot);
+                        slot.mkdirs();
+                        target = new File(slot, name);
+                        mime = download(file.getString("url"), headers, target, i + 1, files.length());
+                    } else {
+                        target = staged(i, new File(file.getString("name")).getName());
+                        if (!target.isFile()) throw new IOException("Could not share");
+                    }
                     uris.add(FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", target));
                     String kind = mime.contains("/") ? mime.substring(0, mime.indexOf('/')) + "/*" : "*/*";
                     common = common == null || common.equals(kind) ? kind : "*/*";

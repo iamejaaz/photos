@@ -150,10 +150,11 @@
               <div
                 v-if="neighbour(step)"
                 class="pointer-events-none absolute inset-0 flex items-center justify-center"
+                :class="{ 'max-sm:py-20': isVideo(neighbour(step)!) }"
                 :style="{ transform: `translateX(calc(${step * 100}% + ${step * SWIPE_GAP}px))` }"
               >
                 <img
-                  :src="thumbnailUrl(neighbour(step)!.name, neighbour(step)!.album)"
+                  :src="readySource(neighbour(step)!) ?? thumbnailUrl(neighbour(step)!.name, neighbour(step)!.album)"
                   class="size-full"
                   :class="stillClass(neighbour(step)!)"
                   alt=""
@@ -171,20 +172,22 @@
             >
               <StyleLayer
                 class="flex size-full items-center justify-center [container-type:size]"
+                :class="{ 'max-sm:py-20': isVideo(photo) }"
                 :style-of="() => gestures.contentStyle.value"
               >
                 <video
                   v-if="isVideo(photo) && (!photo.encrypted || (loaded && photo.download !== 0))"
                   :key="photo.name"
                   :src="photo.encrypted ? videoSource : streamUrl(photo.name, photo.album)"
-                  :poster="photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)"
+                  :poster="videoStill(photo)"
                   ref="videoEl"
-                  class="max-h-full max-w-full"
-                  :style="fitStyle(photo)"
+                  class="max-h-full max-w-full bg-contain bg-center bg-no-repeat"
+                  :style="[fitStyle(photo), !videoMoving && { backgroundImage: `url('${videoStill(photo)}')` }]"
                   controls
                   playsinline
                   @loadedmetadata="checkVideo(photo, $event.target as HTMLVideoElement).catch(() => {})"
                   @error="recoverVideo(photo, $event.target as HTMLVideoElement)"
+                  @timeupdate="videoMoving ||= ($event.target as HTMLVideoElement).currentTime > 0"
                   @pause="chrome = true"
                   @ended="lightbox.slideshow && go(1)"
                 />
@@ -211,7 +214,7 @@
                     v-if="loaded && !broken && !(photo.encrypted && photo.download === 0)"
                     :src="contentUrl(photo.name, photo.album)"
                     :alt="photo.file_name"
-                    decoding="async"
+                    decoding="sync"
                     class="relative size-full object-contain"
                   />
                   <img
@@ -285,7 +288,7 @@
         <div
           v-show="!lightbox.slideshow && chrome && !lightbox.showInfo"
           ref="actionBar"
-          class="absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden"
+          class="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-around bg-gradient-to-t from-black/60 to-transparent pb-3 pt-8 sm:hidden [&>button]:pointer-events-auto"
         >
           <button v-if="inDrive && photo.write && !inHidden" class="viewer-action" @click="openShare([photo.name], !!photo.encrypted)">
             <LucideShare2 class="size-5" />
@@ -762,6 +765,9 @@ async function fixFace(request: Promise<unknown>) {
 
 const videoEl = ref<HTMLVideoElement>()
 const videoSource = ref<string>()
+const videoMoving = ref(false)
+const videoStill = (photo: Photo) =>
+  photo.encrypted ? posterUrl(photo) : thumbnailUrl(photo.name, photo.album, true)
 
 async function recoverVideo(current: Photo, video: HTMLVideoElement) {
   if (!current.encrypted || !streamFailed(current.name, video.src, current.album)) return
@@ -794,6 +800,7 @@ onBeforeUnmount(() => {
 
 let playOnOpen: string | undefined
 watch(videoEl, (video) => {
+  videoMoving.value = false
   if (!lightbox.slideshow && photo.value?.name !== playOnOpen) return
   video?.play().catch((error) => {
     if (error.name !== 'NotAllowedError') return
@@ -920,7 +927,7 @@ watch(
   [() => photo.value?.name, () => metadataEdits.version],
   async ([name], previous) => {
     if (name !== previous?.[0]) {
-      loaded.value = false
+      loaded.value = Boolean(photo.value && readySource(photo.value))
       broken.value = false
       sharp.value = false
       details.value = null
@@ -1133,6 +1140,24 @@ useBackClose(
 const PRELOAD_LIMIT = 8 * 1024 * 1024
 const dataSaver = () => Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData)
 const neighbour = (step: number) => rows.value[lightbox.index + step]
+const ready = reactive(new Set<string>())
+
+function readySource(row: Photo) {
+  const url = ready.has(row.name) ? contentUrl(row.name, row.album) : undefined
+  return url === 'data:,' ? undefined : url
+}
+
+async function prepareNeighbour(next: Photo) {
+  if (next.encrypted) {
+    if (next.download === 0 || next.file_size > PRELOAD_LIMIT || dataSaver()) return
+    await prepareOriginal(next.name, next.album)
+  }
+  const image = new Image()
+  image.src = contentUrl(next.name, next.album)
+  await image.decode()
+  ready.add(next.name)
+}
+
 const stillClass = (row: Photo) => (unsureStill(row) ? 'object-cover blur-2xl' : 'object-contain')
 watch(
   () => lightbox.open && loaded.value && lightbox.index,
@@ -1140,10 +1165,7 @@ watch(
     if (!lightbox.open || !loaded.value) return
     for (const step of [1, -1]) {
       const next = neighbour(step)
-      if (!next || isVideo(next)) continue
-      if (!next.encrypted) new Image().src = contentUrl(next.name, next.album)
-      else if (step === 1 && next.download !== 0 && next.file_size <= PRELOAD_LIMIT && !dataSaver())
-        void prepareOriginal(next.name, next.album).catch(() => {})
+      if (next && !isVideo(next)) void prepareNeighbour(next).catch(() => {})
     }
   },
 )

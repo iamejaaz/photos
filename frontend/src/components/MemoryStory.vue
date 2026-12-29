@@ -70,7 +70,7 @@
         />
       </div>
 
-      <div class="absolute inset-x-0 top-0 bg-gradient-to-b from-black/60 to-transparent px-3 pb-10 pt-3">
+      <div class="absolute inset-x-0 top-0 bg-gradient-to-b from-black/60 to-transparent px-3 pb-10 pt-[calc(0.75rem+var(--inset-top,0px))]">
         <div class="flex gap-1">
           <div
             v-for="(item, index) in memory.photos"
@@ -283,8 +283,8 @@ watch(
   () => [photo.value?.name, paused.value, story.open] as const,
   ([current, stopped, open]) => {
     for (const [name, el] of videos) {
-      if (open && name === current && !stopped) el.play().catch(() => {})
-      else el.pause()
+      if (!open || name !== current || stopped) el.pause()
+      else if (el.src) el.play().catch(() => {})
     }
   },
   { flush: 'post' },
@@ -304,6 +304,12 @@ const opened = reactive<Record<string, string>>({})
 watch(
   () => (story.open ? photo.value : undefined),
   async (current) => {
+    const near = new Set(slides.value.map((slide) => slide.name))
+    for (const name of Object.keys(opened)) {
+      if (near.has(name)) continue
+      delete opened[name]
+      loaded.delete(name)
+    }
     for (const slide of current ? slides.value : []) {
       if (!slide.encrypted) continue
       const streams = isVideo(slide) && streamable()
@@ -382,7 +388,7 @@ useKeyboardShortcut([
 ])
 
 function share() {
-  if (photo.value) openShare([photo.value.name])
+  if (photo.value) openShare([photo.value.name], Boolean(photo.value.encrypted))
 }
 
 const menu = computed(() => {

@@ -68,10 +68,14 @@ function release(entry: Entry) {
   originals.delete(entry)
 }
 
+const KEEP_BYTES = 64 * 1024 * 1024
+const weight = (entry: Entry) => (entry.stream ? KEEP_BYTES / 2 : (entry.meta?.size ?? 0))
+
 function keep(entry: Entry) {
   originals.delete(entry)
-  while (originals.size >= 3) release(originals.values().next().value!)
   originals.add(entry)
+  const full = () => [...originals].reduce((sum, item) => sum + weight(item), 0) > KEEP_BYTES
+  while (originals.size > 5 || (originals.size > 3 && full())) release(originals.values().next().value!)
 }
 
 function dispose(entry: Entry) {
@@ -377,7 +381,7 @@ export async function prepareOriginal(name: string, album?: string): Promise<str
   return job
 }
 
-async function startStream(name: string, entry: Entry, album?: string) {
+async function openVideo(name: string, entry: Entry, album?: string) {
   const key = mediaKey(album)
   const { size, mime, versionKey } = entry.meta!
   const { header, macs } = await privateCall<{ header: string; macs: string }>(
@@ -399,9 +403,40 @@ async function startStream(name: string, entry: Entry, album?: string) {
     stream.close()
     throw error
   }
+  return stream
+}
+
+async function startStream(name: string, entry: Entry, album?: string) {
+  const stream = await openVideo(name, entry, album)
   keep(entry)
   entry.stream = stream
   return stream.url
+}
+
+const checked = new Set<string>()
+
+export async function straightenVideos(photos: Photo[], signal: AbortSignal) {
+  let found = false
+  if (!(await canStream())) return found
+  for (const photo of photos) {
+    const entry = personal.get(photo.name)
+    if (signal.aborted) return found
+    if (!unsureStill(photo) || photo.album || photo.own === 0 || !('edits' in photo) || checked.has(photo.name)) continue
+    if (!entry?.meta || !entry.packetSize) continue
+    checked.add(photo.name)
+    try {
+      const stream = await openVideo(photo.name, entry)
+      const turn = await videoTurn(stream).finally(() => stream.close())
+      if (signal.aborted) return found
+      if (turn === undefined || photo.turn !== undefined) continue
+      await turnStill(photo, entry, turn)
+      await saveEdits(photo.name, { still: { title: entry.title, turn } })
+      found = true
+    } catch {
+      if (signal.aborted) return found
+    }
+  }
+  return found
 }
 
 export async function prepareVideo(name: string, album?: string, preload = 0): Promise<string> {
@@ -475,17 +510,38 @@ export async function originalFile(photo: Photo) {
   }
 }
 
+export async function stageOriginal(photo: Photo, slot: number) {
+  const entry = (photo.album ? shared : personal).get(photo.name)
+  const { photosBackup } = await import('../native/backup')
+  const { plugin } = await photosBackup()
+  let staged = false
+  if (entry?.meta?.mime.startsWith('video/')) {
+    await prepareVideo(photo.name, photo.album)
+    const video = entry.stream?.id
+    if (video)
+      staged = await plugin.stageFile({ slot, name: entry.meta.name, video }).then(
+        () => true,
+        () => false,
+      )
+  }
+  if (!staged) {
+    const { name, blob } = await originalFile(photo)
+    const { stage } = await import('../native/save')
+    await stage(slot, name, blob)
+  }
+  mediaKey(photo.album)
+  const { name, mime } = (photo.album ? shared : personal).get(photo.name)!.meta!
+  return { name, mime }
+}
+
 export async function saveOriginal(photo: Photo) {
-  const entries = photo.album ? shared : personal
-  const url = await prepareOriginal(photo.name, photo.album)
-  const { name, mime } = entries.get(photo.name)!.meta!
   if (import.meta.env.VITE_NATIVE) {
     const { photosBackup } = await import('../native/backup')
     const { plugin } = await photosBackup()
-    const data = base64(await (await fetch(url)).arrayBuffer())
-    mediaKey(photo.album)
-    await plugin.saveVaultPhoto({ name, mime, data })
+    await plugin.saveVaultPhoto({ slot: 0, ...(await stageOriginal(photo, 0)) })
   } else {
+    const url = await prepareOriginal(photo.name, photo.album)
+    const { name } = (photo.album ? shared : personal).get(photo.name)!.meta!
     const link = document.createElement('a')
     link.href = url
     link.download = name

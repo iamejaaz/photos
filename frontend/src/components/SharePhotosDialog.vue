@@ -19,7 +19,7 @@
           <template #prefix><LucideLink class="size-4" /></template>
           {{ __('Create link') }}
         </Button>
-        <Button v-if="canSendFiles && !sharePhotos.encrypted" class="w-full" :loading="sending" @click="sendToApps">
+        <Button v-if="canSendFiles" class="w-full" :loading="sending" @click="sendToApps">
           <template #prefix><LucideSend class="size-4" /></template>
           {{ __('Send to apps') }}
         </Button>
@@ -36,6 +36,8 @@ import LucideLink from '~icons/lucide/link'
 import LucideSend from '~icons/lucide/send'
 
 import { unlocked } from '../vault/session'
+import { originalFile, stageOriginal } from '../vault/media'
+import type { Photo } from '../resources/photos'
 import { shareUrl, createShareLink } from '../resources/albums'
 import { downloadUrl } from '../resources/media'
 import { activeFeed } from '../data/feed'
@@ -59,12 +61,14 @@ watch(unlocked, (ready) => {
 }, { flush: 'sync' })
 
 let generation = 0
+let prepared: File[] | undefined
 watch(
   () => sharePhotos.open,
   () => {
     generation++
     link.value = ''
     copied.value = false
+    prepared = undefined
   },
 )
 
@@ -90,6 +94,13 @@ async function createLink() {
   }
 }
 
+const rowOf = (name: string) => activeFeed.value?.feed.rows.find((row) => row.name === name)
+
+async function openOriginal(name: string) {
+  const { name: title, blob } = await originalFile(rowOf(name) ?? ({ name } as Photo))
+  return new File([blob], title, { type: blob.type })
+}
+
 async function sendToApps() {
   let progress: ReturnType<typeof toast.loading> | undefined
   if (count.value > MAX_SEND) {
@@ -100,11 +111,11 @@ async function sendToApps() {
   try {
     if (import.meta.env.VITE_NATIVE) {
       const { shareFiles } = await import('../native/save')
-      const rows = activeFeed.value?.feed.rows ?? []
       await shareFiles(
         sharePhotos.files.map((name) => ({
           url: downloadUrl(name),
-          name: rows.find((row) => row.name === name)?.file_name ?? name,
+          name: rowOf(name)?.file_name ?? name,
+          open: rowOf(name)?.encrypted ?? sharePhotos.encrypted ? (slot: number) => stageOriginal(rowOf(name) ?? ({ name } as Photo), slot) : undefined,
         })),
       )
       sharePhotos.open = false
@@ -116,8 +127,13 @@ async function sendToApps() {
     const preparing = (done: number) =>
       total > 1 ? __('Preparing {0} of {1} to share', [Math.min(done + 1, total), total]) : __('Preparing to share')
     progress = toast.loading(preparing(0), { duration: Infinity })
-    const files = await Promise.all(
+    const files = (prepared ??= await Promise.all(
       sharePhotos.files.map(async (name) => {
+        if (rowOf(name)?.encrypted ?? sharePhotos.encrypted) {
+          const file = await openOriginal(name)
+          toast.loading(preparing(++ready), { id: progress, duration: Infinity })
+          return file
+        }
         const response = await fetch(downloadUrl(name))
         const blob = await response.blob()
         const fileName = /filename\*?=(?:UTF-8'')?"?([^";]+)/.exec(
@@ -127,13 +143,15 @@ async function sendToApps() {
         toast.loading(preparing(ready), { id: progress, duration: Infinity })
         return new File([blob], decodeURIComponent(fileName?.[1] || name), { type: blob.type })
       }),
-    )
+    ))
     toast.dismiss(progress)
     await navigator.share({ files })
     sharePhotos.open = false
     clearSelection()
   } catch (error) {
-    if ((error as Error).name !== 'AbortError') toast.error(__('Could not send these photos'))
+    const { name } = error as Error
+    if (name === 'NotAllowedError') toast.info(__('Ready. Tap Send to apps again.'))
+    else if (name !== 'AbortError') toast.error(__('Could not send these photos'))
   } finally {
     if (progress !== undefined) toast.dismiss(progress)
     sending.value = false

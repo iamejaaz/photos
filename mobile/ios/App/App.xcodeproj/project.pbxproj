@@ -12,6 +12,7 @@
 		633946E752BB709E29C9C4F3 /* PhotosSocketPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C880B4B88359F0AAD7A4E3DB /* PhotosSocketPlugin.swift */; };
 		25CD264565B9EEF393D3DC46 /* PhotosMediaPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D4F4D184605E7CB489F9BD /* PhotosMediaPlugin.swift */; };
 		8AEB9CB85E095254CCBE7FB6 /* PhotosMediaHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D93425881AFD57F70FA8E4D2 /* PhotosMediaHandler.swift */; };
+		5E2C7A91D4B8403F96A1C0E7 /* PhotosVideoReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7F0416D8C3E4A52917D6E2B /* PhotosVideoReader.swift */; };
 		9BB9122303FBEB6F43EED103 /* PhotosBackupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D006DC805F96489EE7C044D /* PhotosBackupPlugin.swift */; };
 		AD49E7E14563D0E60F4EB694 /* BackupEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B70DE21B9070509ACB10C17 /* BackupEngine.swift */; };
 		4D3485F4EF41053B2BD94226 /* BackupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A87079E6981789BEA6D0EE56 /* BackupStore.swift */; };
@@ -69,6 +70,7 @@
 		C880B4B88359F0AAD7A4E3DB /* PhotosSocketPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosSocketPlugin.swift; sourceTree = "<group>"; };
 		59D4F4D184605E7CB489F9BD /* PhotosMediaPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosMediaPlugin.swift; sourceTree = "<group>"; };
 		D93425881AFD57F70FA8E4D2 /* PhotosMediaHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosMediaHandler.swift; sourceTree = "<group>"; };
+		B7F0416D8C3E4A52917D6E2B /* PhotosVideoReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosVideoReader.swift; sourceTree = "<group>"; };
 		0D006DC805F96489EE7C044D /* PhotosBackupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosBackupPlugin.swift; sourceTree = "<group>"; };
 		6B70DE21B9070509ACB10C17 /* BackupEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupEngine.swift; sourceTree = "<group>"; };
 		A87079E6981789BEA6D0EE56 /* BackupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupStore.swift; sourceTree = "<group>"; };
@@ -149,6 +151,7 @@
 				C880B4B88359F0AAD7A4E3DB /* PhotosSocketPlugin.swift */,
 				59D4F4D184605E7CB489F9BD /* PhotosMediaPlugin.swift */,
 				D93425881AFD57F70FA8E4D2 /* PhotosMediaHandler.swift */,
+				B7F0416D8C3E4A52917D6E2B /* PhotosVideoReader.swift */,
 				0D006DC805F96489EE7C044D /* PhotosBackupPlugin.swift */,
 				6B70DE21B9070509ACB10C17 /* BackupEngine.swift */,
 				A87079E6981789BEA6D0EE56 /* BackupStore.swift */,
@@ -299,6 +302,7 @@
 				633946E752BB709E29C9C4F3 /* PhotosSocketPlugin.swift in Sources */,
 				25CD264565B9EEF393D3DC46 /* PhotosMediaPlugin.swift in Sources */,
 				8AEB9CB85E095254CCBE7FB6 /* PhotosMediaHandler.swift in Sources */,
+				5E2C7A91D4B8403F96A1C0E7 /* PhotosVideoReader.swift in Sources */,
 				9BB9122303FBEB6F43EED103 /* PhotosBackupPlugin.swift in Sources */,
 				AD49E7E14563D0E60F4EB694 /* BackupEngine.swift in Sources */,
 				4D3485F4EF41053B2BD94226 /* BackupStore.swift in Sources */,
