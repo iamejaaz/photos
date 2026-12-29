@@ -282,7 +282,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             emit()
             var cursor = 0
             while cursor < pending.count {
-                var batch: [(asset: PHAsset, file: URL, name: String, mime: String, title: String, size: Int)] = []
+                var batch: [Staged] = []
                 var stagedBytes = 0
                 defer { batch.forEach { try? manager.removeItem(at: $0.file) } }
                 while cursor < pending.count, batch.count < (brief ? 5 : 24), stagedBytes < 64 * 1024 * 1024 {
@@ -305,50 +305,54 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 var wanted = try await client.retrying { _ in try await client.missing(titles) }
                 let present = batch.filter { !wanted.contains($0.title) }.map { ($0.title, $0.size) }
                 let proven = try await client.proven(Dictionary(present, uniquingKeysWith: { first, _ in first }))
-                for (asset, file, name, mime, title, size) in batch {
-                    guard client.active else { return }
-                    if asset.mediaType == .video && !store.includeVideos { continue }
-                    do {
-                        guard size > 0 else {
-                            throw BackupError.rejected("Cannot check source size")
-                        }
-                        let taken = asset.creationDate ?? Date()
-                        var node = ""
-                        var details: VaultPhoto.Details?
-                        if wanted.contains(title) {
-                            let target = staging.appendingPathComponent(UUID().uuidString)
-                            defer { try? manager.removeItem(at: target) }
-                            try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
-                                date: taken, title: title, key: vault,
-                                width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
-                            details = VaultPhoto.details(file, mime: mime, location: asset.location)
-                            try manager.removeItem(at: file)
-                            node = try await client.retrying { tried in
-                                var stored = false
-                                if tried > 0 { stored = try await client.missing([title]).isEmpty }
-                                return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+                try await withThrowingTaskGroup(of: (at: Int, result: Result<Sent, Error>)?.self) { group in
+                    var waiting = Array(batch.indices)
+                    var sending = Set<String>()
+                    while true {
+                        while sending.count < Self.uploadsAtOnce, let next = waiting.firstIndex(where: { !sending.contains(batch[$0].title) }) {
+                            guard client.active else { throw BackupError.signedOut }
+                            let at = waiting.remove(at: next)
+                            let item = batch[at]
+                            if item.asset.mediaType == .video && !store.includeVideos { continue }
+                            let missing = wanted.contains(item.title)
+                            sending.insert(item.title)
+                            group.addTask {
+                                guard missing || !proven.contains(item.title) else { return (at, .success(("", nil))) }
+                                do {
+                                    return (at, .success(try await self.send(item, missing: missing, client: client, vault: vault, folder: folder)))
+                                } catch {
+                                    return (at, .failure(error))
+                                }
                             }
+                        }
+                        guard let answer = try await group.next() else { break }
+                        guard let (at, result) = answer else { continue }
+                        let (asset, _, name, _, title, _) = batch[at]
+                        sending.remove(title)
+                        do {
+                            let sent = try result.get()
                             wanted.remove(title)
-                        } else if !proven.contains(title) {
-                            _ = try await client.retrying { _ in
-                                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
+                            dropsInRow = 0
+                            try client.ifActive {
+                                store.markDone(key(asset), hash: title)
+                                done += 1
+                                store.progress(total: items.count + store.pendingClips, done: done)
                             }
+                            emit()
+                            if let details = sent.details {
+                                group.addTask {
+                                    await client.index(sent.node, details: details)
+                                    return nil
+                                }
+                            }
+                        } catch BackupError.rejected(let message) {
+                            try client.ifActive { hold(key(asset), name + ": " + message) }
+                        } catch where BackupClient.retryable(error) {
+                            dropped = true
+                            dropsInRow += 1
+                            if dropsInRow >= Self.maxDropsInRow { throw error }
+                            skipped = "Some items did not upload. Backup will try them again."
                         }
-                        dropsInRow = 0
-                        try client.ifActive {
-                            store.markDone(key(asset), hash: title)
-                            done += 1
-                            store.progress(total: items.count + store.pendingClips, done: done)
-                        }
-                        emit()
-                        if let details { await client.index(node, details: details) }
-                    } catch BackupError.rejected(let message) {
-                        try client.ifActive { hold(key(asset), name + ": " + message) }
-                    } catch where BackupClient.retryable(error) {
-                        dropped = true
-                        dropsInRow += 1
-                        if dropsInRow >= Self.maxDropsInRow { throw error }
-                        skipped = "Some items did not upload. Backup will try them again."
                     }
                 }
             }
@@ -364,6 +368,40 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         } catch {
             if client.active && !brief { store.finished("Backup paused. Check your connection and available space.") }
         }
+    }
+
+    private typealias Staged = (asset: PHAsset, file: URL, name: String, mime: String, title: String, size: Int)
+    private typealias Sent = (node: String, details: VaultPhoto.Details?)
+
+    private static var uploadsAtOnce: Int {
+        let device = ProcessInfo.processInfo
+        return device.isLowPowerModeEnabled || device.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 1 : 3
+    }
+
+    private func send(_ item: Staged, missing: Bool, client: BackupClient, vault: SymmetricKey, folder: String) async throws -> Sent {
+        let (asset, file, name, mime, title, size) = item
+        guard size > 0 else { throw BackupError.rejected("Cannot check source size") }
+        let taken = asset.creationDate ?? Date()
+        guard missing else {
+            let node = try await client.retrying { _ in
+                try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: nil)
+            }
+            return (node, nil)
+        }
+        let manager = FileManager.default
+        let target = staging.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: target) }
+        try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
+            date: taken, title: title, key: vault,
+            width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
+        let details = VaultPhoto.details(file, mime: mime, location: asset.location)
+        try manager.removeItem(at: file)
+        let node = try await client.retrying { tried in
+            var stored = false
+            if tried > 0 { stored = try await client.missing([title]).isEmpty }
+            return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+        }
+        return (node, details)
     }
 
     private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String,
