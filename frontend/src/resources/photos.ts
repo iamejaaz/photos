@@ -129,6 +129,7 @@ export async function fetchPage(
   params: Record<string, unknown>,
   signal?: AbortSignal,
   show?: (rows: Photo[]) => void,
+  ready?: Promise<unknown>,
 ): Promise<Page> {
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
@@ -172,6 +173,7 @@ export async function fetchPage(
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
+    await ready
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     if (include && method === 'timeline' && !args.start && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
       keepRows(page.rows)
