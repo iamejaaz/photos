@@ -461,11 +461,12 @@ async function save() {
     })
     const name = await savePersonalCopy(file)
     if (!name) return
-    const { place, latitude, longitude } = photo
+    const { camera, place, latitude, longitude } = photo
     const { saveEdits } = await import('../vault/edits')
     await saveEdits(name, {
       description: caption,
       original: photo.name,
+      ...(camera ? { camera } : {}),
       ...(place && latitude != null && longitude != null ? { place, latitude, longitude } : {}),
     }).then(
       () => toast.success(__('Saved to Photos')),

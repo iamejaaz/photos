@@ -11,6 +11,7 @@ export type Edits = {
   place?: string | null
   still?: { title: string; turn: number }
   original?: string
+  camera?: string
 }
 const known = new Map<string, Edits>()
 
@@ -30,6 +31,7 @@ export function shown(edits: Edits) {
   if (edits.description !== undefined) row.description = edits.description
   if (edits.date !== undefined) row.taken = new Date(edits.date).toISOString()
   if (edits.original) row.edited_from = edits.original
+  if (edits.camera) row.camera = edits.camera
   if (edits.latitude !== undefined && edits.longitude !== undefined)
     Object.assign(row, { latitude: edits.latitude, longitude: edits.longitude, place: edits.place ?? null })
   return row
