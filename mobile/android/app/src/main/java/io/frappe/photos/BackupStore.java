@@ -121,6 +121,7 @@ final class BackupStore {
     }
 
     boolean signOut() {
+        BackupWorker.dropUploads(context, Long.MAX_VALUE);
         SharedPreferences.Editor editor = prefs.edit();
         if (enabled()) editor.putString("paused_for", account());
         return editor.remove("vault_key").remove("site").remove("user").remove("client_id").remove("access_token").remove("refresh_token")

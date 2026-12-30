@@ -58,6 +58,8 @@ public class BackupWorker extends Worker {
     private static final int PARALLEL = 3;
     private static final Semaphore ENCRYPTING = new Semaphore(2);
     private static final long LARGE_VIDEO = 50L << 20;
+    private static final long RESUMABLE = 8L << 20;
+    private static final long UPLOAD_LIFE = 24L * 60 * 60 * 1000;
     private static final long LARGE_RUN = 100L << 20;
     private byte[] key;
     static volatile boolean running;
@@ -104,6 +106,7 @@ public class BackupWorker extends Worker {
                 return Result.success();
             }
             key = android.util.Base64.decode(client.vaultKey, android.util.Base64.NO_WRAP);
+            dropUploads(getApplicationContext(), System.currentTimeMillis() - UPLOAD_LIFE);
             String folder = client.uploadFolder();
             uploadShared(folder);
             store.attention(heldShared, heldReason);
@@ -189,7 +192,42 @@ public class BackupWorker extends Worker {
         client.checkAccount();
         if (!VaultPhoto.supported(mime))
             throw new BackupClient.Rejected("Unsupported media format");
-        File file = File.createTempFile("vault", ".penc", getApplicationContext().getCacheDir());
+        boolean keep = size >= RESUMABLE && mime.startsWith("video/");
+        File file = keep ? new File(uploads(getApplicationContext()), filename) : File.createTempFile("vault", ".penc", getApplicationContext().getCacheDir());
+        File ticket = new File(file.getPath() + ".id");
+        try {
+            if (!keep || !file.exists()) {
+                ticket.delete();
+                encrypt(file, filename, source, name, mime, size, modified);
+            }
+            file.setLastModified(System.currentTimeMillis());
+            String node = client.upload(folder, filename, file.length(), size, modified, ticket, (offset, length) -> readFile(file, offset, length));
+            keep = false;
+            sendDetails(node, VaultPhoto.details(source, mime));
+        } catch (BackupClient.Rejected | BackupClient.StorageFull e) {
+            keep = false;
+            throw e;
+        } finally {
+            if (!keep) {
+                file.delete();
+                ticket.delete();
+            }
+        }
+    }
+
+    static File uploads(Context context) {
+        File folder = new File(context.getCacheDir(), "uploads");
+        folder.mkdirs();
+        return folder;
+    }
+
+    static void dropUploads(Context context, long olderThan) {
+        File[] files = uploads(context).listFiles();
+        if (files != null) for (File file : files) if (file.lastModified() < olderThan) file.delete();
+    }
+
+    private void encrypt(File target, String filename, VaultPhoto.Source source, String name, String mime, long size, long modified) throws IOException {
+        File file = new File(target.getPath() + ".part");
         try {
             try {
                 ENCRYPTING.acquireUninterruptibly();
@@ -201,8 +239,7 @@ public class BackupWorker extends Worker {
             } catch (IOException | RuntimeException e) {
                 throw new BackupClient.Rejected("Could not encrypt this media file");
             }
-            String node = client.upload(folder, filename, file.length(), size, modified, (offset, length) -> readFile(file, offset, length));
-            sendDetails(node, VaultPhoto.details(source, mime));
+            if (!file.renameTo(target)) throw new IOException("Could not prepare the upload");
         } finally {
             file.delete();
         }

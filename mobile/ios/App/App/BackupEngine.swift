@@ -15,6 +15,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let taskIdentifier = "io.frappe.photos.backup"
     static let refreshIdentifier = "io.frappe.photos.refresh"
     private static let maxDropsInRow = 3
+    private static let resumable = 8 * 1024 * 1024
+    private static let uploadLife: TimeInterval = 24 * 60 * 60
     private let staging = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-v2", isDirectory: true)
 
     private let store = BackupStore.shared
@@ -261,6 +263,11 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
             try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
             defer { try? manager.removeItem(at: staging) }
+            try manager.createDirectory(at: BackupStore.uploads, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            for file in try manager.contentsOfDirectory(at: BackupStore.uploads, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                if (changed ?? .distantPast).timeIntervalSinceNow < -Self.uploadLife { try? manager.removeItem(at: file) }
+            }
             let folder = try await client.retrying { _ in try await client.uploadFolder() }
             try Task.checkCancellation()
             let items = assets()
@@ -412,19 +419,47 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             return (node, nil)
         }
         let manager = FileManager.default
-        let target = staging.appendingPathComponent(UUID().uuidString)
-        defer { try? manager.removeItem(at: target) }
-        try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
-            date: taken, title: title, key: vault,
-            width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
+        var keep = asset.mediaType == .video && size >= Self.resumable
+        let target = keep ? BackupStore.uploads.appendingPathComponent(title) : staging.appendingPathComponent(UUID().uuidString)
+        let ticket = BackupClient.ticket(target)
+        defer {
+            if !keep {
+                try? manager.removeItem(at: target)
+                try? manager.removeItem(at: ticket)
+            }
+        }
+        if !keep || !manager.fileExists(atPath: target.path) {
+            try? manager.removeItem(at: ticket)
+            let part = staging.appendingPathComponent(UUID().uuidString)
+            defer { try? manager.removeItem(at: part) }
+            do {
+                try await VaultPhoto.encrypt(file, to: part, name: name, mime: mime,
+                    date: taken, title: title, key: vault,
+                    width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
+                try manager.moveItem(at: part, to: target)
+            } catch {
+                keep = false
+                throw error
+            }
+        }
+        try? manager.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
         let details = VaultPhoto.details(file, mime: mime, location: asset.location)
         try manager.removeItem(at: file)
-        let node = try await client.retrying { tried in
-            var stored = false
-            if tried > 0 { stored = try await client.missing([title]).isEmpty }
-            return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+        do {
+            let node = try await client.retrying { tried in
+                var stored = false
+                if tried > 0 { stored = try await client.missing([title]).isEmpty }
+                return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+            }
+            keep = false
+            return (node, details)
+        } catch BackupError.rejected(let message) {
+            keep = false
+            throw BackupError.rejected(message)
+        } catch BackupError.storageFull(let message) {
+            keep = false
+            throw BackupError.storageFull(message)
         }
-        return (node, details)
     }
 
     private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String,

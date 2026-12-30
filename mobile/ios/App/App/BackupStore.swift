@@ -95,9 +95,12 @@ final class BackupStore {
         return keychain(account) == value
     }
 
+    static let uploads = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("photos-uploads", isDirectory: true)
+
     func signOut() {
         accountLock.lock()
         defer { accountLock.unlock() }
+        try? FileManager.default.removeItem(at: Self.uploads)
         epoch = UUID()
         setKeychain(vaultAccount, nil)
         if enabled { defaults.set("\(site)|\(user)", forKey: "photos.backup.pausedFor") }

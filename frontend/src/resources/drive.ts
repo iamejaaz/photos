@@ -82,26 +82,48 @@ async function sendChunk(path: string, chunk: Blob, signal?: AbortSignal) {
   }
 }
 
+interface Started {
+  parent: string
+  id?: string
+}
+
+async function received(id: string, file: File, signal?: AbortSignal) {
+  try {
+    const reply = await sendChunk(`uploads/${encodeURIComponent(id)}/chunk?offset=0`, new Blob(), signal)
+    return reply.received <= file.size ? reply.received : undefined
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    if (!status || status >= 500) throw error
+  }
+}
+
 type Uploaded = { name: string; title: string; parent_node: string; size: number }
 
 async function sendFile(
   file: File,
   parent: string,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  partial: Started = { parent }
 ) {
-  const session = await drive<UploadSession>(
-    'POST',
-    'uploads',
-    { parent_node: parent, filename: file.name, size: file.size, ...(file.type ? { mime: file.type } : {}) },
-    signal
-  )
-  if (!session?.upload_id || !['direct', 'chunked'].includes(session.mode))
-    throw new Error(__('Invalid upload session'))
-  const id = encodeURIComponent(session.upload_id)
-  if (session.mode === 'direct') await sendDirect(session, file, signal)
+  let offset = partial.id && (await received(partial.id, file, signal))
+  let session: UploadSession | undefined
+  if (offset === undefined || !partial.id) {
+    offset = 0
+    session = await drive<UploadSession>(
+      'POST',
+      'uploads',
+      { parent_node: parent, filename: file.name, size: file.size, ...(file.type ? { mime: file.type } : {}) },
+      signal
+    )
+    if (!session?.upload_id || !['direct', 'chunked'].includes(session.mode))
+      throw new Error(__('Invalid upload session'))
+    partial.id = session.mode === 'chunked' ? session.upload_id : undefined
+  }
+  const id = encodeURIComponent(partial.id ?? session!.upload_id)
+  if (session?.mode === 'direct') await sendDirect(session, file, signal)
   else {
-    let offset = 0
+    onProgress(offset)
     while (offset < file.size) {
       const chunk = file.slice(offset, offset + CHUNK_SIZE)
       const reply = await sendChunk(`uploads/${id}/chunk?offset=${offset}`, chunk, signal)
@@ -156,6 +178,9 @@ export async function verifyUpload(file: File, title: string, signal?: AbortSign
 
 export let indexed: Promise<void> | undefined
 
+type Kept = Started & { key: ReturnType<typeof currentKey>; encrypted: File }
+const kept = new WeakMap<File, Kept>()
+
 export async function uploadFile(
   file: File,
   parent: string,
@@ -164,14 +189,20 @@ export async function uploadFile(
 ) {
   try {
     const key = currentKey()
-    const encrypted = await encryptMedia(key, file)
+    let partial = kept.get(file)
+    if (!partial || partial.key !== key || partial.parent !== parent) partial = { key, parent, encrypted: await encryptMedia(key, file) }
+    const { encrypted } = partial
+    kept.delete(file)
     if (key !== currentKey()) throw new Error(__('Account changed'))
     const progress = (bytes: number) => onProgress(Math.min(bytes, file.size))
-    const name = await sendFile(encrypted, parent, progress, signal).catch(async (error) => {
+    const name = await sendFile(encrypted, parent, progress, signal, partial).catch(async (error) => {
+      const { status } = error as { status?: number }
+      if (partial.id && (signal?.aborted || error instanceof TypeError || status! >= 500)) kept.set(file, partial)
       if (signal?.aborted || key !== currentKey()) throw error
       // A conflict or lost finish response counts only after a verified readback.
       const verified = await verifyUpload(file, encrypted.name, signal).catch(() => undefined)
       if (!verified) throw error
+      kept.delete(file)
       return verified
     })
     if (key !== currentKey()) throw new Error(__('Account changed'))
