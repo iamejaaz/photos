@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import type { Photo } from '../resources/photos'
 import { currentKey, unlocked } from './session'
-import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, isHeic, open, seal, sodium, streamKey, type Preview } from './crypto'
+import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, isHeic, needsDecoding, open, seal, sodium, streamKey, type Preview } from './crypto'
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
@@ -447,14 +447,17 @@ export async function prepareOriginal(name: string, album?: string, keeping = tr
 export async function prepareView(name: string, album?: string) {
   const url = await prepareOriginal(name, album)
   const entry = (album ? shared : personal).get(name)
-  if (!import.meta.env.VITE_NATIVE || !entry || !isHeic(entry.meta?.mime ?? '')) return url
+  if (!entry || !needsDecoding(entry.meta?.mime ?? '')) return url
   return entry.view ?? (entry.viewing ??= showHeic(entry, url).finally(() => (entry.viewing = undefined)))
 }
 
 async function showHeic(entry: Entry, url: string) {
   try {
+    const file = await (await fetch(url)).blob()
+    const shown = isHeic(file.type) && (await createImageBitmap(file).then((image) => (image.close(), true), () => false))
+    if (shown) return url
     const { decodeHeic } = await import('./heic')
-    const { blob } = await decodeHeic(await (await fetch(url)).blob())
+    const { blob } = await decodeHeic(file)
     if (entry.url === url) entry.view = URL.createObjectURL(blob)
   } catch {
     return url

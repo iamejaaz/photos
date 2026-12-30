@@ -193,7 +193,7 @@
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
-                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ isVideo(photo) ? __('Could not play this video') : loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ isVideo(photo) ? __('Could not play this video') : loaded && isHeic(photo.mime_type) ? __('This HEIC photo could not be opened.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
                   <span
                     v-if="photo.encrypted && photo.download === 0 && !broken"
                     class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"

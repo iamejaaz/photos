@@ -111,7 +111,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { isHeic } from '../vault/crypto'
+import { needsDecoding } from '../vault/crypto'
 import { loginUrl } from '../router'
 import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
@@ -378,7 +378,7 @@ async function filesIn(folder: FileSystemDirectoryEntry): Promise<File[]> {
     if (entry.isDirectory) found.push(...(await filesIn(entry as FileSystemDirectoryEntry)))
     else {
       const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
-      if (/^(image|video)\//.test(file.type) || isHeic(file.name)) found.push(file)
+      if (/^(image|video)\//.test(file.type) || needsDecoding(file.name)) found.push(file)
     }
   }
   return found

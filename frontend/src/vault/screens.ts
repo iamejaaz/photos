@@ -1,4 +1,4 @@
-import { base64, decode, type FileWrap, isHeic, open, seal, sodium } from './crypto'
+import { base64, decode, type FileWrap, needsDecoding, open, seal, sodium } from './crypto'
 import { currentKey } from './session'
 import { privateCall } from './transport'
 
@@ -8,10 +8,13 @@ const LIMIT = 2 * 1024 * 1024 - 64
 type Key = ReturnType<typeof currentKey>
 
 const viewable = (mime: string) => /^image\/jpe?g$/.test(mime)
-export const wantsScreen = (mime: string, size: number) => (viewable(mime) ? size > LARGE : isHeic(mime))
+export const wantsScreen = (mime: string, size: number) => (viewable(mime) ? size > LARGE : needsDecoding(mime))
 
 async function shrink(image: Blob) {
-  const bitmap = await createImageBitmap(image)
+  const bitmap = await createImageBitmap(image).catch(async () => {
+    const { decodeHeic } = await import('./heic')
+    return createImageBitmap((await decodeHeic(image)).blob)
+  })
   try {
     const scale = Math.min(1, EDGE / Math.max(bitmap.width, bitmap.height))
     const canvas = document.createElement('canvas')

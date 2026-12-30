@@ -2,7 +2,7 @@ import { reactive, watch } from 'vue'
 import { toast } from 'frappe-ui'
 import { addToAlbum, albumAccount, getAlbumFiles, requireAlbumUpload } from '../resources/albums'
 import { enrolled, currentKey, requestUnlock, vaultCall } from '../vault/session'
-import { encryptedName, isHeic, supportedMime } from '../vault/crypto'
+import { encryptedName, isHeic, labelled, supportedMime } from '../vault/crypto'
 import { getUploadFolder } from '../resources/photos'
 import { indexed, pause, uploadFile, uploadLegacyFile, verifyUpload } from '../resources/drive'
 
@@ -133,6 +133,7 @@ export async function uploadPhotos(files: File[], album?: string, known?: string
     }
     if (!window.confirm(__('Album uploads are unencrypted and readable on the server. Continue?'))) return []
   }
+  if (enrolled.value !== false) files = files.map(labelled)
   const media = files.filter((file) => supportedMime(file.type))
   if (media.length !== files.length) {
     const rejected = files.filter((file) => !supportedMime(file.type))
@@ -265,7 +266,7 @@ async function run() {
 
 const DAMAGED = /could not be decoded|cannot decode the data|Invalid media|Unsupported media/i
 
-const heicError = () => __('HEIC photos are not supported here.')
+const heicError = () => __('This HEIC photo could not be read.')
 
 function plainError(error?: string, type = '') {
   if (!error) return __('Upload failed. Try again.')
@@ -330,7 +331,7 @@ function finish() {
   )
 }
 
-export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif'
+export const MEDIA_TYPES = 'image/*,video/*,image/heic,image/heif,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2,.pef,.srw'
 
 export function chooseFiles(accept: string, onPick: (files: File[]) => void) {
   const input = document.createElement('input')

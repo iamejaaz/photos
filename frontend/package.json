@@ -23,6 +23,7 @@
     "html-to-image": "1.11.13",
     "idb-keyval": "^6.2.0",
     "leaflet": "1.9.4",
+    "libheif-js": "1.23.7",
     "libsodium-wrappers-sumo": "0.8.4",
     "onnxruntime-web": "1.24.3",
     "pinia": "^3.0.4",
