@@ -93,3 +93,7 @@ export function sharedWith(album: { general: 'public' | 'site' | null; people?: 
   if (album.general === 'site') return __('{0} and everyone on this site', [people])
   return __('Shared with {0}', [people])
 }
+
+export const isComputer = () =>
+  window.matchMedia('(min-width: 768px) and (hover: hover) and (pointer: fine)').matches &&
+  !(navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform))

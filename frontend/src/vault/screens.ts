@@ -51,7 +51,7 @@ let queue: Promise<unknown> = Promise.resolve()
 export function saveScreen(key: Key, node: string, id: string, wrap: FileWrap, original: Blob, image = original) {
   const job = queue.then(async () => {
     if (!wantsScreen(original.type, original.size) || currentKey() !== key) return false
-    const small = await shrink(image)
+    const small = await shrink(image).catch(() => null)
     if (!small || small.size > LIMIT || (viewable(original.type) && small.size >= original.size)) return false
     const plain = new Uint8Array(small.size + 1)
     plain[0] = Number(await moves(original))

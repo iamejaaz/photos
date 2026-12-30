@@ -503,9 +503,9 @@ async function addScreen(name: string, entry: Entry, view: string) {
 export async function fillScreen(name: string, signal: AbortSignal) {
   const key = currentKey()
   const entry = personal.get(name)
-  if (!entry?.own || !entry.still || entry.small) return
+  if (!entry?.own || !entry.still || entry.small) return true
   const file = await (await readEncrypted('original', name, signal, undefined, 'low')).blob()
-  entry.small = await saveScreen(key, name, entry.id!, entry.still, await decryptBlob(key, entry.title, file, entry.wrap))
+  return (entry.small = await saveScreen(key, name, entry.id!, entry.still, await decryptBlob(key, entry.title, file, entry.wrap)))
 }
 
 async function openVideo(name: string, entry: Entry, album?: string) {

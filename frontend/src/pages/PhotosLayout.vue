@@ -164,7 +164,7 @@ import PhotosSidebar from '../components/PhotosSidebar.vue'
 import { closeOverlay, overlayOpen, useBackClose } from '../composables/useBackClose'
 import { changeZoom, hasNewShares } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
-import { menuOpen } from '../utils'
+import { isComputer, menuOpen } from '../utils'
 import {
   exportFailed,
   exportProgress,
@@ -301,7 +301,7 @@ const signIn = () => window.location.assign(loginUrl(route.fullPath))
 const wide = useMediaQuery('(min-width: 768px)')
 const isDesktop = ref(wide.value)
 if (!import.meta.env.VITE_NATIVE)
-  watch(() => unlocked.value && isDesktop.value, (ready, _, cleanup) => {
+  watch(() => unlocked.value && isDesktop.value && isComputer(), (ready, _, cleanup) => {
     if (!ready) return
     const controller = new AbortController()
     cleanup(() => controller.abort())

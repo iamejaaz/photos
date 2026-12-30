@@ -2,6 +2,7 @@ import { call } from 'frappe-ui'
 import { lightbox } from '../data/viewer'
 import type { Page } from '../resources/photos'
 import { fillScreen, hydrate } from './media'
+import { savedValue, saveValue } from './packets'
 import { LARGE, wantsScreen } from './screens'
 import { currentKey } from './session'
 
@@ -16,9 +17,12 @@ async function fill(signal: AbortSignal) {
   await idle(signal)
   const key = currentKey()
   const stopped = () => signal.aborted || currentKey() !== key
+  const saved = await savedValue('no-screen')
+  const skip = new Set<string>(saved ? JSON.parse(new TextDecoder().decode(saved)) : [])
+  const version = (row: Page['rows'][number]) => `${row.name}:${row.file_size}`
   for (let start = 0, more = true; more && !stopped(); ) {
     const page = (await call('photos.api.photos.timeline', { start, limit: 500, encrypted: 1 })) as Page
-    const rows = page.rows.filter((row) => row.encrypted && row.own && !row.screen && row.file_size > LARGE)
+    const rows = page.rows.filter((row) => row.encrypted && row.own && !row.screen && row.file_size > LARGE && !skip.has(version(row)))
     for (let at = 0; at < rows.length && !stopped(); at += 24) {
       const chunk = rows.slice(at, at + 24)
       const scope = new AbortController()
@@ -29,7 +33,10 @@ async function fill(signal: AbortSignal) {
           if (row.metadata !== 'encrypted' || !wantsScreen(row.mime_type, row.file_size)) continue
           await idle(signal)
           if (stopped()) return
-          await fillScreen(row.name, signal).catch(() => {})
+          const made = await fillScreen(row.name, signal).catch(() => true)
+          if (made || stopped()) continue
+          skip.add(version(row))
+          saveValue('no-screen', new TextEncoder().encode(JSON.stringify([...skip])))
         }
       } finally {
         scope.abort()

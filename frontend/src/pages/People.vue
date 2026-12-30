@@ -147,7 +147,7 @@ import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PhotosHeader from '../components/PhotosHeader.vue'
 import { openSettings, settings } from '../data/dialogs'
-import { itemCount } from '../utils'
+import { isComputer, itemCount } from '../utils'
 import { mergedToast } from '../data/actions'
 import { pickAndUpload } from '../data/uploads'
 
@@ -177,7 +177,7 @@ watch(limit, async () => {
     limit.value += PAGE
 })
 watch(showHidden, () => (limit.value = PAGE))
-const onComputer = !import.meta.env.VITE_NATIVE && window.matchMedia('(min-width: 768px)').matches
+const onComputer = !import.meta.env.VITE_NATIVE && isComputer()
 const canFind = computed(() => unlocked.value && Boolean(data.value?.scan_on))
 const starting = ref(false)
 async function findPeople() {
