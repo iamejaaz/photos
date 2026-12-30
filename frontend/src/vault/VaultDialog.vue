@@ -415,7 +415,7 @@ async function ready(key: VaultKey, save = false) {
   }
 }
 
-useBackClose(() => true, closeVault)
+useBackClose(() => !(loading.value && first.value), closeVault)
 onMounted(load)
 watch(offline, (now) => !now && !account.value && !loading.value && load())
 onBeforeUnmount(() => {
