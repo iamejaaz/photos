@@ -6,6 +6,7 @@ import { getSessionUser, userResource } from '@/boot/session'
 import { translationPlugin } from '@/boot/translation'
 import App from './App.vue'
 import { offline } from './native/offline'
+import { keepPage } from './keptPage'
 import { retryFailedImages } from './retryImages'
 import { watchKeyboard } from './keyboard'
 import { watchProblems } from './data/problems'
@@ -14,6 +15,7 @@ import { sodium } from './vault/crypto'
 import router from './router'
 import { animatePageChanges } from './pageTransitions'
 
+if (!import.meta.env.VITE_NATIVE && import.meta.env.PROD) keepPage()
 retryFailedImages()
 watchProblems()
 watchKeyboard()

@@ -5,7 +5,7 @@ import { base64, chunkBytes, decode, decryptBlob, decryptLive, decryptPreview, i
 import { type OpenAlbum, albumContext, libraryWrap, ownerDetails } from './albums'
 import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
-import { keepOriginal, keptOriginal, savePacket, savedPacket, savedPackets } from './packets'
+import { fileKey, keepOriginal, keptOriginal, savePacket, savedPacket, savedPackets } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
 import { openScreen, saveScreen, wantsScreen } from './screens'
 import { turnImage, videoTurn } from './turn'
@@ -30,6 +30,7 @@ type Entry = {
   stream?: Awaited<ReturnType<typeof openStream>>
   opening?: Promise<string>
   whole?: boolean
+  reopened?: boolean
   url?: string
   small?: boolean
   screen?: string
@@ -515,12 +516,14 @@ async function openVideo(name: string, entry: Entry, album?: string) {
     album ? 'photos.api.album_keys.chunks' : 'photos.api.vault.chunks',
     { node: name, album }
   )
+  const file = entry.own ? fileKey(name) : undefined
   const source = {
     header: decode(header, 24),
     macs: decode(macs, 8 * Math.ceil(size / chunkBytes)),
     start: 8 + entry.packetSize! + 24,
     size,
     chunk: chunkBytes,
+    kept: file ? { key: file, stamp: entry.digest!, fresh: !!entry.reopened } : undefined,
   }
   const secret = await streamKey(key, entry.id!, entry.still!, versionKey)
   const stream = await openStream(mediaPath('original', name, album), mime, { ...source, key: secret })
@@ -588,7 +591,8 @@ export async function prepareVideo(name: string, album?: string, preload = 0): P
 export function streamFailed(name: string, src: string, album?: string) {
   const entry = (album ? shared : personal).get(name)
   if (entry?.stream?.url === src) {
-    entry.whole = true
+    if (entry.reopened) entry.whole = true
+    entry.reopened = true
     entry.stream.close()
     entry.stream = undefined
   }

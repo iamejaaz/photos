@@ -654,7 +654,7 @@ import {
   trash,
 } from '../data/actions'
 import { editMetadata, openShare, editing as metadataEdits, sharePhotos } from '../data/dialogs'
-import { addressedPhoto, albumActions, openLightbox, lightbox } from '../data/viewer'
+import { addressedPhoto, albumActions, openAside, openLightbox, lightbox } from '../data/viewer'
 import { notifyUploaded } from '../data/uploads'
 import { useBottomBar } from '../data/bottomBar'
 import InfoRow from './InfoRow.vue'
@@ -1355,15 +1355,7 @@ async function openCopy(name: string) {
   notifyUploaded(true, [name])
   const row = await getPhotoRow(name).catch(() => null)
   if (!row || !lightbox.open || activeFeed.value !== previous) return
-  const copy = createStaticFeed([row])
-  openLightbox(copy, row.name)
-  watch(
-    () => lightbox.open,
-    () => {
-      if (activeFeed.value === copy) activeFeed.value = previous
-    },
-    { once: true },
-  )
+  openAside([row], row.name)
 }
 
 async function removeCurrent() {

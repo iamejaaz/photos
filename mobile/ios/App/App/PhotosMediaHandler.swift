@@ -12,6 +12,7 @@ final class PhotosMediaHandler: NSObject, WKURLSchemeHandler {
     private static let keepBlocks = 32
     private static let keepFiles = 2
     private static let keepVideos = 3
+    private static let keepVideoBytes = 200 << 20
 
     private let net = DispatchQueue(label: "photos.media.net", qos: .userInitiated)
     private lazy var session: URLSession = {
@@ -83,13 +84,14 @@ final class PhotosMediaHandler: NSObject, WKURLSchemeHandler {
         net.async { self.files.removeAll() }
     }
 
-    func openVideo(path: String, mime: String, key: [UInt8], header: [UInt8], macs: [UInt8], start: Int, size: Int, done: @escaping (String?) -> Void) {
+    func openVideo(path: String, mime: String, key: [UInt8], header: [UInt8], macs: [UInt8], start: Int, size: Int, kept: URL?, fresh: Bool, done: @escaping (String?) -> Void) {
         net.sync {
             let site = self.access.origin
             guard let url = URL(string: site + path), PhotosTransport.allows(url, site: site),
                   url.path.range(of: "^/api/method/photos\\.api\\.[a-z_.]+\\z", options: .regularExpression) != nil,
                   let reader = PhotosVideoReader(key: key, header: header, macs: macs, start: start, size: size, load: { range, total, done in
-                      self.download(url, range: range, total: total, done: done)
+                      guard let kept, total <= Self.keepVideoBytes else { return self.download(url, range: range, total: total, done: done) }
+                      return self.keptPart(url, file: kept.appendingPathComponent(String(range.lowerBound)), fresh: fresh, range: range, total: total, done: done)
                   }) else { return done(nil) }
             let safe = mime.range(of: "^video/[A-Za-z0-9.+-]+\\z", options: .regularExpression) != nil
             let video = Video(id: UUID().uuidString.lowercased(), mime: safe ? mime : "application/octet-stream", reader: reader)
@@ -145,6 +147,33 @@ final class PhotosMediaHandler: NSObject, WKURLSchemeHandler {
         _ = reader.read(range) { piece in
             guard let piece else { return done(nil) }
             self.gather(reader, range.lowerBound + piece.count..<range.upperBound, into: data + piece, done: done)
+        }
+    }
+
+    private func keptPart(_ url: URL, file: URL, fresh: Bool, range: Range<Int>, total: Int, done: @escaping (Data?) -> Void) -> () -> Void {
+        var stopped = false
+        var cancel = {}
+        disk.async {
+            let folder = file.deletingLastPathComponent(), fm = FileManager.default
+            let saved = fresh ? nil : try? Data(contentsOf: file)
+            if saved?.count == range.count { try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: folder.path) }
+            self.net.async {
+                guard !stopped else { return }
+                if let saved, saved.count == range.count { return done(saved) }
+                cancel = self.download(url, range: range, total: total) { data in
+                    if let data {
+                        self.disk.async {
+                            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                            try? data.write(to: file, options: .atomic)
+                        }
+                    }
+                    done(data)
+                }
+            }
+        }
+        return {
+            stopped = true
+            cancel()
         }
     }
 

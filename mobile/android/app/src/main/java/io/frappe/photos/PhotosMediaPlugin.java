@@ -14,6 +14,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -48,7 +51,8 @@ public class PhotosMediaPlugin extends Plugin {
             key = bytes(call, "key");
             if (!path.matches("/api/method/photos\\.api\\.[\\w.]+(\\?[^#\\s]*)?") || number(call, "chunk") != PhotosVideoReader.CHUNK) throw new IOException("Invalid video");
             PhotosVideoReader video = new PhotosVideoReader(PhotosMediaHandler.origin + path, mime.matches("video/[\\w.+-]+") ? mime : "application/octet-stream",
-                key, bytes(call, "header"), bytes(call, "macs"), number(call, "start"), number(call, "size"));
+                key, bytes(call, "header"), bytes(call, "macs"), number(call, "start"), number(call, "size"),
+                keptFolder(call), call.getObject("kept", new JSObject()).optBoolean("fresh"));
             PhotosVideoReader.add(id, video);
             PhotosVideoReader.POOL.execute(() -> {
                 try {
@@ -131,6 +135,17 @@ public class PhotosMediaPlugin extends Plugin {
                 if (photo != null) photo.recycle();
             }
         });
+    }
+
+    private File keptFolder(PluginCall call) throws IOException {
+        JSObject kept = call.getObject("kept");
+        if (kept == null) return null;
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest((kept.optString("key") + "|" + kept.optString("stamp")).getBytes(StandardCharsets.UTF_8));
+            return new File(new File(getContext().getCacheDir(), "media"), "video-" + Base64.encodeToString(hash, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
     }
 
     private static byte[] bytes(PluginCall call, String name) {

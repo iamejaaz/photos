@@ -2,6 +2,9 @@ package io.frappe.photos;
 
 import com.goterl.lazysodium.interfaces.SecretStream;
 import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
@@ -22,7 +25,7 @@ import java.util.concurrent.Future;
 final class PhotosVideoReader {
     static final int CHUNK = 4 << 20;
     static final ExecutorService POOL = Executors.newCachedThreadPool();
-    private static final int VIDEOS = 3, KEEP = 8, AHEAD = 2, RETRIES = 2;
+    private static final int VIDEOS = 3, KEEP = 8, AHEAD = 2, RETRIES = 2, KEEP_BYTES = 200 << 20;
     private static final int MAC = 16, PREFIX = 8, STRIDE = CHUNK + SecretStream.ABYTES;
     private static final Map<String, PhotosVideoReader> OPEN = new LinkedHashMap<>(VIDEOS, 0.75f, true);
 
@@ -32,6 +35,8 @@ final class PhotosVideoReader {
     private final byte[] key = new byte[SecretStream.KEYBYTES], macs, chain;
     private final long start, total;
     private final int last;
+    private final File kept;
+    private final boolean fresh;
     private final Map<Integer, Slot> slots = new LinkedHashMap<>(KEEP, 0.75f, true);
     private Set<Integer> wanted, copying = new HashSet<>();
     private boolean awake, closed;
@@ -69,7 +74,7 @@ final class PhotosVideoReader {
         }
     }
 
-    PhotosVideoReader(String url, String mime, byte[] key, byte[] header, byte[] macs, long start, long size) throws IOException {
+    PhotosVideoReader(String url, String mime, byte[] key, byte[] header, byte[] macs, long start, long size, File kept, boolean fresh) throws IOException {
         long chunks = (size + CHUNK - 1) / CHUNK;
         if (size <= 0 || size > 1L << 53 || start < 0 || start > Integer.MAX_VALUE || key.length != SecretStream.KEYBYTES
                 || header.length != SecretStream.HEADERBYTES || macs.length != chunks * PREFIX) throw new IOException("Invalid media stream");
@@ -80,6 +85,8 @@ final class PhotosVideoReader {
         this.size = size;
         last = (int) chunks - 1;
         total = start + size + chunks * SecretStream.ABYTES;
+        this.kept = total <= KEEP_BYTES ? kept : null;
+        this.fresh = fresh;
         wanted = new HashSet<>(Arrays.asList(0, last));
         chain = new byte[macs.length];
         System.arraycopy(header, MAC, chain, 0, PREFIX);
@@ -213,7 +220,7 @@ final class PhotosVideoReader {
     private void load(int index, Slot slot) {
         byte[] bytes = null;
         try {
-            bytes = decrypt(index, download(start + (long) index * STRIDE, slot));
+            bytes = decrypt(index, sealed(index, slot));
         } catch (IOException | InterruptedException | RuntimeException | OutOfMemoryError ignored) {}
         synchronized (this) {
             if (!slot.dropped) {
@@ -222,6 +229,37 @@ final class PhotosVideoReader {
                 if (slot.failed) slots.remove(index);
                 notifyAll();
             } else if (bytes != null) Arrays.fill(bytes, (byte) 0);
+        }
+    }
+
+    private byte[] sealed(int index, Slot slot) throws IOException, InterruptedException {
+        long from = start + (long) index * STRIDE;
+        if (kept == null) return download(from, slot);
+        File file = new File(kept, String.valueOf(index));
+        int length = (int) (Math.min(from + STRIDE, total) - from);
+        if (!fresh && file.length() == length) {
+            try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+                byte[] saved = new byte[length];
+                in.readFully(saved);
+                kept.setLastModified(System.currentTimeMillis());
+                return saved;
+            } catch (IOException ignored) {}
+        }
+        byte[] bytes = download(from, slot);
+        keep(file, bytes);
+        return bytes;
+    }
+
+    private void keep(File file, byte[] bytes) {
+        File part = null;
+        try {
+            if (!kept.isDirectory() && !kept.mkdirs()) return;
+            part = File.createTempFile("part", null, kept);
+            try (FileOutputStream out = new FileOutputStream(part)) { out.write(bytes); }
+            if (part.renameTo(file)) part = null;
+        } catch (IOException ignored) {
+        } finally {
+            if (part != null) part.delete();
         }
     }
 

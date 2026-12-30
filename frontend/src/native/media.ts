@@ -13,6 +13,7 @@ type PhotosMediaPlugin = {
     start: number
     size: number
     chunk: number
+    kept?: { key: string; stamp: string; fresh: boolean }
   }): Promise<{ id: string; url: string }>
   readVideo(options: { id: string; from: number; to: number }): Promise<{ data: string }>
   wakeVideo(options: { id: string }): Promise<void>
