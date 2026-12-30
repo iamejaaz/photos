@@ -144,7 +144,7 @@ async function readPreview(name: string, signal: AbortSignal, album?: string): P
   throw new Error()
 }
 
-async function readPreviews(names: string[], signal: AbortSignal, album?: string) {
+export async function readPreviews(names: string[], signal: AbortSignal, album?: string) {
   const found = new Map<string, Sealed>()
   if (names.length < 2) return found
   try {

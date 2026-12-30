@@ -1,5 +1,6 @@
 import AVFoundation
 import BackgroundTasks
+import Clibsodium
 import CoreLocation
 import CryptoKit
 import Foundation
@@ -954,5 +955,165 @@ enum VaultPhoto {
             return data
         }
         guard try input.seekToEnd() == size, Self.title(checksum, key) == title else { throw BackupError.rejected("Media changed during backup") }
+    }
+}
+
+final class FreeSpace {
+    private static let confirmedFor: TimeInterval = 15 * 60
+    private let store = BackupStore.shared
+    private let engine = BackupEngine.shared
+    private let site: String, user: String
+    private let lock = NSLock()
+    private var found: [String: PHAsset] = [:]
+    private var confirmed: [String: Date] = [:]
+    var stopped = false
+
+    init() {
+        site = store.site
+        user = store.user
+    }
+
+    private func check() throws {
+        guard !stopped, store.site == site, store.user == user else { throw CancellationError() }
+    }
+
+    private func resources(_ asset: PHAsset) -> (still: PHAssetResource, clip: PHAssetResource?)? {
+        guard asset.sourceType == .typeUserLibrary, asset.canPerform(.delete) else { return nil }
+        let all = PHAssetResource.assetResources(for: asset)
+        let main: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
+        let live = asset.mediaSubtypes.contains(.photoLive)
+        guard all.count == (live ? 2 : 1), let still = all.first(where: { $0.type == main }) else { return nil }
+        let clip = all.first { $0.type == .pairedVideo }
+        return live == (clip != nil) ? (still, clip) : nil
+    }
+
+    private func read(_ resource: PHAssetResource, _ body: @escaping (Data) throws -> Void) async throws {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        let manager = PHAssetResourceManager.default()
+        try await VaultPhoto.request { (finish: @escaping (Result<Void, Error>) -> Void) in
+            let id = manager.requestData(for: resource, options: options) { bytes in
+                do { try body(bytes) } catch { finish(.failure(error)) }
+            } completionHandler: { error in
+                if let error { finish(.failure(error)) } else { finish(.success(())) }
+            }
+            return { manager.cancelDataRequest(id) }
+        }
+    }
+
+    private func title(_ resource: PHAssetResource, _ key: SymmetricKey) async throws -> (title: String, size: Int) {
+        var hash = SHA256()
+        var size = 0
+        try await read(resource) { bytes in
+            hash.update(data: bytes)
+            size += bytes.count
+        }
+        return (VaultPhoto.title(hash.finalize().map { String(format: "%02x", $0) }.joined(), key), size)
+    }
+
+    func find(progress: (Int, Int) -> Void) async throws -> [[String: Any]] {
+        let client = BackupClient(store: store, wifiOnly: false)
+        guard let key = client.vault else { throw BackupError.failed("Locked") }
+        let assets = engine.assets().filter { store.isDone(engine.key($0)) }
+        var rows: [[String: Any]] = []
+        for start in stride(from: 0, to: assets.count, by: 8) {
+            try check()
+            progress(start, assets.count)
+            var batch: [(asset: PHAsset, still: String, clip: String?, size: Int, total: Int)] = []
+            var sizes: [String: Int] = [:]
+            for asset in assets[start..<min(start + 8, assets.count)] {
+                try check()
+                guard let parts = resources(asset), let still = try? await title(parts.still, key) else { continue }
+                var clip: (title: String, size: Int)?
+                if let resource = parts.clip {
+                    guard store.isDone("live:" + engine.key(asset)), let read = try? await title(resource, key) else { continue }
+                    clip = read
+                }
+                sizes[still.title] = still.size
+                if let clip { sizes[clip.title] = clip.size }
+                batch.append((asset, still.title, clip?.title, still.size, still.size + (clip?.size ?? 0)))
+            }
+            let proven = try await client.proven(sizes)
+            for item in batch {
+                let id = engine.key(item.asset)
+                let stored = proven.contains(item.still) && (item.clip.map { proven.contains($0) } ?? true)
+                if !stored && item.clip != nil { continue }
+                lock.withLock {
+                    found[id] = item.asset
+                    if stored { confirmed[id] = Date() }
+                }
+                rows.append(["id": id, "size": item.total, "taken": Int((item.asset.creationDate ?? Date()).timeIntervalSince1970 * 1000), "stored": stored])
+            }
+        }
+        try check()
+        return rows
+    }
+
+    func match(_ id: String, key: Data, header: Data, macs: Data) async throws -> Bool {
+        try check()
+        guard let asset = lock.withLock({ found[id] }), let parts = resources(asset), parts.clip == nil,
+              let same = VaultPhoto.SameContent(key: key, header: header, macs: macs) else { return false }
+        try await read(parts.still) { same.add($0) }
+        guard same.finish() else { return false }
+        try check()
+        lock.withLock { confirmed[id] = Date() }
+        return true
+    }
+
+    func remove(_ ids: Set<String>) async throws -> Bool {
+        try check()
+        let known = lock.withLock { confirmed.filter { ids.contains($0.key) && -$0.value.timeIntervalSinceNow < Self.confirmedFor } }
+        let assets = engine.assets().filter { known[engine.key($0)] != nil }
+        guard assets.count == ids.count, !assets.isEmpty else { throw BackupError.conflict }
+        do {
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets as NSArray) }
+            return true
+        } catch let error as PHPhotosError where error.code == .userCancelled {
+            return false
+        }
+    }
+}
+
+extension VaultPhoto {
+    final class SameContent {
+        private var state = crypto_secretstream_xchacha20poly1305_state()
+        private let macs: [UInt8]
+        private var waiting = Data()
+        private var at = 0
+        private var same = true
+
+        init?(key: Data, header: Data, macs: Data) {
+            guard key.count == 32, header.count == 24, !macs.isEmpty, macs.count % 8 == 0 else { return nil }
+            self.macs = Array(macs)
+            guard crypto_secretstream_xchacha20poly1305_init_pull(&state, Array(header), Array(key)) == 0 else { return nil }
+        }
+
+        deinit { sodium_memzero(&state, MemoryLayout.size(ofValue: state)) }
+
+        func add(_ bytes: Data) {
+            guard same else { return }
+            waiting.append(bytes)
+            while same, waiting.count > 4 << 20 {
+                push(Array(waiting.prefix(4 << 20)), tag: 0)
+                waiting = Data(waiting.dropFirst(4 << 20))
+            }
+        }
+
+        func finish() -> Bool {
+            guard same, !waiting.isEmpty else { return false }
+            push(Array(waiting), tag: 3)
+            return same && at == macs.count
+        }
+
+        private func push(_ plain: [UInt8], tag: UInt8) {
+            var cipher = [UInt8](repeating: 0, count: plain.count + 17)
+            guard at + 8 <= macs.count,
+                  crypto_secretstream_xchacha20poly1305_push(&state, &cipher, nil, plain, UInt64(plain.count), nil, 0, tag) == 0 else {
+                same = false
+                return
+            }
+            same = cipher[(plain.count + 1)..<(plain.count + 9)].elementsEqual(macs[at..<(at + 8)])
+            at += 8
+        }
     }
 }

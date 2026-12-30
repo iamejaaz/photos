@@ -17,6 +17,10 @@ import android.webkit.URLUtil;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -41,6 +45,7 @@ import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -62,10 +67,23 @@ public class PhotosBackupPlugin extends Plugin {
     private boolean scheduled;
     private static WeakReference<PhotosBackupPlugin> instance = new WeakReference<>(null);
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService freeing = Executors.newSingleThreadExecutor();
+    private ActivityResultLauncher<IntentSenderRequest> removal;
+    private PluginCall removing;
+    private volatile FreeSpace freeSpace;
 
     @Override
     public void load() {
         instance = new WeakReference<>(this);
+        removal = bridge.registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), (result) -> {
+            AppLock.trip(false);
+            PluginCall call = removing;
+            removing = null;
+            if (call == null) return;
+            JSObject answer = new JSObject();
+            answer.put("removed", result.getResultCode() == android.app.Activity.RESULT_OK);
+            call.resolve(answer);
+        });
         io.execute(() -> deleteChildren(new File(getContext().getCacheDir(), "share")));
         ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);
         connectivity.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
@@ -119,6 +137,7 @@ public class PhotosBackupPlugin extends Plugin {
         status.put("total", store.total());
         status.put("done", store.done());
         status.put("backedUp", store.backedUp());
+        status.put("canFree", Build.VERSION.SDK_INT >= 31);
         status.put("lastRun", store.lastRun() > 0 ? store.lastRun() : null);
         status.put("lastError", store.lastError().isEmpty() ? null : store.lastError());
         status.put("attention", store.attention());
@@ -275,6 +294,115 @@ public class PhotosBackupPlugin extends Plugin {
         store.releaseHeld();
         BackupScheduler.runNow(getContext(), store, call.getBoolean("anyNetwork", false), true);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void findCopies(PluginCall call) {
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        if (Build.VERSION.SDK_INT < 31) {
+            call.reject("Not supported");
+            return;
+        }
+        if (!BackupWorker.readsLocation(getContext())) {
+            AppLock.trip(true);
+            requestPermissionForAlias("mediaLocation", call, "findResult");
+            return;
+        }
+        find(call, store);
+    }
+
+    @PermissionCallback
+    private void findResult(PluginCall call) {
+        AppLock.trip(false);
+        BackupStore store = requireStore(call);
+        if (store == null) return;
+        if (Build.VERSION.SDK_INT < 31 || !BackupWorker.readsLocation(getContext())) {
+            call.reject("Location access is off", "LOCATION");
+            return;
+        }
+        find(call, store);
+    }
+
+    @RequiresApi(31)
+    private void find(PluginCall call, BackupStore store) {
+        FreeSpace previous = freeSpace;
+        if (previous != null) previous.stopped = true;
+        FreeSpace space = new FreeSpace(getContext(), store);
+        freeSpace = space;
+        freeing.execute(() -> {
+            try {
+                JSObject result = new JSObject();
+                result.put("items", space.find((done, total) -> {
+                    JSObject progress = new JSObject();
+                    progress.put("done", done);
+                    progress.put("total", total);
+                    notifyListeners("freeProgress", progress);
+                }));
+                call.resolve(result);
+            } catch (IOException | RuntimeException e) {
+                call.reject("Could not check this phone");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopFinding(PluginCall call) {
+        FreeSpace space = freeSpace;
+        freeSpace = null;
+        if (space != null && Build.VERSION.SDK_INT >= 31) space.stopped = true;
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void matchCopy(PluginCall call) {
+        FreeSpace space = freeSpace;
+        if (space == null || Build.VERSION.SDK_INT < 31) {
+            call.reject("Nothing to check");
+            return;
+        }
+        freeing.execute(() -> {
+            try {
+                JSObject result = new JSObject();
+                result.put("match", space.match(call.getString("id", ""), decode(call, "key"), decode(call, "header"), decode(call, "macs")));
+                call.resolve(result);
+            } catch (IOException | RuntimeException e) {
+                call.reject("Could not check this item");
+            }
+        });
+    }
+
+    private static byte[] decode(PluginCall call, String name) {
+        return android.util.Base64.decode(call.getString(name, ""), android.util.Base64.NO_WRAP);
+    }
+
+    @PluginMethod
+    public void removeCopies(PluginCall call) {
+        FreeSpace space = freeSpace;
+        JSArray ids = call.getArray("ids");
+        if (space == null || ids == null || removing != null || Build.VERSION.SDK_INT < 31) {
+            call.reject("Nothing to remove");
+            return;
+        }
+        Set<String> wanted = new HashSet<>();
+        for (int i = 0; i < ids.length(); i++) wanted.add(ids.optString(i));
+        freeing.execute(() -> {
+            try {
+                List<BackupWorker.Item> items = space.removable(wanted);
+                if (items.size() != wanted.size()) {
+                    call.reject("Some items changed", "CHANGED");
+                    return;
+                }
+                PendingIntent request = space.request(items);
+                getActivity().runOnUiThread(() -> {
+                    removing = call;
+                    AppLock.trip(true);
+                    removal.launch(new IntentSenderRequest.Builder(request.getIntentSender()).build());
+                });
+            } catch (IOException | RuntimeException e) {
+                call.reject("Could not remove these items");
+            }
+        });
     }
 
     @PluginMethod

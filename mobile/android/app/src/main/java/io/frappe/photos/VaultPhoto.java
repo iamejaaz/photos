@@ -208,6 +208,30 @@ final class VaultPhoto {
         }
     }
 
+    static boolean sameContent(InputStream input, long size, byte[] key, byte[] header, byte[] macs) throws IOException {
+        if (size <= 0 || key.length != 32 || header.length != SecretStream.HEADERBYTES || macs.length != 8 * ((size + CHUNK - 1) / CHUNK)) return false;
+        SecretStream.State state = new SecretStream.State();
+        byte[] plain = new byte[(int) Math.min(size, CHUNK)], cipher = new byte[plain.length + SecretStream.ABYTES];
+        try (DataInputStream in = new DataInputStream(input)) {
+            if (SODIUM.crypto_secretstream_xchacha20poly1305_init_pull(state, header, key) != 0) return false;
+            int at = 0;
+            for (long left = size; left > 0; left -= CHUNK, at += 8) {
+                int n = (int) Math.min(CHUNK, left);
+                in.readFully(plain, 0, n);
+                byte tag = left == n ? SecretStream.TAG_FINAL : SecretStream.TAG_MESSAGE;
+                if (SODIUM.crypto_secretstream_xchacha20poly1305_push(state, cipher, null, plain, n, null, 0, tag) != 0) return false;
+                for (int i = 0; i < 8; i++) if (cipher[n + 1 + i] != macs[at + i]) return false;
+            }
+            return in.read() == -1;
+        } catch (java.io.EOFException changed) {
+            return false;
+        } finally {
+            state.clear();
+            java.util.Arrays.fill(state.k, (byte) 0);
+            java.util.Arrays.fill(key, (byte) 0);
+        }
+    }
+
     private static void checkPreview(DataInputStream in, byte[] fileKey, String id, int length, long size) throws IOException {
         byte[] preview = open(in, fileKey, "preview:" + id, length - 64 - WRAP);
         String json = new String(preview, StandardCharsets.UTF_8);

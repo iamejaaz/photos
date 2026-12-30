@@ -18,6 +18,10 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "requestPermission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "runNow", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "findCopies", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopFinding", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "matchCopy", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "removeCopies", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signOut", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveToDevice", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareFiles", returnType: CAPPluginReturnPromise),
@@ -26,6 +30,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
     private let downloads = PhotosTransport.makeSession()
     private let store = BackupStore.shared
     private let engine = BackupEngine.shared
+    private var freeSpace: FreeSpace?
 
     private let staging = DispatchQueue(label: "photos.staging")
     private var shareFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true) }
@@ -60,6 +65,7 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             "total": store.total,
             "done": store.done,
             "backedUp": store.backedUp,
+            "canFree": true,
             "lastRun": store.lastRun > 0 ? store.lastRun : NSNull(),
             "lastError": store.lastError.isEmpty ? NSNull() : store.lastError,
             "attention": store.attention,
@@ -181,6 +187,46 @@ public class PhotosBackupPlugin: CAPPlugin, CAPBridgedPlugin {
         store.releaseHeld()
         DispatchQueue.main.async { self.engine.start(anyNetwork: anyNetwork) }
         call.resolve()
+    }
+
+    @objc func findCopies(_ call: CAPPluginCall) {
+        freeSpace?.stopped = true
+        let space = FreeSpace()
+        freeSpace = space
+        Task {
+            do {
+                let items = try await space.find { done, total in
+                    self.notifyListeners("freeProgress", data: ["done": done, "total": total])
+                }
+                call.resolve(["items": items])
+            } catch {
+                call.reject("Could not check this phone")
+            }
+        }
+    }
+
+    @objc func stopFinding(_ call: CAPPluginCall) {
+        freeSpace?.stopped = true
+        freeSpace = nil
+        call.resolve()
+    }
+
+    @objc func matchCopy(_ call: CAPPluginCall) {
+        func bytes(_ name: String) -> Data { call.getString(name).flatMap { Data(base64Encoded: $0) } ?? Data() }
+        guard let space = freeSpace, let id = call.getString("id") else { return call.reject("Nothing to check") }
+        Task {
+            do { call.resolve(["match": try await space.match(id, key: bytes("key"), header: bytes("header"), macs: bytes("macs"))]) }
+            catch { call.reject("Could not check this item") }
+        }
+    }
+
+    @objc func removeCopies(_ call: CAPPluginCall) {
+        guard let space = freeSpace, let ids = call.getArray("ids", String.self) else { return call.reject("Nothing to remove") }
+        Task {
+            do { call.resolve(["removed": try await space.remove(Set(ids))]) }
+            catch BackupError.conflict { call.reject("Some items changed", "CHANGED") }
+            catch { call.reject("Could not remove these items") }
+        }
     }
 
     @objc func signOut(_ call: CAPPluginCall) {

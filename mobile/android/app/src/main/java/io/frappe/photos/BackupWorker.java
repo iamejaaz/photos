@@ -506,11 +506,11 @@ public class BackupWorker extends Worker {
 
     private String hashOf(Item item) { return hashOf(getApplicationContext(), item); }
 
-    private static boolean readsLocation(Context context) {
+    static boolean readsLocation(Context context) {
         return Build.VERSION.SDK_INT >= 31 && granted(context, Manifest.permission.ACCESS_MEDIA_LOCATION);
     }
 
-    private static InputStream open(Context context, Item item) throws IOException {
+    static InputStream open(Context context, Item item) throws IOException {
         ContentResolver resolver = context.getContentResolver();
         if (readsLocation(context)) {
             try {

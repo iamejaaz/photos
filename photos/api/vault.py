@@ -345,6 +345,21 @@ def missing(names: list[str] | str):
 
 
 @frappe.whitelist(methods=["POST"])
+def converted():
+    node, meta = frappe.qb.DocType(drive.NODE), frappe.qb.DocType("Photo Metadata")
+    rows = (
+        _files()
+        .join(meta)
+        .on(meta.file == node.name)
+        .where(meta.library_keys.notnull())
+        .where(meta.live_video.isnull())
+        .select(node.name, node.title, node.size, fn.Coalesce(node.content_modified, node.creation))
+        .run()
+    )
+    return [[name, title, size, int(taken.timestamp() * 1000)] for name, title, size, taken in rows]
+
+
+@frappe.whitelist(methods=["POST"])
 def library(start: int = 0, title: str | None = None):
     node = frappe.qb.DocType(drive.NODE)
     meta = frappe.qb.DocType("Photo Metadata")
