@@ -133,7 +133,7 @@ export async function uploadPhotos(files: File[], album?: string, known?: string
     }
     if (!window.confirm(__('Album uploads are unencrypted and readable on the server. Continue?'))) return []
   }
-  if (enrolled.value !== false) files = files.map(labelled)
+  files = files.map(labelled)
   const media = files.filter((file) => supportedMime(file.type))
   if (media.length !== files.length) {
     const rejected = files.filter((file) => !supportedMime(file.type))
