@@ -6,11 +6,20 @@ self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()))
 
 const PATH = '/photos/~video/'
+const KEPT = 'photos-page'
+const ASSETS = '/assets/photos/frontend/assets/'
+
+const kept = async (key, request) => (await caches.match(key, { cacheName: KEPT })) || fetch(request)
+const fromPhotos = (referrer) => !referrer || /^\\/photos(\\/|$)/.test(new URL(referrer).pathname)
 
 self.addEventListener('fetch', (event) => {
-  const { origin, pathname } = new URL(event.request.url)
-  if (origin === self.location.origin && pathname.startsWith(PATH))
-    event.respondWith(answer(event, pathname.slice(PATH.length)))
+  const { request } = event
+  const { origin, pathname } = new URL(request.url)
+  if (origin !== self.location.origin || request.method !== 'GET') return
+  if (pathname.startsWith(PATH)) event.respondWith(answer(event, pathname.slice(PATH.length)))
+  else if (pathname.startsWith(ASSETS)) event.respondWith(kept(request, request))
+  else if (request.mode === 'navigate' && request.isReloadNavigation === false && fromPhotos(request.referrer))
+    event.respondWith(kept('/photos', request))
 })
 
 const ask = (client, video, range, signal) =>
