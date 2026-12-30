@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,11 +22,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.json.JSONArray;
 
 @RequiresApi(31)
 final class FreeSpace {
     private static final int BATCH = 24;
-    private static final long CONFIRMED_FOR = 15 * 60_000;
     static final int MOST = 1000;
 
     interface Progress { void at(int done, int total); }
@@ -33,7 +35,7 @@ final class FreeSpace {
     private final BackupStore store;
     private final String account;
     private final Map<String, BackupWorker.Item> found = new HashMap<>();
-    private final Map<String, Long> confirmed = new HashMap<>();
+    private final Map<String, String> confirmed = new HashMap<>();
     volatile boolean stopped;
 
     FreeSpace(Context context, BackupStore store) {
@@ -78,7 +80,7 @@ final class FreeSpace {
                     boolean stored = proven.contains(titles.get(i));
                     synchronized (this) {
                         found.put(item.key, item);
-                        if (stored) confirmed.put(item.key, System.currentTimeMillis());
+                        if (stored) confirmed.put(item.key, titles.get(i));
                     }
                     JSObject row = new JSObject();
                     row.put("id", item.key);
@@ -109,20 +111,28 @@ final class FreeSpace {
             if (in == null || !VaultPhoto.sameContent(in, item.size, key, header, macs)) return false;
         }
         check();
-        synchronized (this) { confirmed.put(id, System.currentTimeMillis()); }
+        synchronized (this) { confirmed.put(id, ""); }
         return true;
     }
 
     List<BackupWorker.Item> removable(Set<String> ids) throws IOException {
         check();
-        long oldest = System.currentTimeMillis() - CONFIRMED_FOR;
-        List<BackupWorker.Item> items = new ArrayList<>();
+        Map<BackupWorker.Item, String> known = new LinkedHashMap<>();
         for (BackupWorker.Item item : BackupWorker.items(context, store)) {
-            Long at;
-            synchronized (this) { at = confirmed.get(item.key); }
-            if (at != null && at >= oldest && ids.contains(item.key) && items.size() < MOST) items.add(item);
+            String title;
+            synchronized (this) { title = confirmed.get(item.key); }
+            if (title != null && ids.contains(item.key) && known.size() < MOST) known.put(item, title);
         }
-        return items;
+        JSONArray titles = new JSONArray();
+        for (String title : known.values()) if (!title.isEmpty()) titles.put(title);
+        Set<String> gone = new HashSet<>();
+        if (titles.length() > 0) {
+            JSONArray missing = new BackupClient(store).missing(titles);
+            for (int i = 0; i < missing.length(); i++) gone.add(missing.optString(i));
+        }
+        check();
+        known.values().removeAll(gone);
+        return new ArrayList<>(known.keySet());
     }
 
     PendingIntent request(List<BackupWorker.Item> items) {

@@ -27,7 +27,7 @@ export type BackupStatus = {
 
 export type BackupFolder = { id: string; name?: string; count?: number }
 
-export type PhoneCopy = { id: string; size: number; taken: number; stored: boolean }
+export type PhoneCopy = { id: string; size: number; taken: number; stored: boolean; node?: string }
 
 export type PhotosBackupPlugin = {
   setVaultKey(options: { key: string; site: string; user: string }): Promise<void>

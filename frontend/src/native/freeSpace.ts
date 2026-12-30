@@ -65,7 +65,7 @@ export async function findFreeable(signal: AbortSignal, progress: (done: number,
       try {
         const { header, macs } = await privateCall<{ header: string; macs: string }>('photos.api.vault.chunks', { node: photo.name })
         if ((await plugin.matchCopy({ id: item.id, key: base64(secret), header, macs })).match) {
-          free.push(item)
+          free.push({ ...item, node: photo.name })
           break
         }
       } catch {
@@ -83,7 +83,13 @@ const MOST = 1000
 export async function removeCopies(items: PhoneCopy[], removed: (items: PhoneCopy[]) => void) {
   const { plugin } = await photosBackup()
   for (let at = 0; at < items.length; at += MOST) {
-    const batch = items.slice(at, at + MOST)
+    let batch = items.slice(at, at + MOST)
+    if (batch.some(({ node }) => node)) {
+      const rows = await privateCall<Stored[]>('photos.api.vault.converted')
+      const stored = new Set(rows.map(([name]) => name))
+      batch = batch.filter(({ node }) => !node || stored.has(node))
+      if (!batch.length) continue
+    }
     if (!(await plugin.removeCopies({ ids: batch.map(({ id }) => id) })).removed) return false
     removed(batch)
   }

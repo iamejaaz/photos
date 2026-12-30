@@ -984,13 +984,12 @@ enum VaultPhoto {
 }
 
 final class FreeSpace {
-    private static let confirmedFor: TimeInterval = 15 * 60
     private let store = BackupStore.shared
     private let engine = BackupEngine.shared
     private let site: String, user: String
     private let lock = NSLock()
     private var found: [String: PHAsset] = [:]
-    private var confirmed: [String: Date] = [:]
+    private var confirmed: [String: [String]] = [:]
     var stopped = false
 
     init() {
@@ -1003,7 +1002,7 @@ final class FreeSpace {
     }
 
     private func resources(_ asset: PHAsset) -> (still: PHAssetResource, clip: PHAssetResource?)? {
-        guard asset.sourceType == .typeUserLibrary, asset.canPerform(.delete) else { return nil }
+        guard asset.sourceType == .typeUserLibrary, asset.burstIdentifier == nil, asset.canPerform(.delete) else { return nil }
         let all = PHAssetResource.assetResources(for: asset)
         let main: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
         let live = asset.mediaSubtypes.contains(.photoLive)
@@ -1065,7 +1064,7 @@ final class FreeSpace {
                 if !stored && item.clip != nil { continue }
                 lock.withLock {
                     found[id] = item.asset
-                    if stored { confirmed[id] = Date() }
+                    if stored { confirmed[id] = [item.still] + (item.clip.map { [$0] } ?? []) }
                 }
                 rows.append(["id": id, "size": item.total, "taken": Int((item.asset.creationDate ?? Date()).timeIntervalSince1970 * 1000), "stored": stored])
             }
@@ -1081,15 +1080,20 @@ final class FreeSpace {
         try await read(parts.still) { same.add($0) }
         guard same.finish() else { return false }
         try check()
-        lock.withLock { confirmed[id] = Date() }
+        lock.withLock { confirmed[id] = [] }
         return true
     }
 
     func remove(_ ids: Set<String>) async throws -> Bool {
         try check()
-        let known = lock.withLock { confirmed.filter { ids.contains($0.key) && -$0.value.timeIntervalSinceNow < Self.confirmedFor } }
+        let known = lock.withLock { confirmed.filter { ids.contains($0.key) } }
         let assets = engine.assets().filter { known[engine.key($0)] != nil }
         guard assets.count == ids.count, !assets.isEmpty else { throw BackupError.conflict }
+        let titles = Array(Set(known.values.joined()))
+        if !titles.isEmpty {
+            guard try await BackupClient(store: store, wifiOnly: false).missing(titles).isEmpty else { throw BackupError.conflict }
+        }
+        try check()
         do {
             try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets as NSArray) }
             return true
