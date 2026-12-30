@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import { call } from 'frappe-ui'
 import type { People } from '../vault/faces'
 import { unlocked } from '../vault/session'
@@ -65,7 +66,18 @@ export function noPeopleText({ scanned = 0, total }: FaceScan) {
 }
 export const rescanPeople = () => call(`${PEOPLE}.rescan`)
 const privatePeople = async () => (await import('../vault/faces')).openPeople().catch(() => undefined)
-const findLocal = async (person: string) => (await getLocalPeople()).find((row) => row.person === person)
+const localIds = new Set<string>()
+async function findLocal(person: string) {
+  const rows = await getLocalPeople()
+  rows.forEach((row) => localIds.add(row.person))
+  const direct = rows.find((row) => row.person === person)
+  if (direct || !unlocked.value) return direct
+  const data = await privatePeople()
+  const known = data && (await import('../vault/faces')).findPerson(data, person)
+  const row = known && rows.find((row) => row.person === known.id)
+  if (!row && (known || localIds.has(person))) throw new Error(__('This person changed. Open People again.'))
+  return row
+}
 const summary = (row: LocalPerson): Person => ({
   name: row.person, person_name: row.person_name, cover_face: '', cover_thumb: row.cover_thumb,
   face_count: row.count, hidden: row.hidden, local: true,
@@ -75,7 +87,8 @@ async function change(edit: (data: People, faces: typeof import('../vault/faces'
   await faces.changePeople((data) => edit(data, faces))
   await peopleChanged()
 }
-const undone = new Map<string, People['people']>()
+const undone = new Map<string, { known: People['people']; name: string | null; cover?: string }>()
+watch(unlocked, () => (undone.clear(), localIds.clear()), { flush: 'sync' })
 
 export const getPerson = async (person: string) => {
   const local = await findLocal(person)
@@ -106,7 +119,7 @@ export const renamePerson = async (person: string, personName: string, merge = f
   if (!local) return call(`${PEOPLE}.rename_person`, { person, person_name: personName, merge, separate })
   const name = personName.trim().slice(0, 140)
   const same = name && !separate
-    ? (await getLocalPeople()).find((row) => row.person !== person && row.person_name?.toLowerCase() === name.toLowerCase())
+    ? (await getLocalPeople()).find((row) => row.person !== local.person && row.person_name?.toLowerCase() === name.toLowerCase())
     : undefined
   if (same && !merge) return { duplicate: summary(same) }
   if (same) return { merged_into: same.person, undo: (await mergePeople(same.person, [person])).undo }
@@ -133,24 +146,42 @@ export const setPersonHidden = async (person: string, hidden: boolean) => {
   await change((data, { personIn }) => (personIn(data, person, local.person_name).hidden = Number(hidden)))
 }
 export const mergePeople = async (target: string, sources: string[]): Promise<{ undo: string }> => {
-  const people = await getLocalPeople()
-  const rows = [target, ...sources].map((id) => people.find((row) => row.person === id))
+  const rows = await Promise.all([target, ...sources].map(findLocal))
   if (!rows.some(Boolean)) return call(`${PEOPLE}.merge_people`, { target, sources })
   if (!rows.every(Boolean)) throw new Error(__('These two people cannot be merged yet.'))
   const undo = 'local-' + crypto.randomUUID()
   await change((data, { personIn, join }) => {
-    const known = rows.map((row) => personIn(data, row!.person, row!.person_name, row!.hidden))
-    undone.set(undo, structuredClone(known))
+    const known = [...new Set(rows.map((row) => personIn(data, row!.person, row!.person_name, row!.hidden)))]
+    const before = structuredClone(known)
     for (const source of known.slice(1)) join(data, known[0], source)
+    undone.set(undo, { known: before, name: known[0].name, cover: known[0].cover })
   })
   return { undo }
 }
 export const undoMerge = async (token: string) => {
   const before = undone.get(token)
   if (!before) return call(`${PEOPLE}.undo_merge`, { token })
-  await change((data) => {
-    const ids = new Set(before.map((person) => person.id))
-    data.people = [...data.people.filter((person) => !ids.has(person.id)), ...structuredClone(before)]
+  await change((data, { findPerson }) => {
+    const known = structuredClone(before.known)
+    const [first] = known
+    const ids = new Set(known.flatMap((person) => [person.id, ...person.also]))
+    const had = new Set(known.flatMap((person) => person.faces.map(String)))
+    const now = findPerson(data, first.id)
+    if (now) {
+      const left = new Set(now.faces.map(String))
+      for (const person of known) person.faces = person.faces.filter((face) => left.has(String(face)))
+      const added = now.faces.filter((face) => !had.has(String(face)))
+      const also = now.also.filter((id) => !ids.has(id))
+      if (now.id === first.id) {
+        first.faces.push(...added)
+        first.also.push(...also)
+        first.not = [...new Set([...first.not, ...now.not])]
+        first.hidden = now.hidden
+        if (now.name !== before.name) first.name = now.name
+        if (now.cover !== before.cover) first.cover = now.cover
+      } else Object.assign(now, { faces: added, also })
+    }
+    data.people = [...data.people.filter((person) => !ids.has(person.id)), ...known]
   })
   undone.delete(token)
 }

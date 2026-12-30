@@ -106,6 +106,7 @@ export function personIn(data: People, id: string, name: string | null = null, h
 }
 
 export function join(data: People, target: Known, source: Known) {
+  if (target === source) return
   if (source.center) {
     if (target.center) {
       const a = unpack(target.center), b = unpack(source.center)
@@ -124,8 +125,8 @@ const canJoin = (data: People, a: Known, b: Known) => {
   if (a.name && b.name && a.name !== b.name) return false
   const ids = (person: Known) => [person.id, ...person.also]
   if (ids(a).some((x) => ids(b).some((y) => data.apart.includes(pair(x, y))))) return false
-  const files = new Set(a.faces.map(([file]) => file))
-  return !b.faces.some(([file]) => files.has(file))
+  const files = new Set([...a.faces.map(([file]) => file), ...a.not])
+  return !b.faces.some(([file]) => files.has(file)) && !a.faces.some(([file]) => b.not.includes(file))
 }
 
 const overlap = (a: number[], b: number[]) => {
@@ -162,14 +163,15 @@ function place(data: People, centers: Map<Known, Float32Array>, file: string, fa
   }
   for (const face of faces) {
     const at = left.findIndex((hint) => overlap(hint.b, face.box) > 0.3)
-    if (at >= 0) {
-      const [hint] = left.splice(at, 1)
-      add(personIn(data, hint.p, hint.n, hint.h), face.box, face.vector)
+    const [hint] = at >= 0 ? left.splice(at, 1) : []
+    const hinted = hint && personIn(data, hint.p, hint.n, hint.h)
+    if (hinted && !hinted.not.includes(file)) {
+      add(hinted, face.box, face.vector)
       continue
     }
     let best: Known | undefined, score = face.clear ? SAME : SAME_UNCLEAR
     for (const [person, center] of centers) {
-      const likeness = used.has(person) ? 0 : dot(center, face.vector)
+      const likeness = used.has(person) || person.not.includes(file) ? 0 : dot(center, face.vector)
       if (likeness > score) [best, score] = [person, likeness]
     }
     if (best) add(best, face.box, face.vector)
@@ -177,9 +179,11 @@ function place(data: People, centers: Map<Known, Float32Array>, file: string, fa
   }
   for (const hint of left) {
     const person = personIn(data, hint.p, hint.n, hint.h)
-    if (!used.has(person)) add(person, hint.b)
+    if (!used.has(person) && !person.not.includes(file)) add(person, hint.b)
   }
 }
+
+const tries = new Map<string, number>()
 
 async function library(seen: Set<string>, whole: boolean) {
   const rows: Photo[] = [], names = new Set<string>()
@@ -202,7 +206,8 @@ async function scan(whole: boolean, signal: AbortSignal, changed: () => void, hi
   const data = await openPeople(true)
   if (!data) return
   const seen = new Set(data.seen)
-  const { rows, names } = await library(seen, whole)
+  const { rows: fresh, names } = await library(seen, whole)
+  const rows = fresh.filter((row) => (tries.get(row.name) ?? 0) < 3)
   if (whole && data.seen.some((name) => !names.has(name)))
     await changePeople((next) => {
       next.seen = next.seen.filter((name) => names.has(name))
@@ -210,8 +215,8 @@ async function scan(whole: boolean, signal: AbortSignal, changed: () => void, hi
       next.people = next.people.filter((person) => person.name || person.faces.length)
     })
   if (!rows.length) return
-  Object.assign(faceScan, { running: true, done: names.size - rows.length, total: names.size })
-  let worker: Worker | undefined
+  Object.assign(faceScan, { running: true, done: names.size - fresh.length, total: names.size })
+  let worker: Worker | undefined, failures = 0
   try {
     const { faceWorker, run } = await import('./people')
     const known = await hints()
@@ -225,16 +230,25 @@ async function scan(whole: boolean, signal: AbortSignal, changed: () => void, hi
         await hydrate(chunk, scope.signal, () => true)
         for (const row of chunk) {
           const thumb = localSource(row.name, true)
-          if (row.metadata !== 'encrypted' || !thumb) continue
-          const image = await fetch(thumb).then((response) => response.blob())
-          const faces = await run(worker, image, signal).catch(() => [])
+          const image = row.metadata === 'encrypted' && thumb ? await fetch(thumb).then((response) => response.blob()) : undefined
+          const faces = image && (await run(worker, image, signal).catch(() => undefined))
           signal.throwIfAborted()
-          found.push([row.name, faces])
           faceScan.done++
+          if (faces) {
+            found.push([row.name, faces])
+            failures = 0
+            continue
+          }
+          tries.set(row.name, (tries.get(row.name) ?? 0) + 1)
+          if (!image) continue
+          worker.terminate()
+          if (++failures > 2) throw new Error('Face finder stopped')
+          worker = await faceWorker(signal)
         }
       } finally {
         scope.abort()
       }
+      if (!found.length) continue
       await changePeople((next) => {
         const done = new Set(next.seen)
         const centers = new Map(next.people.filter((person) => person.center).map((person) => [person, unpack(person.center)]))
