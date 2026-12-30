@@ -81,7 +81,7 @@ private final class BackupDownload: NSObject, URLSessionDownloadDelegate {
 }
 
 final class BackupClient {
-    private static let chunkSize = 16 * 1024 * 1024
+    private static let chunkSize = 4 * 1024 * 1024
     private static let drive = "/api/suite/drive/"
     private static let retries = 3
     private let store: BackupStore
@@ -211,6 +211,10 @@ final class BackupClient {
         _ = try? await call("/api/method/photos.api.vault.set_index", json: ["node": node, "packet": packet])
     }
 
+    func screen(_ node: String, packet: String) async {
+        _ = try? await call("/api/method/photos.api.vault.set_screen", json: ["node": node, "packet": packet])
+    }
+
     @discardableResult
     func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws -> String {
         if let upload {
@@ -259,20 +263,45 @@ final class BackupClient {
         throw BackupError.signedOut
     }
 
+    static func ticket(_ file: URL) -> URL { file.appendingPathExtension("id") }
+
+    private func received(_ id: String, size: Int) async throws -> Int? {
+        do {
+            let reply = try Self.data(try await call(Self.drive + "uploads/\(id)/chunk?offset=0", method: "PUT", body: Data(), contentType: "application/octet-stream"))
+            guard let received = (reply["received"] as? NSNumber)?.intValue, received <= size else { return nil }
+            return received
+        } catch BackupError.rejected {
+            return nil
+        } catch BackupError.failed {
+            return nil
+        }
+    }
+
     private func sendMedia(folder: String, name: String, taken: Date, file: URL) async throws -> String {
         let mime = "application/octet-stream"
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
-        let session = try Self.data(try await call(Self.drive + "uploads", json: [
-            "parent_node": folder, "size": size, "filename": name, "mime": mime,
-        ]))
-        guard let id = session["upload_id"] as? String, id.range(of: "^[A-Za-z0-9_-]{1,140}$", options: .regularExpression) != nil else { throw BackupError.failed("The site did not start the upload") }
-        let path = Self.drive + "uploads/" + (id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)
-        if session["mode"] as? String == "direct" {
-            try await sendDirect(upload: session, name: name, mime: mime, file: file, size: size)
-        } else if session["mode"] as? String == "chunked" {
+        let ticket = Self.ticket(file)
+        let saved = (try? String(contentsOf: ticket, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+        var id = saved.count == 2 && saved[1] == folder ? saved[0] : ""
+        var offset = id.isEmpty ? nil : try await received(id, size: size)
+        if offset == nil {
+            let session = try Self.data(try await call(Self.drive + "uploads", json: [
+                "parent_node": folder, "size": size, "filename": name, "mime": mime,
+            ]))
+            id = session["upload_id"] as? String ?? ""
+            guard id.range(of: "^[A-Za-z0-9_-]{1,140}$", options: .regularExpression) != nil else { throw BackupError.failed("The site did not start the upload") }
+            if session["mode"] as? String == "direct" {
+                try await sendDirect(upload: session, name: name, mime: mime, file: file, size: size)
+                offset = size
+            } else if session["mode"] as? String == "chunked" {
+                try Data("\(id)\n\(folder)".utf8).write(to: ticket, options: .atomic)
+                offset = 0
+            } else { throw BackupError.failed("Unknown upload mode") }
+        }
+        let path = Self.drive + "uploads/" + id
+        if var offset, offset < size {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
-            var offset = 0
             while offset < size {
                 try Task.checkCancellation()
                 try handle.seek(toOffset: UInt64(offset))
@@ -282,7 +311,7 @@ final class BackupClient {
                 if chunk.isEmpty || received != offset + chunk.count || received > size { throw BackupError.failed("The site lost part of the upload") }
                 offset = received
             }
-        } else { throw BackupError.failed("Unknown upload mode") }
+        }
         let node = try Self.data(try await call(path + "/finish", json: [
             "parent_node": folder, "title": name, "content_modified": ISO8601DateFormatter().string(from: taken),
         ]))

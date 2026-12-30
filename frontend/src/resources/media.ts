@@ -11,7 +11,7 @@ export const thumbnailUrl = (name: string, album?: string, large = false) =>
 export const contentUrl = (name: string, album?: string) =>
   localSource(name, false, album) ?? mediaUrl(`/api/method/${MEDIA}.content?entity_name=${name}&display=1${inAlbum(album)}`)
 export const originalUrl = (name: string, album?: string) =>
-  localSource(name, false, album) ?? mediaUrl(`/api/method/${MEDIA}.content?entity_name=${name}&display=2${inAlbum(album)}`)
+  localSource(name, false, album, true) ?? mediaUrl(`/api/method/${MEDIA}.content?entity_name=${name}&display=2${inAlbum(album)}`)
 export const streamUrl = contentUrl
 export const downloadUrl = (name: string, album?: string) =>
   album

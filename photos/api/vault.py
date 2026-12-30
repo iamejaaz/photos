@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import io
 import json
 import mimetypes
 import re
@@ -8,7 +9,7 @@ from contextlib import closing
 
 import frappe
 from frappe.query_builder.functions import Locate
-from frappe.storage import get_driver
+from frappe.storage import get_driver, put_blob
 from frappe.utils import cint, get_datetime
 from pypika import Order
 from pypika import functions as fn
@@ -20,6 +21,7 @@ from photos.utils.privacy import impersonating
 
 TITLE = re.compile(r"[a-f0-9]{64}\.penc")
 MAX_PREVIEW = 512 * 1024
+MAX_SCREEN = 2 * 1024 * 1024
 MAX_BATCH = 24
 BINARY = "application/octet-stream"
 PRIVATE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
@@ -156,9 +158,61 @@ def set_edits(node: str, packet: str | None = None, taken_on: str | None = None)
     return True
 
 
+def _screen(node, owner=None):
+    table, meta = frappe.qb.DocType(drive.NODE), frappe.qb.DocType("Photo Metadata")
+    query = (
+        frappe.qb.from_(meta).join(table).on(table.name == meta.file)
+        .where(table.name.isin(node)).where(table.mime == BINARY)
+        .where(meta.source == fn.Concat("vault:", table.blob))
+        .select(meta.name, meta.file, meta.screen)
+    )
+    if owner:
+        query = query.where(table.owner == owner).where(table.state == "Active")
+    return query.run(as_dict=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def set_screen(node: str, packet: str):
+    try:
+        data = base64.b64decode(packet, validate=True) if len(packet) <= MAX_SCREEN * 4 // 3 + 4 else b""
+    except ValueError:
+        data = b""
+    if not 40 < len(data) <= MAX_SCREEN:
+        raise frappe.ValidationError
+    _access(node)
+    rows = _screen([node], _user())
+    if not rows:
+        raise frappe.PermissionError
+    if not rows[0].screen:
+        blob = put_blob(io.BytesIO(data), is_private=True, filename=f"{node}.penc")
+        frappe.db.set_value("Photo Metadata", rows[0].name, "screen", blob.name, update_modified=False)
+    return True
+
+
+def _screen_copy(node):
+    blob = next((row.screen for row in _screen([node])), None)
+    file = blob and frappe.db.get_value("File Blob", blob, ["key", "driver"], as_dict=True)
+    if not file:
+        raise frappe.PermissionError
+    with closing(get_driver(file.driver).read(file.key, is_private=True)) as stream:
+        return _binary(stream.read())
+
+
+@frappe.whitelist(methods=["GET"])
+def screen(node: str):
+    _access(node)
+    return _screen_copy(node)
+
+
 def attach_edits(rows):
     names = [row["name"] for row in rows if row.get("encrypted")]
-    if not names or frappe.session.user == "Guest":
+    if not names:
+        return
+    ready = {row.file for row in _screen(names) if row.screen}
+    for row in rows:
+        if row["name"] in ready:
+            row["screen"] = 1
+    if frappe.session.user == "Guest":
         return
     filters = {"file": ["in", names], "owner": frappe.session.user, "owner_edits": ["is", "set"]}
     edits = dict(frappe.get_all("Photo Metadata", filters=filters, fields=["file", "owner_edits"], as_list=True))
@@ -342,6 +396,21 @@ def missing(names: list[str] | str):
     node = frappe.qb.DocType(drive.NODE)
     found = _files().where(node.title.isin(names)).select(node.title).run(pluck=True)
     return sorted(set(names) - set(found))
+
+
+@frappe.whitelist(methods=["POST"])
+def converted():
+    node, meta = frappe.qb.DocType(drive.NODE), frappe.qb.DocType("Photo Metadata")
+    rows = (
+        _files()
+        .join(meta)
+        .on(meta.file == node.name)
+        .where(meta.library_keys.notnull())
+        .where(meta.live_video.isnull())
+        .select(node.name, node.title, node.size, fn.Coalesce(node.content_modified, node.creation))
+        .run()
+    )
+    return [[name, title, size, int(taken.timestamp() * 1000)] for name, title, size, taken in rows]
 
 
 @frappe.whitelist(methods=["POST"])

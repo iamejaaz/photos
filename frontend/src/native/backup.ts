@@ -17,6 +17,7 @@ export type BackupStatus = {
   backedUp: number
   lastRun: number | null
   lastError: string | null
+  canFree?: boolean
   attention?: number
   attentionReason?: string
   signedIn: boolean
@@ -25,6 +26,8 @@ export type BackupStatus = {
 }
 
 export type BackupFolder = { id: string; name?: string; count?: number }
+
+export type PhoneCopy = { id: string; size: number; taken: number; stored: boolean; node?: string }
 
 export type PhotosBackupPlugin = {
   setVaultKey(options: { key: string; site: string; user: string }): Promise<void>
@@ -49,6 +52,10 @@ export type PhotosBackupPlugin = {
   requestPermission(): Promise<BackupStatus>
   openSettings(): Promise<void>
   runNow(options?: { anyNetwork: boolean }): Promise<void>
+  findCopies(): Promise<{ items: PhoneCopy[] }>
+  stopFinding(): Promise<void>
+  matchCopy(options: { id: string; key: string; header: string; macs: string }): Promise<{ match: boolean }>
+  removeCopies(options: { ids: string[] }): Promise<{ removed: boolean }>
   signOut(options?: { site: string }): Promise<void>
   saveToDevice(options: {
     url: string
@@ -62,6 +69,7 @@ export type PhotosBackupPlugin = {
     headers: Record<string, string>
   }): Promise<void>
   addListener(event: 'status', listener: (status: BackupStatus) => void): Promise<{ remove(): Promise<void> }>
+  addListener(event: 'freeProgress', listener: (progress: { done: number; total: number }) => void): Promise<{ remove(): Promise<void> }>
   addListener(
     event: 'saveProgress' | 'shareProgress',
     listener: (progress: { index: number; total: number; percent: number }) => void,

@@ -62,7 +62,7 @@ test('personal uploads stay encrypted and album uploads need explicit consent an
     vue,
     'frappe-ui': { toast: { warning() {} } },
     '../vault/session': session,
-    '../vault/crypto': { supportedMime: () => true },
+    '../vault/crypto': { supportedMime: () => true, labelled: (file) => file },
     '../resources/albums': {
       albumAccount: () => account,
       requireAlbumUpload: async () => { if (!allowed) throw new Error('No album access') },

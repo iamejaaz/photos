@@ -240,6 +240,14 @@ export function supportedMime(mime: string) {
 }
 
 export const isHeic = (type: string) => /^(image\/|.*\.)hei[cf]/i.test(type)
+export const isRaw = (type: string) => /^(image\/(x-adobe-)?dng|.*\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw))$/i.test(type)
+export const needsDecoding = (type: string) => isHeic(type) || isRaw(type)
+
+export function labelled(file: File) {
+  const type = isRaw(file.name) ? 'image/x-adobe-dng' : isHeic(file.name) ? 'image/heic' : ''
+  if (!type || supportedMime(file.type)) return file
+  return new File([file], file.name, { type, lastModified: file.lastModified })
+}
 
 type Visual = Pick<Preview, 'thumb' | 'width' | 'height' | 'duration'>
 

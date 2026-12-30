@@ -193,7 +193,7 @@
                   @ended="lightbox.slideshow && go(1)"
                 />
                 <div v-else :key="photo.name" class="relative flex size-full items-center justify-center">
-                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ isVideo(photo) ? __('Could not play this video') : loaded && isHeic(photo.mime_type) ? __('HEIC photos are not supported here.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
+                  <span v-if="photo.encrypted && broken" role="alert" class="absolute z-10 bg-black/80 p-3 text-white">{{ isVideo(photo) ? __('Could not play this video') : loaded && isHeic(photo.mime_type) ? __('This HEIC photo could not be opened.') : __('This photo cannot be opened. It may no longer be shared with you.') }}</span>
                   <span
                     v-if="photo.encrypted && photo.download === 0 && !broken"
                     class="absolute bottom-24 z-10 rounded-full bg-black/70 px-3 py-1 text-sm text-white"
@@ -464,7 +464,7 @@
                   class="flex w-16 flex-col items-center gap-1 text-center"
                 >
                   <button
-                    v-if="isVideo(photo)"
+                    v-if="isVideo(photo) && !entry.local"
                     class="relative"
                     :aria-label="__('Jump to {0}', [entry.person_name || __('this person')])"
                     @click="seek(entry.timestamp)"
@@ -477,9 +477,9 @@
                     </span>
                   </button>
                   <router-link v-else :to="{ name: 'photos-person', params: { person: entry.person } }">
-                    <FaceAvatar :face="entry.face" class="size-12" />
+                    <FaceAvatar :face="entry.face" :thumb="entry.thumb" class="size-12" />
                   </router-link>
-                  <Dropdown v-if="canWriteMetadata" :options="faceMenu(entry)" class="w-full">
+                  <Dropdown v-if="canWriteMetadata && !entry.local" :options="faceMenu(entry)" class="w-full">
                     <button class="w-full truncate text-xs text-ink-gray-7 hover:underline">
                       {{ entry.person_name || __('Add a name') }}
                     </button>
@@ -634,7 +634,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, isWaiting, openRows, posterUrl, prepareLive, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
+import { checkVideo, isWaiting, openRows, posterUrl, prepareLive, prepareScreen, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -985,6 +985,8 @@ async function loadDetails(name: string) {
     const own = open.album && open.write && unlocked.value
     details.value = { ...open, metadata: open, albums: [], reading: own }
     if (open.edited_from && !open.album) void showOriginal(name, open.edited_from)
+    if (open.own && !open.album)
+      void getPhotoPeople(name).then((found) => photo.value?.name === name && (photoPeople.value = found), () => {})
     const row = own && (await getPhotoRow(name).catch(() => null))
     if (!own || photo.value?.name !== name) return
     if (row) {
@@ -1034,7 +1036,7 @@ watch(
         return
       }
       try {
-        const url = await (isVideo(current) ? prepareVideo : prepareView)(current.name, current.album)
+        const url = await (isVideo(current) ? prepareVideo : prepareScreen)(current.name, current.album)
         if (photo.value === current && isVideo(current)) videoSource.value = url
       } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
@@ -1204,8 +1206,8 @@ function readySource(row: Photo) {
 
 async function prepareNeighbour(next: Photo) {
   if (next.encrypted) {
-    if (next.download === 0 || next.file_size > PRELOAD_LIMIT || dataSaver()) return
-    await prepareView(next.name, next.album)
+    if (next.download === 0 || (!next.screen && next.file_size > PRELOAD_LIMIT) || dataSaver()) return
+    await prepareScreen(next.name, next.album)
   }
   const image = new Image()
   image.src = contentUrl(next.name, next.album)
@@ -1254,7 +1256,12 @@ watch(
 )
 watch(
   () => gestures.state.scale > 1.2,
-  (zoomed) => zoomed && (sharp.value = true),
+  async (zoomed) => {
+    const current = photo.value
+    if (!zoomed || !current || (current.encrypted && current.download === 0)) return
+    if (current.encrypted) await prepareView(current.name, current.album).catch(() => {})
+    if (photo.value?.name === current.name) sharp.value = true
+  },
 )
 
 if (import.meta.env.VITE_NATIVE)

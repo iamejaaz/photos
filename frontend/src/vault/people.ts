@@ -30,8 +30,10 @@ async function model(key: keyof typeof digests, signal: AbortSignal) {
   return data
 }
 
-function run(worker: Worker, data: unknown, signal: AbortSignal, transfer: Transferable[] = []) {
-  return new Promise<Float32Array[]>((resolve, reject) => {
+export type Face = { vector: Float32Array; box: number[]; clear: boolean }
+
+export function run(worker: Worker, data: unknown, signal: AbortSignal, transfer: Transferable[] = []) {
+  return new Promise<Face[]>((resolve, reject) => {
     signal.throwIfAborted()
     const abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
@@ -48,6 +50,20 @@ function run(worker: Worker, data: unknown, signal: AbortSignal, transfer: Trans
   })
 }
 
+export async function faceWorker(signal: AbortSignal) {
+  const detector = await model('face_detector', signal)
+  const embedder = await model('face_embedder', signal)
+  signal.throwIfAborted()
+  const worker = new Worker(new URL('./faces.worker.ts', import.meta.url), { type: 'module' })
+  try {
+    await run(worker, { detector, embedder }, signal, [detector, embedder])
+    return worker
+  } catch (error) {
+    worker.terminate()
+    throw error
+  }
+}
+
 async function scan(signal: AbortSignal) {
   const key = currentKey()
   let after = ''
@@ -61,11 +77,7 @@ async function scan(signal: AbortSignal) {
         ...rule, profiles: await peopleRule(key, rule.name, rule.people_rule),
       })))
       if (!worker) {
-        const detector = await model('face_detector', signal)
-        const embedder = await model('face_embedder', signal)
-        signal.throwIfAborted()
-        worker = new Worker(new URL('./faces.worker.ts', import.meta.url), { type: 'module' })
-        await run(worker, { detector, embedder }, signal, [detector, embedder])
+        worker = await faceWorker(signal)
       }
       for (const file of batch.files) {
         if (signal.aborted || document.hidden || currentKey() !== key) return
@@ -95,7 +107,7 @@ async function matchFile(
   const faces = await run(worker, new Blob([jpeg], { type: 'image/jpeg' }), signal)
   const matches: Record<string, string> = Object.create(null)
   for (const rule of rules) {
-    if (faces.some(face => rule.profiles.some(profile =>
+    if (faces.some(({ vector: face }) => rule.profiles.some(profile =>
       profile.vector.reduce((sum, value, i) => sum + face[i] * value, 0) > 0.55
     ))) {
       matches[rule.name] = await wrapMatch(key, rule.key_epoch, file.name, new Uint8Array(packet))

@@ -375,7 +375,7 @@ def _member_owner(album, node, kind):
     access = albums.album_access(album)
     _check(access["read"] and (kind == "preview" or access["download"]))
     doc = frappe.db.get_value(ALBUM, album, ["encrypted", "owner"], as_dict=True)
-    _check(doc and doc.encrypted and kind in ("preview", "original", "live"))
+    _check(doc and doc.encrypted and kind in ("preview", "original", "live", "screen"))
     rows = members(album).where(Node.name == node).select(Node.owner).run(pluck=True)
     _check(len(rows) == 1)
     return rows[0]
@@ -386,6 +386,8 @@ def content(album: str, node: str, kind: str = "preview"):
     with drive.as_user(_member_owner(album, node, kind)):
         if kind == "live":
             return vault._live(node)
+        if kind == "screen":
+            return vault._screen_copy(node)
         if kind == "original":
             return vault._content(node)
         stream, _ = storage.read_file(node)

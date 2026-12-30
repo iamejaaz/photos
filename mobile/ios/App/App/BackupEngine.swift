@@ -1,5 +1,6 @@
 import AVFoundation
 import BackgroundTasks
+import Clibsodium
 import CoreLocation
 import CryptoKit
 import Foundation
@@ -15,6 +16,8 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
     static let taskIdentifier = "io.frappe.photos.backup"
     static let refreshIdentifier = "io.frappe.photos.refresh"
     private static let maxDropsInRow = 3
+    private static let resumable = 8 * 1024 * 1024
+    private static let uploadLife: TimeInterval = 24 * 60 * 60
     private let staging = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-v2", isDirectory: true)
 
     private let store = BackupStore.shared
@@ -261,6 +264,11 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
             try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
             defer { try? manager.removeItem(at: staging) }
+            try manager.createDirectory(at: BackupStore.uploads, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            for file in try manager.contentsOfDirectory(at: BackupStore.uploads, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                if (changed ?? .distantPast).timeIntervalSinceNow < -Self.uploadLife { try? manager.removeItem(at: file) }
+            }
             let folder = try await client.retrying { _ in try await client.uploadFolder() }
             try Task.checkCancellation()
             let items = assets()
@@ -412,19 +420,49 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
             return (node, nil)
         }
         let manager = FileManager.default
-        let target = staging.appendingPathComponent(UUID().uuidString)
-        defer { try? manager.removeItem(at: target) }
-        try await VaultPhoto.encrypt(file, to: target, name: name, mime: mime,
-            date: taken, title: title, key: vault,
-            width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
-        let details = VaultPhoto.details(file, mime: mime, location: asset.location)
-        try manager.removeItem(at: file)
-        let node = try await client.retrying { tried in
-            var stored = false
-            if tried > 0 { stored = try await client.missing([title]).isEmpty }
-            return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+        var keep = asset.mediaType == .video && size >= Self.resumable
+        let target = keep ? BackupStore.uploads.appendingPathComponent(title) : staging.appendingPathComponent(UUID().uuidString)
+        let ticket = BackupClient.ticket(target)
+        defer {
+            if !keep {
+                try? manager.removeItem(at: target)
+                try? manager.removeItem(at: ticket)
+            }
         }
-        return (node, details)
+        if !keep || !manager.fileExists(atPath: target.path) {
+            try? manager.removeItem(at: ticket)
+            let part = staging.appendingPathComponent(UUID().uuidString)
+            defer { try? manager.removeItem(at: part) }
+            do {
+                try await VaultPhoto.encrypt(file, to: part, name: name, mime: mime,
+                    date: taken, title: title, key: vault,
+                    width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration)
+                try manager.moveItem(at: part, to: target)
+            } catch {
+                keep = false
+                throw error
+            }
+        }
+        try? manager.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+        let details = VaultPhoto.details(file, mime: mime, location: asset.location)
+        let screen = try? VaultPhoto.screen(file, sealed: target, title: title, mime: mime, size: size, key: vault)
+        try manager.removeItem(at: file)
+        do {
+            let node = try await client.retrying { tried in
+                var stored = false
+                if tried > 0 { stored = try await client.missing([title]).isEmpty }
+                return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
+            }
+            keep = false
+            if let screen { await client.screen(node, packet: screen) }
+            return (node, details)
+        } catch BackupError.rejected(let message) {
+            keep = false
+            throw BackupError.rejected(message)
+        } catch BackupError.storageFull(let message) {
+            keep = false
+            throw BackupError.storageFull(message)
+        }
     }
 
     private func backUpClips(of items: [PHAsset], count: Int, client: BackupClient, vault: SymmetricKey, folder: String,
@@ -855,24 +893,47 @@ enum VaultPhoto {
                 return { frames.cancelAllCGImageGeneration() }
             }
         } else {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 480,
-            ]
-            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-                  let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                throw BackupError.rejected("Cannot read a photo")
-            }
-            image = photo
+            image = try shrink(file, to: 480)
         }
+        return try jpeg(image, quality: 0.8).base64EncodedString()
+    }
+
+    private static func shrink(_ file: URL, to edge: Int) throws -> CGImage {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+        ]
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw BackupError.rejected("Cannot read a photo")
+        }
+        return photo
+    }
+
+    static func screen(_ file: URL, sealed: URL, title: String, mime: String, size: Int, key: SymmetricKey) throws -> String? {
+        let whole = mime == "image/jpeg" || mime == "image/jpg"
+        guard whole ? size > 1_048_576 : ["image/heic", "image/heif", "image/tiff", "image/dng", "image/x-adobe-dng"].contains(mime) else { return nil }
+        let image = try jpeg(shrink(file, to: 2048), quality: 0.7)
+        guard image.count <= 2_097_088, !whole || image.count < size else { return nil }
+        let original = try Data(contentsOf: file, options: .mappedIfSafe)
+        let moving = ["MotionPhoto", "MicroVideo"].contains { original.range(of: Data($0.utf8)) != nil }
+        let input = try FileHandle(forReadingFrom: sealed)
+        defer { try? input.close() }
+        try input.seek(toOffset: 8)
+        var fileKey = try Self.fileKey(input.read(upToCount: 64 + wrappedSize + 1) ?? Data(), title: title, key: key)
+        defer { Sodium().utils.zero(&fileKey) }
+        return try seal([moving ? 1 : 0] + image, key: fileKey, context: "screen:" + title.dropLast(5)).base64EncodedString()
+    }
+
+    private static func jpeg(_ image: CGImage, quality: Double) throws -> Data {
         let jpeg = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else {
             throw BackupError.rejected("Cannot create thumbnail")
         }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw BackupError.rejected("Cannot encode thumbnail") }
-        return jpeg.base64EncodedString()
+        return jpeg as Data
     }
 
     static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double, fileKey given: [UInt8]? = nil) async throws {
@@ -919,5 +980,169 @@ enum VaultPhoto {
             return data
         }
         guard try input.seekToEnd() == size, Self.title(checksum, key) == title else { throw BackupError.rejected("Media changed during backup") }
+    }
+}
+
+final class FreeSpace {
+    private let store = BackupStore.shared
+    private let engine = BackupEngine.shared
+    private let site: String, user: String
+    private let lock = NSLock()
+    private var found: [String: PHAsset] = [:]
+    private var confirmed: [String: [String]] = [:]
+    var stopped = false
+
+    init() {
+        site = store.site
+        user = store.user
+    }
+
+    private func check() throws {
+        guard !stopped, store.site == site, store.user == user else { throw CancellationError() }
+    }
+
+    private func resources(_ asset: PHAsset) -> (still: PHAssetResource, clip: PHAssetResource?)? {
+        guard asset.sourceType == .typeUserLibrary, asset.burstIdentifier == nil, asset.canPerform(.delete) else { return nil }
+        let all = PHAssetResource.assetResources(for: asset)
+        let main: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
+        let live = asset.mediaSubtypes.contains(.photoLive)
+        guard all.count == (live ? 2 : 1), let still = all.first(where: { $0.type == main }) else { return nil }
+        let clip = all.first { $0.type == .pairedVideo }
+        return live == (clip != nil) ? (still, clip) : nil
+    }
+
+    private func read(_ resource: PHAssetResource, _ body: @escaping (Data) throws -> Void) async throws {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        let manager = PHAssetResourceManager.default()
+        try await VaultPhoto.request { (finish: @escaping (Result<Void, Error>) -> Void) in
+            let id = manager.requestData(for: resource, options: options) { bytes in
+                do { try body(bytes) } catch { finish(.failure(error)) }
+            } completionHandler: { error in
+                if let error { finish(.failure(error)) } else { finish(.success(())) }
+            }
+            return { manager.cancelDataRequest(id) }
+        }
+    }
+
+    private func title(_ resource: PHAssetResource, _ key: SymmetricKey) async throws -> (title: String, size: Int) {
+        var hash = SHA256()
+        var size = 0
+        try await read(resource) { bytes in
+            hash.update(data: bytes)
+            size += bytes.count
+        }
+        return (VaultPhoto.title(hash.finalize().map { String(format: "%02x", $0) }.joined(), key), size)
+    }
+
+    func find(progress: (Int, Int) -> Void) async throws -> [[String: Any]] {
+        let client = BackupClient(store: store, wifiOnly: false)
+        guard let key = client.vault else { throw BackupError.failed("Locked") }
+        let assets = engine.assets().filter { store.isDone(engine.key($0)) }
+        var rows: [[String: Any]] = []
+        for start in stride(from: 0, to: assets.count, by: 8) {
+            try check()
+            progress(start, assets.count)
+            var batch: [(asset: PHAsset, still: String, clip: String?, size: Int, total: Int)] = []
+            var sizes: [String: Int] = [:]
+            for asset in assets[start..<min(start + 8, assets.count)] {
+                try check()
+                guard let parts = resources(asset), let still = try? await title(parts.still, key) else { continue }
+                var clip: (title: String, size: Int)?
+                if let resource = parts.clip {
+                    guard store.isDone("live:" + engine.key(asset)), let read = try? await title(resource, key) else { continue }
+                    clip = read
+                }
+                sizes[still.title] = still.size
+                if let clip { sizes[clip.title] = clip.size }
+                batch.append((asset, still.title, clip?.title, still.size, still.size + (clip?.size ?? 0)))
+            }
+            let proven = try await client.proven(sizes)
+            for item in batch {
+                let id = engine.key(item.asset)
+                let stored = proven.contains(item.still) && (item.clip.map { proven.contains($0) } ?? true)
+                if !stored && item.clip != nil { continue }
+                lock.withLock {
+                    found[id] = item.asset
+                    if stored { confirmed[id] = [item.still] + (item.clip.map { [$0] } ?? []) }
+                }
+                rows.append(["id": id, "size": item.total, "taken": Int((item.asset.creationDate ?? Date()).timeIntervalSince1970 * 1000), "stored": stored])
+            }
+        }
+        try check()
+        return rows
+    }
+
+    func match(_ id: String, key: Data, header: Data, macs: Data) async throws -> Bool {
+        try check()
+        guard let asset = lock.withLock({ found[id] }), let parts = resources(asset), parts.clip == nil,
+              let same = VaultPhoto.SameContent(key: key, header: header, macs: macs) else { return false }
+        try await read(parts.still) { same.add($0) }
+        guard same.finish() else { return false }
+        try check()
+        lock.withLock { confirmed[id] = [] }
+        return true
+    }
+
+    func remove(_ ids: Set<String>) async throws -> Bool {
+        try check()
+        let known = lock.withLock { confirmed.filter { ids.contains($0.key) } }
+        let assets = engine.assets().filter { known[engine.key($0)] != nil }
+        guard assets.count == ids.count, !assets.isEmpty else { throw BackupError.conflict }
+        let titles = Array(Set(known.values.joined()))
+        if !titles.isEmpty {
+            guard try await BackupClient(store: store, wifiOnly: false).missing(titles).isEmpty else { throw BackupError.conflict }
+        }
+        try check()
+        do {
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets as NSArray) }
+            return true
+        } catch let error as PHPhotosError where error.code == .userCancelled {
+            return false
+        }
+    }
+}
+
+extension VaultPhoto {
+    final class SameContent {
+        private var state = crypto_secretstream_xchacha20poly1305_state()
+        private let macs: [UInt8]
+        private var waiting = Data()
+        private var at = 0
+        private var same = true
+
+        init?(key: Data, header: Data, macs: Data) {
+            guard key.count == 32, header.count == 24, !macs.isEmpty, macs.count % 8 == 0 else { return nil }
+            self.macs = Array(macs)
+            guard crypto_secretstream_xchacha20poly1305_init_pull(&state, Array(header), Array(key)) == 0 else { return nil }
+        }
+
+        deinit { sodium_memzero(&state, MemoryLayout.size(ofValue: state)) }
+
+        func add(_ bytes: Data) {
+            guard same else { return }
+            waiting.append(bytes)
+            while same, waiting.count > 4 << 20 {
+                push(Array(waiting.prefix(4 << 20)), tag: 0)
+                waiting = Data(waiting.dropFirst(4 << 20))
+            }
+        }
+
+        func finish() -> Bool {
+            guard same, !waiting.isEmpty else { return false }
+            push(Array(waiting), tag: 3)
+            return same && at == macs.count
+        }
+
+        private func push(_ plain: [UInt8], tag: UInt8) {
+            var cipher = [UInt8](repeating: 0, count: plain.count + 17)
+            guard at + 8 <= macs.count,
+                  crypto_secretstream_xchacha20poly1305_push(&state, &cipher, nil, plain, UInt64(plain.count), nil, 0, tag) == 0 else {
+                same = false
+                return
+            }
+            same = cipher[(plain.count + 1)..<(plain.count + 9)].elementsEqual(macs[at..<(at + 8)])
+            at += 8
+        }
     }
 }

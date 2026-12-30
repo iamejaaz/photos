@@ -3,7 +3,11 @@ package io.frappe.photos;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.EOFException;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -241,13 +245,20 @@ final class BackupClient {
         call("POST", "/api/method/photos.api.vault.set_index", body.toString(), JSON);
     }
 
-    String upload(String parent, String name, long size, long originalSize, long taken, ChunkSource source) throws IOException {
+    void screen(String node, String packet) throws IOException {
+        JSONObject body = new JSONObject();
+        put(body, "node", node);
+        put(body, "packet", packet);
+        call("POST", "/api/method/photos.api.vault.set_screen", body.toString(), JSON);
+    }
+
+    String upload(String parent, String name, long size, long originalSize, long taken, File ticket, ChunkSource source) throws IOException {
         if (!name.matches("[a-f0-9]{64}\\.penc") || size <= 0) throw new Rejected("Invalid encrypted file");
         return retrying(tried -> {
             String stored = tried > 0 ? verified(name, originalSize) : null;
             if (stored != null) return stored;
             try {
-                return uploadOnce(parent, name, size, taken, source);
+                return uploadOnce(parent, name, size, taken, ticket, source);
             } catch (Conflict e) {
                 stored = verified(name, originalSize);
                 if (stored != null) return stored;
@@ -260,33 +271,65 @@ final class BackupClient {
     private static final String JSON = "application/json";
     private static final long CHUNK_BYTES = 4L * 1024 * 1024;
 
-    private String uploadOnce(String parent, String title, long size, long taken, ChunkSource source) throws IOException {
+    private long received(String id, long size) throws IOException {
+        try {
+            long received = data(call("PUT", DRIVE + "uploads/" + encode(id) + "/chunk?offset=0", new byte[0], "application/octet-stream")).optLong("received", -1);
+            return received > size ? -1 : received;
+        } catch (Rejected | Refused e) {
+            return -1;
+        }
+    }
+
+    private static String readTicket(File ticket, String parent) throws IOException {
+        if (!ticket.exists()) return "";
+        try (DataInputStream in = new DataInputStream(new FileInputStream(ticket))) {
+            String id = in.readUTF();
+            return in.readUTF().equals(parent) ? id : "";
+        } catch (EOFException e) {
+            return "";
+        }
+    }
+
+    private static void writeTicket(File ticket, String id, String parent) throws IOException {
+        try (DataOutputStream out = new DataOutputStream(new FileOutputStream(ticket))) {
+            out.writeUTF(id);
+            out.writeUTF(parent);
+        }
+    }
+
+    private String uploadOnce(String parent, String title, long size, long taken, File ticket, ChunkSource source) throws IOException {
         String mime = "application/octet-stream";
-        JSONObject open = new JSONObject();
-        put(open, "parent_node", parent);
-        put(open, "size", size);
-        put(open, "mime", mime);
-        JSONObject session = openUpload(open, title);
-        String id = session.optString("upload_id", "");
-        if (!id.matches("[a-zA-Z0-9_-]+")) throw new IOException("The site did not start the upload");
+        String id = readTicket(ticket, parent);
+        long offset = id.isEmpty() ? -1 : received(id, size);
+        if (offset < 0) {
+            JSONObject open = new JSONObject();
+            put(open, "parent_node", parent);
+            put(open, "size", size);
+            put(open, "mime", mime);
+            JSONObject session = openUpload(open, title);
+            id = session.optString("upload_id", "");
+            if (!id.matches("[a-zA-Z0-9_-]+")) throw new IOException("The site did not start the upload");
+            offset = 0;
+            if ("direct".equals(session.optString("mode"))) {
+                sendDirect(session, title, mime, size, source);
+                offset = size;
+            } else if ("chunked".equals(session.optString("mode"))) writeTicket(ticket, id, parent);
+            else throw new Refused("Unknown storage mode");
+        }
         String path = DRIVE + "uploads/" + encode(id);
-        if ("direct".equals(session.optString("mode"))) sendDirect(session, title, mime, size, source);
-        else {
-            if (!"chunked".equals(session.optString("mode"))) throw new Refused("Unknown storage mode");
-            long offset = 0;
-            while (offset < size) {
-                byte[] chunk = source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset));
-                long received = data(call("PUT", path + "/chunk?offset=" + offset, chunk, "application/octet-stream")).optLong("received", -1);
-                if (received != offset + chunk.length || received > size) throw new IOException("The site lost part of the upload");
-                offset = received;
-            }
+        while (offset < size) {
+            byte[] chunk = source.read(offset, (int) Math.min(CHUNK_BYTES, size - offset));
+            long received = data(call("PUT", path + "/chunk?offset=" + offset, chunk, "application/octet-stream")).optLong("received", -1);
+            if (received != offset + chunk.length || received > size) throw new IOException("The site lost part of the upload");
+            offset = received;
         }
         JSONObject finish = new JSONObject();
         put(finish, "parent_node", parent);
+        put(finish, "title", title);
         SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         utc.setTimeZone(TimeZone.getTimeZone("UTC"));
         put(finish, "content_modified", utc.format(new Date(taken)));
-        JSONObject node = finishUpload(path, finish, title);
+        JSONObject node = data(call("POST", path + "/finish", finish.toString(), JSON));
         String result = node.optString("name", "");
         if (result.isEmpty() || !parent.equals(node.optString("parent_node")) || !title.equals(node.optString("title"))
                 || size != node.optLong("size", -1)) throw new Rejected("Unexpected encrypted file response");
@@ -296,11 +339,6 @@ final class BackupClient {
     private JSONObject openUpload(JSONObject open, String filename) throws IOException {
         put(open, "filename", filename);
         return data(call("POST", DRIVE + "uploads", open.toString(), JSON));
-    }
-
-    private JSONObject finishUpload(String path, JSONObject finish, String title) throws IOException {
-        put(finish, "title", title);
-        return data(call("POST", path + "/finish", finish.toString(), JSON));
     }
 
     private void sendDirect(JSONObject session, String name, String mime, long size, ChunkSource source) throws IOException {

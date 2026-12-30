@@ -111,7 +111,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { isHeic } from '../vault/crypto'
+import { needsDecoding } from '../vault/crypto'
 import { loginUrl } from '../router'
 import { useActiveElement, useEventListener, useMediaQuery, useWindowSize } from '@vueuse/core'
 import {
@@ -131,7 +131,7 @@ import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
 import { enrolled, settling, unlocked, visible as vaultVisible } from '../vault/session'
-import { warmLocalGroups } from '../resources/photos'
+import { warmLocalGroups, faceHints, peopleChanged } from '../resources/photos'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const ApproveDevice = defineAsyncComponent(() => import('../vault/ApproveDevice.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -164,7 +164,7 @@ import PhotosSidebar from '../components/PhotosSidebar.vue'
 import { closeOverlay, overlayOpen, useBackClose } from '../composables/useBackClose'
 import { changeZoom, hasNewShares } from '../data/prefs'
 import { clearSelection, selection } from '../data/selection'
-import { menuOpen } from '../utils'
+import { isComputer, menuOpen } from '../utils'
 import {
   exportFailed,
   exportProgress,
@@ -300,6 +300,14 @@ function googleConnected() {
 const signIn = () => window.location.assign(loginUrl(route.fullPath))
 const wide = useMediaQuery('(min-width: 768px)')
 const isDesktop = ref(wide.value)
+if (!import.meta.env.VITE_NATIVE)
+  watch(() => unlocked.value && isDesktop.value && isComputer(), (ready, _, cleanup) => {
+    if (!ready) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    void import('../vault/screenFill').then(({ fillScreens }) => fillScreens(controller.signal)).catch(() => {})
+    void import('../vault/faces').then(({ scheduleFaces }) => scheduleFaces(controller.signal, peopleChanged, faceHints)).catch(() => {})
+  }, { immediate: true })
 watch([wide, () => route.name], () => {
   if (route.name !== 'photos-settings') isDesktop.value = wide.value
 })
@@ -370,7 +378,7 @@ async function filesIn(folder: FileSystemDirectoryEntry): Promise<File[]> {
     if (entry.isDirectory) found.push(...(await filesIn(entry as FileSystemDirectoryEntry)))
     else {
       const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
-      if (/^(image|video)\//.test(file.type) || isHeic(file.name)) found.push(file)
+      if (/^(image|video)\//.test(file.type) || needsDecoding(file.name)) found.push(file)
     }
   }
   return found

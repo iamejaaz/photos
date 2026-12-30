@@ -17,6 +17,7 @@ test('verify duplicate contents on reselect, retry, conflict and within the same
     remote,
     race = false
   const session = {
+    enrolled: { value: true },
     currentKey: () => key,
     requestUnlock: async () => true,
     vaultCall: async (method, params) => {

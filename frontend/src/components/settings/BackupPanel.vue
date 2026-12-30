@@ -48,6 +48,13 @@
             <SettingsRow v-if="canBackUp(status)" :title="ios ? __('Albums') : __('Folders')">
               <Button :aria-label="foldersTitle" @click="chooseFolders">{{ __('Choose') }}</Button>
             </SettingsRow>
+            <SettingsRow
+              v-if="status.canFree && status.enabled && status.permission === 'granted' && status.backedUp"
+              :title="__('Free up space')"
+              :description="__('Remove photos from this phone that are already backed up.')"
+            >
+              <Button :aria-label="__('Free up space')" @click="freeSpace">{{ __('Check') }}</Button>
+            </SettingsRow>
           </div>
           <Progress v-if="status.running && status.total" :value="percent" size="lg" hint />
           <ErrorMessage
@@ -72,6 +79,7 @@
         <div v-if="status.enabled" class="break-words text-sm text-ink-gray-5">
           {{ __('Backing up to {0} · {1}', [status.user, hostOf(status.site)]) }}
         </div>
+        <FreeSpace v-if="freeing" @close="freeing = false" />
         <Dialog v-model:open="choosing" :title="foldersTitle" size="sm">
           <div class="flex flex-col gap-3">
             <Checkbox
@@ -110,6 +118,7 @@ import { nativePlatform } from '../../native/platform'
 import { useRouter } from 'vue-router'
 import { requestUnlock, unlockBackup } from '../../vault/session'
 import { settings } from '../../data/dialogs'
+import FreeSpace from './FreeSpace.vue'
 
 const status = useBackupStatus()
 
@@ -220,6 +229,11 @@ watch(choosing, (open) => {
 
 async function allow() {
   if (await unlockBackup()) status.value = await startBackup()
+}
+
+const freeing = ref(false)
+async function freeSpace() {
+  freeing.value = await unlockBackup()
 }
 
 async function openSettings() {

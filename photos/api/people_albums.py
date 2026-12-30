@@ -1,4 +1,5 @@
 import hashlib
+import re
 
 import frappe
 from werkzeug.wsgi import FileWrapper
@@ -73,5 +74,36 @@ def _revision(rules):
 
 @frappe.whitelist()
 def model(key: str):
-    album_keys._check(key in ("face_detector", "face_embedder") and _rules(vault._user()))
+    album_keys._check(key in ("face_detector", "face_embedder") and settings.enabled("people") and vault.enrolled(vault._user()))
     return vault._binary(FileWrapper(assets.path(key).open("rb"), buffer_size=256 * 1024))
+
+
+MAX_PEOPLE = 12 * 1024 * 1024
+
+
+def _digest(packet):
+    return hashlib.sha256(packet.encode()).hexdigest() if packet else ""
+
+
+@frappe.whitelist(methods=["POST"])
+def saved_people(known: str = ""):
+    packet = frappe.db.get_value("Photo Vault", {"user": vault._user()}, "people")
+    digest = _digest(packet)
+    return {"digest": digest, "packet": packet if digest != known else None, "enabled": settings.enabled("people")}
+
+
+@frappe.whitelist(methods=["POST"])
+def save_people(packet: str, before: str = ""):
+    if len(packet) > MAX_PEOPLE or not re.fullmatch(r"[A-Za-z0-9+/]{56,}={0,2}", packet):
+        raise frappe.ValidationError
+    try:
+        row = frappe.db.get_value("Photo Vault", {"user": vault._user()}, ["name", "people"], as_dict=True, for_update=True)
+    except frappe.QueryDeadlockError:
+        frappe.db.rollback()
+        return {"digest": None}
+    if not row:
+        raise frappe.PermissionError
+    if _digest(row.people) != before:
+        return {"digest": None}
+    frappe.db.set_value("Photo Vault", row.name, "people", packet, update_modified=False)
+    return {"digest": _digest(packet)}
