@@ -163,7 +163,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { Dropdown, LoadingIndicator, toast, useKeyboardShortcut } from 'frappe-ui'
 import LucideChevronLeft from '~icons/lucide/chevron-left'
@@ -182,12 +182,12 @@ import { checkVideo, posterUrl, prepareScreen, prepareVideo, streamFailed, unsur
 import { streamable } from '../vault/player'
 import { type Photo, isVideo, markMemoriesSeen } from '../resources/photos'
 import { useBackClose } from '../composables/useBackClose'
-import { memoriesVersion, memoryStory as story } from '../data/viewer'
+import { memoriesVersion, memoryStory as story, openAside } from '../data/viewer'
 import { type PhotoPerson, getPhotoPeople } from '../resources/people'
 import { removeFromMemories } from '../resources/settings'
 import HideFacesDialog from './HideFacesDialog.vue'
 import StyleLayer from './StyleLayer.vue'
-import { toggleFavourite } from '../data/actions'
+import { toggleFavourite, trash } from '../data/actions'
 import { openShare, sharePhotos } from '../data/dialogs'
 import { errorText } from '../resources/drive'
 
@@ -350,6 +350,7 @@ watch(
   () => story.open,
   (open) => {
     if (open) return
+    menuOpen.value = false
     loaded.clear()
     previewed.clear()
     for (const name of Object.keys(opened)) delete opened[name]
@@ -404,6 +405,7 @@ const menu = computed(() => {
   const current = photo.value
   if (!current) return []
   return [
+    { label: isVideo(current) ? __('Go to video') : __('Go to photo'), onClick: () => goTo(current) },
     {
       label: isVideo(current) ? __('Remove video from this memory') : __('Remove photo from this memory'),
       onClick: () => removeCurrent(current.name),
@@ -411,8 +413,20 @@ const menu = computed(() => {
     ...(people.value.length
       ? [{ label: __('Hide faces from memories'), onClick: () => (hidingFaces.value = true) }]
       : []),
+    ...(current.write ? [{ label: __('Delete'), theme: 'red' as const, onClick: () => deleteCurrent(current.name) }] : []),
   ]
 })
+
+async function goTo(current: Photo) {
+  const rows = [...memory.value!.photos]
+  close()
+  await nextTick()
+  openAside(rows, current.name)
+}
+
+async function deleteCurrent(name: string) {
+  if ((await trash([name])) !== false) dropFromStory((item) => item.name === name)
+}
 
 async function removeCurrent(name: string) {
   try {

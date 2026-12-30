@@ -1,6 +1,6 @@
-import { reactive, ref, shallowRef } from 'vue'
-import { type Memory } from '../resources/photos'
-import { FeedHandle, activeFeed } from './feed'
+import { reactive, ref, shallowRef, watch } from 'vue'
+import { type Memory, type Photo } from '../resources/photos'
+import { FeedHandle, activeFeed, createStaticFeed } from './feed'
 
 export const lightbox = reactive<{
   open: boolean
@@ -21,6 +21,18 @@ export function openLightbox(feed: FeedHandle, name: string, slideshow = false, 
   lightbox.slideshow = slideshow
   lightbox.placeholder = thumbnail ? { name, src: thumbnail } : null
   lightbox.open = lightbox.index > -1
+}
+export function openAside(rows: Photo[], name: string) {
+  const previous = activeFeed.value
+  const aside = createStaticFeed(rows)
+  openLightbox(aside, name)
+  watch(
+    () => lightbox.open,
+    () => {
+      if (activeFeed.value === aside) activeFeed.value = previous
+    },
+    { once: true },
+  )
 }
 export const addressedPhoto = ref<string | null>(null)
 export const albumActions = shallowRef<{
