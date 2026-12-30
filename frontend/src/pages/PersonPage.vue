@@ -8,7 +8,7 @@
         {{ __('People') }}
       </router-link>
       <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4 max-sm:hidden" />
-      <FaceAvatar :face="info?.cover_face" class="size-7 shrink-0" />
+      <FaceAvatar :face="info?.cover_face" :thumb="info?.cover_thumb" class="size-7 shrink-0" />
       <form v-if="editing" ref="nameForm" @submit.prevent="saveName">
         <TextInput
           v-model="nameDraft"
@@ -53,7 +53,7 @@
         :aria-label="__('Use as cover photo')"
         @click="chooseCover(face.name)"
       >
-        <FaceAvatar :face="face.name" class="aspect-square w-full" />
+        <FaceAvatar :face="face.name" :thumb="face.thumb" class="aspect-square w-full" />
       </button>
     </div>
   </Dialog>
@@ -89,6 +89,7 @@
         <div class="relative w-full">
           <FaceAvatar
             :face="other.cover_face"
+            :thumb="other.cover_thumb"
             class="aspect-square w-full"
             :class="{ 'ring-2 ring-outline-gray-5 ring-offset-2': mergePicks.has(other.name) }"
           />
@@ -118,8 +119,8 @@
   >
     <div class="flex flex-col items-center gap-4 py-2 text-center">
       <div class="flex items-center gap-3">
-        <FaceAvatar :face="info?.cover_face" class="size-20" />
-        <FaceAvatar :face="duplicate?.cover_face" class="size-20" />
+        <FaceAvatar :face="info?.cover_face" :thumb="info?.cover_thumb" class="size-20" />
+        <FaceAvatar :face="duplicate?.cover_face" :thumb="duplicate?.cover_thumb" class="size-20" />
       </div>
       <p class="text-base text-ink-gray-7">
         {{ __('You already have someone named {0}.', [duplicate?.person_name ?? '']) }}
@@ -263,16 +264,18 @@ const menu = computed(() => [
   { label: __('Rename'), icon: 'lucide-pencil', onClick: startEditing },
   { label: __('Change cover photo'), icon: 'lucide-circle-user-round', onClick: openCovers },
   { label: __('Same person as…'), icon: 'lucide-users', onClick: openMerge },
-  info.value?.is_me
-    ? { label: __('This is not me'), icon: 'lucide-user-x', onClick: () => markMe(false) }
-    : { label: __('This is me'), icon: 'lucide-user-check', onClick: () => markMe(true) },
+  ...(info.value?.local
+    ? []
+    : info.value?.is_me
+      ? [{ label: __('This is not me'), icon: 'lucide-user-x', onClick: () => markMe(false) }]
+      : [{ label: __('This is me'), icon: 'lucide-user-check', onClick: () => markMe(true) }]),
   info.value?.hidden
     ? { label: __('Show in People'), icon: 'lucide-eye', onClick: () => hide(false) }
     : { label: __('Hide from People'), icon: 'lucide-eye-off', onClick: () => hide(true) },
 ])
 
 const choosingCover = ref(false)
-const coverFaces = ref<{ name: string; file: string }[]>([])
+const coverFaces = ref<{ name: string; file: string; thumb?: string }[]>([])
 const coverStatus = ref<'loading' | 'failed' | 'ready'>('loading')
 
 async function openCovers() {

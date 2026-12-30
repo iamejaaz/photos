@@ -26,8 +26,8 @@
     class="mx-3 mt-3 flex flex-col items-center gap-3 rounded-8 bg-surface-gray-2 p-4 sm:mx-5 sm:mt-5 sm:flex-row sm:gap-5"
   >
     <div class="flex items-center gap-2">
-      <FaceAvatar :face="suggestion.first.cover_face" class="size-16" />
-      <FaceAvatar :face="suggestion.second.cover_face" class="size-16" />
+      <FaceAvatar :face="suggestion.first.cover_face" :thumb="suggestion.first.cover_thumb" class="size-16" />
+      <FaceAvatar :face="suggestion.second.cover_face" :thumb="suggestion.second.cover_thumb" class="size-16" />
     </div>
     <div class="flex-1 text-center sm:text-left">
       <div class="text-base font-semibold text-ink-gray-9">{{ __('Same person?') }}</div>
@@ -39,6 +39,23 @@
       <Button :loading="answering" @click="answer(false)">{{ __('Different people') }}</Button>
       <Button variant="solid" :loading="answering" @click="answer(true)">{{ __('Same person') }}</Button>
     </div>
+  </div>
+  <div
+    v-if="canFind && (faceScan.running || !data?.started)"
+    class="mx-3 mt-3 flex items-center gap-4 rounded-8 bg-surface-gray-2 p-4 sm:mx-5 sm:mt-5"
+    role="status"
+  >
+    <div class="flex-1 text-base text-ink-gray-8">
+      {{
+        faceScan.running
+          ? __('Looking for faces: {0} of {1} photos checked', [faceScan.done, faceScan.total])
+          : onComputer
+            ? __('Find the people in your encrypted photos. It runs on this computer, and the first time downloads 260 MB.')
+            : __('To find the people in your encrypted photos, open Photos on a computer and go to People.')
+      }}
+    </div>
+    <LoadingIndicator v-if="faceScan.running" class="size-4 text-ink-gray-5" />
+    <Button v-else-if="onComputer" variant="solid" :loading="starting" @click="findPeople">{{ __('Find people') }}</Button>
   </div>
   <div
     v-if="data?.enabled && people.length"
@@ -60,7 +77,7 @@
         class="w-full truncate text-base font-medium"
         :class="person.person_name ? 'text-ink-gray-8' : 'text-ink-gray-5'"
       >
-        {{ person.person_name || (person.local ? __('Unnamed') : __('Add a name')) }}
+        {{ person.person_name || __('Add a name') }}
       </div>
       <div class="-mt-1.5 text-sm text-ink-gray-5">{{ itemCount(person.face_count) }}</div>
     </router-link>
@@ -124,6 +141,7 @@ import {
   rescanPeople,
 } from '../resources/people'
 import { localVersion } from '../resources/photos'
+import { faceScan, startFaces } from '../vault/faces'
 import { enrolled, requestUnlock, settling, unlocked } from '../vault/session'
 import FaceAvatar from '../components/FaceAvatar.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -159,6 +177,20 @@ watch(limit, async () => {
     limit.value += PAGE
 })
 watch(showHidden, () => (limit.value = PAGE))
+const onComputer = !import.meta.env.VITE_NATIVE && window.matchMedia('(min-width: 768px)').matches
+const canFind = computed(() => unlocked.value && Boolean(data.value?.scan_on))
+const starting = ref(false)
+async function findPeople() {
+  starting.value = true
+  try {
+    await startFaces()
+    await load()
+  } catch {
+    toast.error(__('Could not start. Try again.'))
+  } finally {
+    starting.value = false
+  }
+}
 const suggestions = ref<Awaited<ReturnType<typeof mergeSuggestions>>>([])
 const suggestion = computed(() => suggestions.value[0])
 const answering = ref(false)

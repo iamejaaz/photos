@@ -464,7 +464,7 @@
                   class="flex w-16 flex-col items-center gap-1 text-center"
                 >
                   <button
-                    v-if="isVideo(photo)"
+                    v-if="isVideo(photo) && !entry.local"
                     class="relative"
                     :aria-label="__('Jump to {0}', [entry.person_name || __('this person')])"
                     @click="seek(entry.timestamp)"
@@ -477,9 +477,9 @@
                     </span>
                   </button>
                   <router-link v-else :to="{ name: 'photos-person', params: { person: entry.person } }">
-                    <FaceAvatar :face="entry.face" class="size-12" />
+                    <FaceAvatar :face="entry.face" :thumb="entry.thumb" class="size-12" />
                   </router-link>
-                  <Dropdown v-if="canWriteMetadata" :options="faceMenu(entry)" class="w-full">
+                  <Dropdown v-if="canWriteMetadata && !entry.local" :options="faceMenu(entry)" class="w-full">
                     <button class="w-full truncate text-xs text-ink-gray-7 hover:underline">
                       {{ entry.person_name || __('Add a name') }}
                     </button>
@@ -985,6 +985,8 @@ async function loadDetails(name: string) {
     const own = open.album && open.write && unlocked.value
     details.value = { ...open, metadata: open, albums: [], reading: own }
     if (open.edited_from && !open.album) void showOriginal(name, open.edited_from)
+    if (open.own && !open.album)
+      void getPhotoPeople(name).then((found) => photo.value?.name === name && (photoPeople.value = found), () => {})
     const row = own && (await getPhotoRow(name).catch(() => null))
     if (!own || photo.value?.name !== name) return
     if (row) {

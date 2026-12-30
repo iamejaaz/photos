@@ -47,7 +47,8 @@ async function faces(jpeg: Blob) {
   const canvas = new OffscreenCanvas(side, side)
   const ctx = canvas.getContext('2d')!
   const scale = side / Math.max(image.width, image.height)
-  ctx.drawImage(image, 0, 0, image.width * scale, image.height * scale)
+  const wide = image.width * scale, high = image.height * scale
+  ctx.drawImage(image, 0, 0, wide, high)
   image.close()
   const out = await detector.run({ [detector.inputNames[0]]: input(ctx, side, false) })
   const candidates = []
@@ -58,25 +59,27 @@ async function faces(jpeg: Blob) {
       const score = Math.sqrt(cls[i] * obj[i])
       if (!(score >= 0.85)) continue
       const col = i % (side / stride), row = Math.floor(i / (side / stride))
-      const width = Math.exp(box[4*i+2]) * stride
+      const width = Math.exp(box[4*i+2]) * stride, height = Math.exp(box[4*i+3]) * stride
       if (width < 48) continue
       const points = Array.from(landmarks.subarray(i*10, i*10+10), (p, j) => (p + (j % 2 ? row : col)) * stride)
-      candidates.push({ score, points, width })
+      const left = (col + box[4*i]) * stride - width / 2, top = (row + box[4*i+1]) * stride - height / 2
+      candidates.push({ score, points, width, box: [left / wide, top / high, width / wide, height / high] })
     }
   }
   const found: typeof candidates = []
-  const vectors = []
+  const result = []
   for (const face of candidates.sort((a, b) => b.score - a.score)) {
     const [x, y] = face.points
     if (found.some(f => Math.hypot(f.points[0]-x, f.points[1]-y) < f.width * 0.35)) continue
     found.push(face)
-    const result = await embedder.run({ [embedder.inputNames[0]]: align(canvas, face.points) })
-    const vector = result[embedder.outputNames[0]].data as Float32Array
+    const output = await embedder.run({ [embedder.inputNames[0]]: align(canvas, face.points) })
+    const vector = output[embedder.outputNames[0]].data as Float32Array
     const norm = Math.hypot(...vector)
     if (vector.length !== 512 || !norm) throw new Error('Invalid face profile')
-    vectors.push(vector.map(value => value / norm))
+    const eyes = Math.abs(face.points[0] - face.points[2]) / face.width
+    result.push({ vector: vector.map(value => value / norm), box: face.box, clear: face.width >= 64 && eyes >= 0.25 })
   }
-  return vectors
+  return result
 }
 
 self.onmessage = async ({ data }) => {

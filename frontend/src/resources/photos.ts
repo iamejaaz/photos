@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 import { hold, hydrate, isOpened } from '../vault/media'
 import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
+import type { People } from '../vault/faces'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
 import { keepRows } from '../data/kept'
@@ -92,7 +93,7 @@ const months = 'january february march april may june july august september octo
 const stopWords = new Set('a an and at by for from in my near of on or our some the to with'.split(' '))
 
 // Match the timeline's token and date syntax without sending private text to the server.
-function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
+function localMatcher(query: string, ranges: Page['search_ranges'] = {}, names?: Map<string, string[]>) {
   const dates: [string, string][] = []
   const single = !/\s/.test(query)
   let text = query
@@ -121,7 +122,7 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}) {
     if (row.metadata === 'unavailable' || !tests.every((test) => test(row))) return false
     const day = row.taken?.slice(0, 10)
     if (!dates.every(([first, last]) => day && day >= first && day <= last)) return false
-    const fields = [row.file_name, row.description, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || [])]
+    const fields = [row.file_name, row.description, row.taken, row.place, row.camera, row.mime_type, ...(row.search_terms || []), ...(names?.get(row.name) || [])]
     return terms.every((term) => fields.some((field) => field?.toLowerCase().includes(term)))
   }
 }
@@ -134,6 +135,8 @@ export async function fetchPage(
   ready?: Promise<unknown>,
   lazy = false,
 ): Promise<Page> {
+  if (method === 'photos.api.people.person_photos' && unlocked.value && (await getLocalPeople()).some((row) => row.person === params.person))
+    method = 'timeline'
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
@@ -172,6 +175,7 @@ export async function fetchPage(
   if (include) args.encrypted = 1
   const year = local && Number(query.split(/\s+/).find((token) => /^(19|20)\d\d$/.test(token)))
   if (year && !args.start) args.start = await countAfter(year).catch(() => 0)
+  const names = local && include ? await namesByPhoto() : undefined
   let scanned = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -180,7 +184,7 @@ export async function fetchPage(
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     if (include && method === 'timeline' && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
       keepRows(page.rows, Number(args.start || 0), page.has_next)
-    const matches = local ? localMatcher(query, page.search_ranges) : undefined
+    const matches = local ? localMatcher(query, page.search_ranges, names) : undefined
     const album = target === 'photos.api.albums.album_photos' ? String(args.album) : undefined
     const now = lazy && include
       ? page.rows.filter((row, at) => !row.encrypted || isOpened(row) || (!args.start && at < FIRST_PAGE))
@@ -226,12 +230,12 @@ export async function getPhotoRow(name: string) {
 export const getMemories = () => call(`${PHOTOS}.memories`, { encrypted: Number(unlocked.value) }) as Promise<Memory[]>
 export const markMemoriesSeen = (files: string[]) => call(`${PHOTOS}.mark_memories_seen`, { files })
 type Group = { count: number; cover: string; files: string[] }
-type LocalPerson = Group & { person: string; person_name: string | null; hidden: number; box: number[]; cover_thumb?: string }
+export type LocalPerson = Group & { person: string; person_name: string | null; hidden: number; box: number[]; cover_thumb?: string }
 type Groups = Awaited<ReturnType<typeof buildGroups>>
 export const localVersion = ref(0)
 let groups: { at: number; result: Promise<Groups> } | undefined
 let index: SavedIndex | undefined
-watch(unlocked, () => (groups = index = undefined), { flush: 'sync' })
+watch(unlocked, () => ((groups = index = peopleUsed = undefined), coverRows.clear()), { flush: 'sync' })
 
 function faceCrop(url: string, [x, y, width, height]: number[]) {
   return new Promise<string | undefined>((resolve) => {
@@ -252,8 +256,25 @@ function faceCrop(url: string, [x, y, width, height]: number[]) {
   })
 }
 
+const coverRows = new Map<string, Photo>()
+let peopleUsed: People | undefined
+
+async function readCovers(names: string[]) {
+  const missing = names.filter((name) => !coverRows.has(name))
+  if (missing.length) {
+    const page = await frappeRequest<Page>({
+      url: PHOTOS + '.timeline', method: 'POST', params: { files: missing, limit: missing.length, encrypted: 1 },
+    }).catch(() => undefined)
+    page?.rows.forEach((row) => coverRows.set(row.name, row))
+  }
+  return names.flatMap((name) => coverRows.get(name) ?? [])
+}
+
 async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
   const { localSource } = await import('../vault/media')
+  const { findPerson, openPeople } = await import('../vault/faces')
+  const saved = (peopleUsed = await openPeople().catch(() => undefined))
+  const seen = new Set(saved?.seen)
   const covers = new Map<string, { name: string; file_name: string; modified?: string; encrypted: number }>()
   const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: (typeof entries)[number]) => {
     let group = map.get(key)
@@ -277,14 +298,27 @@ async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
       }), entry)
     for (const thing of entry.things?.split(', ') ?? []) add(things, thing, () => ({ ...base(), thing }), entry)
     if (entry.camera) add(cameras, entry.camera, () => ({ ...base(), camera: entry.camera! }), entry)
-    for (const face of entry.faces ?? []) {
-      const person = add(people, face.p, () => ({
-        ...base(), person: face.p, person_name: face.n ?? null, hidden: face.h ? 1 : 0, box: face.b,
+    for (const face of seen.has(entry.name) ? [] : entry.faces ?? []) {
+      const known = saved && findPerson(saved, face.p)
+      if (known?.not.includes(entry.name)) continue
+      const person = add(people, known?.id ?? face.p, () => ({
+        ...base(), person: known?.id ?? face.p, person_name: known ? known.name : face.n ?? null,
+        hidden: (known ? known.hidden : face.h) ? 1 : 0, box: face.b,
       }), entry)
       if (person.cover === cover && face.b[2] * face.b[3] > person.box[2] * person.box[3]) person.box = face.b
     }
   }
-  await hydrate([...covers.values()])
+  for (const row of saved?.people ?? []) {
+    if (!row.faces.length) continue
+    const [file, ...box] = row.faces.find(([name]) => name === row.cover) ??
+      row.faces.reduce((best, face) => (face[3] * face[4] > best[3] * best[4] ? face : best))
+    const files = [...new Set([...row.faces.map(([name]) => name).reverse(), ...(people.get(row.id)?.files ?? [])])]
+    people.set(row.id, { person: row.id, person_name: row.name, hidden: row.hidden, box, cover: file, files, count: files.length })
+  }
+  const faceCovers = saved
+    ? await readCovers([...people.values()].filter((row) => row.person_name || row.count >= 3).map((row) => row.cover))
+    : []
+  await hydrate([...covers.values(), ...faceCovers])
   const known = [...people.values()].filter((person) => person.person_name || person.count >= 3)
   await Promise.all(known.map(async (person) => {
     const url = localSource(person.cover, true)
@@ -304,11 +338,13 @@ async function readGroups(before?: Promise<Groups>): Promise<Groups> {
     'photos.api.vault.index', { edits: 1, known: (before && index?.digest) ?? '' },
   )
   const { digest, rows } = Array.isArray(answer) ? { digest: '', rows: answer } : answer
+  const { openPeople } = await import('../vault/faces')
+  const saved = await openPeople(true).catch(() => peopleUsed)
   if (!rows) {
     const { previewOf } = await import('../vault/media')
     const last = await before!
     const complete = [last.places, last.things, last.cameras, last.people].flat().every((group) => previewOf(group.cover))
-    return complete ? last : buildGroups(await readIndex(master, index!.rows, index!.read))
+    return complete && saved === peopleUsed ? last : buildGroups(await readIndex(master, index!.rows, index!.read))
   }
   const read = index?.read ?? {}
   const entries = await readIndex(master, rows, read)
@@ -375,6 +411,26 @@ export async function dropFromGroups(names: string[]) {
   index = next
   groups = { at: 0, result: readIndex(master, rows, next.read).then(buildGroups) }
   localVersion.value++
+}
+
+export async function peopleChanged() {
+  if (!groups) return
+  const result = readGroups(groups.result)
+  groups = { at: Date.now(), result }
+  await result
+  localVersion.value++
+}
+
+export async function faceHints() {
+  await localGroups()
+  return new Map(Object.entries(index?.read ?? {}).flatMap(([name, [, entry]]) => (entry.faces ? [[name, entry.faces]] : [])))
+}
+
+async function namesByPhoto() {
+  const names = new Map<string, string[]>()
+  for (const { person_name, files } of (await localGroups())?.people ?? [])
+    if (person_name) for (const file of files) names.set(file, [...(names.get(file) ?? []), person_name])
+  return names
 }
 
 export const warmLocalGroups = () => void localGroups()
@@ -452,3 +508,17 @@ export const getLibraryFolder = () => call(`${PHOTOS}.library_folder`) as Promis
 export const saveToLibrary = (files: string[], album?: string) =>
   call(`${PHOTOS}.save_to_library`, { files, album }) as Promise<string[]>
 export const getUploadFolder = () => call(`${PHOTOS}.get_upload_folder`) as Promise<string>
+
+export async function personThumbs(person: string) {
+  const { findPerson, openPeople } = await import('../vault/faces')
+  const { localSource } = await import('../vault/media')
+  const saved = await openPeople()
+  const faces = [...((saved && findPerson(saved, person)?.faces) ?? [])]
+    .sort((a, b) => b[3] * b[4] - a[3] * a[4]).slice(0, 60)
+  await hydrate(await readCovers(faces.map(([file]) => file)))
+  const made = await Promise.all(faces.map(async ([file, ...box]) => {
+    const url = localSource(file, true)
+    return { name: file, file, thumb: url ? await faceCrop(url, box) : undefined }
+  }))
+  return made.filter((face) => face.thumb)
+}

@@ -131,7 +131,7 @@ import LucideUsers from '~icons/lucide/users'
 import LucideUpload from '~icons/lucide/upload'
 
 import { enrolled, settling, unlocked, visible as vaultVisible } from '../vault/session'
-import { warmLocalGroups } from '../resources/photos'
+import { warmLocalGroups, faceHints, peopleChanged } from '../resources/photos'
 const VaultDialog = defineAsyncComponent(() => import('../vault/VaultDialog.vue'))
 const ApproveDevice = defineAsyncComponent(() => import('../vault/ApproveDevice.vue'))
 const native = Boolean(import.meta.env.VITE_NATIVE)
@@ -306,6 +306,7 @@ if (!import.meta.env.VITE_NATIVE)
     const controller = new AbortController()
     cleanup(() => controller.abort())
     void import('../vault/screenFill').then(({ fillScreens }) => fillScreens(controller.signal)).catch(() => {})
+    void import('../vault/faces').then(({ scheduleFaces }) => scheduleFaces(controller.signal, peopleChanged, faceHints)).catch(() => {})
   }, { immediate: true })
 watch([wide, () => route.name], () => {
   if (route.name !== 'photos-settings') isDesktop.value = wide.value

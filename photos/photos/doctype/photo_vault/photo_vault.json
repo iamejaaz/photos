@@ -5,7 +5,7 @@
  "autoname": "hash",
  "engine": "InnoDB",
  "creation": "2026-12-20 00:00:00.000000",
- "modified": "2026-12-23 19:40:00.000000",
+ "modified": "2026-12-30 09:30:00.000000",
  "field_order": [
   "user",
   "envelope",
@@ -18,7 +18,8 @@
   "old_app_seen",
   "has_password",
   "recovery_saved",
-  "devices"
+  "devices",
+  "people"
  ],
  "fields": [
   {
@@ -112,6 +113,15 @@
    "no_copy": 1,
    "read_only": 1,
    "permlevel": 1
+  },
+  {
+   "fieldname": "people",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "People",
+   "no_copy": 1,
+   "permlevel": 1,
+   "read_only": 1
   }
  ],
  "permissions": []
