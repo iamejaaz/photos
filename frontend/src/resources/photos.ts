@@ -175,7 +175,7 @@ export async function fetchPage(
   if (include) args.encrypted = 1
   const year = local && Number(query.split(/\s+/).find((token) => /^(19|20)\d\d$/.test(token)))
   if (year && !args.start) args.start = await countAfter(year).catch(() => 0)
-  const names = local && include ? await namesByPhoto() : undefined
+  const names = local && include ? namesByPhoto().catch(() => undefined) : undefined
   let scanned = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -184,7 +184,7 @@ export async function fetchPage(
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     if (include && method === 'timeline' && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
       keepRows(page.rows, Number(args.start || 0), page.has_next)
-    const matches = local ? localMatcher(query, page.search_ranges, names) : undefined
+    const matches = local ? localMatcher(query, page.search_ranges, await names) : undefined
     const album = target === 'photos.api.albums.album_photos' ? String(args.album) : undefined
     const now = lazy && include
       ? page.rows.filter((row, at) => !row.encrypted || isOpened(row) || (!args.start && at < FIRST_PAGE))
