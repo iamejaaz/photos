@@ -1,12 +1,26 @@
 import sodium from 'libsodium-wrappers-sumo'
-import { openReader, type Load } from './reader'
+import { keepFile, keptFile } from './originals'
+import { openReader, type Load, type Source } from './reader'
 import { privateOptions } from './transport'
 
 const RETRIES = 2
 const readers = new Map<string, ReturnType<typeof openReader>>()
 const reads = new Map<number, AbortController>()
 
-const loader = (path: string): Load => async (from, to, total, signal) => {
+const loader = (path: string, kept: Source['kept']): Load => {
+  const download = downloader(path)
+  if (!kept) return download
+  return async (from, to, total, signal) => {
+    const key = `${kept.key}~${from}`
+    const saved = kept.fresh ? undefined : await keptFile(key, kept.stamp)
+    if (saved?.byteLength === to - from) return new Uint8Array(saved)
+    const bytes = await download(from, to, total, signal)
+    void keepFile(key, kept.stamp, bytes.buffer as ArrayBuffer)
+    return bytes
+  }
+}
+
+const downloader = (path: string): Load => async (from, to, total, signal) => {
   for (let left = RETRIES; ; left--) {
     try {
       const response = await fetch(path, { ...privateOptions, headers: { Range: `bytes=${from}-${to - 1}` }, signal })
@@ -22,11 +36,11 @@ const loader = (path: string): Load => async (from, to, total, signal) => {
   }
 }
 
-async function open(id: string, path: string, source: Parameters<typeof openReader>[1]) {
+async function open(id: string, path: string, source: Source) {
   await sodium.ready
   let reader
   try {
-    reader = openReader(sodium, source, loader(path))
+    reader = openReader(sodium, source, loader(path, source.kept))
   } finally {
     source.key.fill(0)
   }

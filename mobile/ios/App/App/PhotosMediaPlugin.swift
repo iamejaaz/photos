@@ -1,5 +1,6 @@
 import Foundation
 import Capacitor
+import CryptoKit
 import Sodium
 
 @objc(PhotosMediaPlugin)
@@ -37,10 +38,16 @@ public class PhotosMediaPlugin: CAPPlugin, CAPBridgedPlugin {
         defer { Sodium().utils.zero(&key) }
         guard let path = call.getString("path"), let mime = call.getString("mime"), call.getInt("chunk") == PhotosVideoReader.chunk,
               let start = call.getInt("start"), let size = call.getInt("size") else { return call.reject("Cannot open video") }
-        PhotosMediaHandler.shared.openVideo(path: path, mime: mime, key: key, header: bytes("header"), macs: bytes("macs"), start: start, size: size) { id in
+        PhotosMediaHandler.shared.openVideo(path: path, mime: mime, key: key, header: bytes("header"), macs: bytes("macs"), start: start, size: size, kept: keptFolder(call), fresh: call.getObject("kept")?["fresh"] as? Bool ?? false) { id in
             guard let id else { return call.reject("Cannot open video") }
             call.resolve(["id": id, "url": "photos-media://video/" + id])
         }
+    }
+
+    private func keptFolder(_ call: CAPPluginCall) -> URL? {
+        guard let kept = call.getObject("kept"), let key = kept["key"] as? String, let stamp = kept["stamp"] as? String else { return nil }
+        let hash = SHA256.hash(data: Data((key + "|" + stamp).utf8)).map { String(format: "%02x", $0) }.joined()
+        return folder.appendingPathComponent("video-" + hash)
     }
 
     @objc func readVideo(_ call: CAPPluginCall) {

@@ -3,7 +3,7 @@ import type sodium from 'libsodium-wrappers-sumo'
 type Sodium = typeof sodium & {
   libsodium: { HEAPU8: Uint8Array; _crypto_secretstream_xchacha20poly1305_statebytes(): number; _free(address: number): void }
 }
-export type Source = { key: Uint8Array; header: Uint8Array; macs: Uint8Array; start: number; size: number; chunk: number }
+export type Source = { key: Uint8Array; header: Uint8Array; macs: Uint8Array; start: number; size: number; chunk: number; kept?: { key: string; stamp: string; fresh: boolean } }
 export type Load = (from: number, to: number, total: number, signal: AbortSignal) => Promise<Uint8Array>
 type Slot = { control: AbortController; waiting: number; bytes?: Uint8Array; job: Promise<Uint8Array> }
 

@@ -28,9 +28,9 @@ export async function canStream() {
 
 const device = async () => (await import('../native/media')).media()
 
-async function openOnDevice(path: string, mime: string, { key, header, macs, start, size, chunk }: Source) {
+async function openOnDevice(path: string, mime: string, { key, header, macs, start, size, chunk, kept }: Source) {
   const { plugin } = await device()
-  const opening = plugin.openVideo({ path, mime, key: base64(key), header: base64(header), macs: base64(macs), start, size, chunk })
+  const opening = plugin.openVideo({ path, mime, key: base64(key), header: base64(header), macs: base64(macs), start, size, chunk, kept })
   key.fill(0)
   const { id, url } = await opening
   return {
