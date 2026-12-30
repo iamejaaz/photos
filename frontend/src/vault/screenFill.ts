@@ -1,14 +1,17 @@
 import { call } from 'frappe-ui'
-import { lightbox } from '../data/viewer'
+import { watch } from 'vue'
+import { lightbox, memoryStory } from '../data/viewer'
 import type { Page } from '../resources/photos'
 import { fillScreen, hydrate } from './media'
 import { savedValue, saveValue } from './packets'
 import { LARGE, wantsScreen } from './screens'
 import { currentKey } from './session'
 
+const viewing = () => lightbox.open || memoryStory.open
+
 async function idle(signal: AbortSignal) {
   do await new Promise((resolve) => setTimeout(resolve, 2500))
-  while (!signal.aborted && (document.hidden || lightbox.open))
+  while (!signal.aborted && (document.hidden || viewing()))
 }
 
 async function fill(signal: AbortSignal) {
@@ -31,9 +34,16 @@ async function fill(signal: AbortSignal) {
         for (const row of chunk) {
           if (stopped()) return
           if (row.metadata !== 'encrypted' || !wantsScreen(row.mime_type, row.file_size)) continue
-          await idle(signal)
-          if (stopped()) return
-          const made = await fillScreen(row.name, signal).catch(() => true)
+          let made: boolean, paused: AbortController
+          do {
+            await idle(signal)
+            if (stopped()) return
+            paused = new AbortController()
+            const { signal: pause } = paused
+            const stop = watch(viewing, (open) => open && paused.abort(), { flush: 'sync' })
+            made = await fillScreen(row.name, AbortSignal.any([signal, pause])).catch(() => true)
+            stop()
+          } while (paused.signal.aborted && !stopped())
           if (made || stopped()) continue
           skip.add(version(row))
           saveValue('no-screen', new TextEncoder().encode(JSON.stringify([...skip])))
