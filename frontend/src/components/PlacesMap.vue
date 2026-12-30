@@ -130,6 +130,7 @@ onMounted(() => {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
     noWrap: true,
+    referrerPolicy: 'origin',
     attribution: '&copy; OpenStreetMap contributors',
   }).addTo(map)
   new ShowAllControl({ position: 'topleft' }).addTo(map)
