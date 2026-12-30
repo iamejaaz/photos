@@ -204,6 +204,7 @@ public class BackupWorker extends Worker {
             String node = client.upload(folder, filename, file.length(), size, modified, ticket, (offset, length) -> readFile(file, offset, length));
             keep = false;
             sendDetails(node, VaultPhoto.details(source, mime));
+            sendScreen(node, file, filename, source, mime, size);
         } catch (BackupClient.Rejected | BackupClient.StorageFull e) {
             keep = false;
             throw e;
@@ -242,6 +243,21 @@ public class BackupWorker extends Worker {
             if (!file.renameTo(target)) throw new IOException("Could not prepare the upload");
         } finally {
             file.delete();
+        }
+    }
+
+    private void sendScreen(String node, File sealed, String filename, VaultPhoto.Source source, String mime, long size) {
+        try {
+            String packet;
+            ENCRYPTING.acquireUninterruptibly();
+            try {
+                packet = VaultPhoto.screen(sealed, key, filename, source, mime, size);
+            } finally {
+                ENCRYPTING.release();
+            }
+            if (packet != null) client.screen(node, packet);
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            android.util.Log.w("PhotosBackup", "The smaller copy was not saved");
         }
     }
 

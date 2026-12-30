@@ -245,6 +245,13 @@ final class BackupClient {
         call("POST", "/api/method/photos.api.vault.set_index", body.toString(), JSON);
     }
 
+    void screen(String node, String packet) throws IOException {
+        JSONObject body = new JSONObject();
+        put(body, "node", node);
+        put(body, "packet", packet);
+        call("POST", "/api/method/photos.api.vault.set_screen", body.toString(), JSON);
+    }
+
     String upload(String parent, String name, long size, long originalSize, long taken, File ticket, ChunkSource source) throws IOException {
         if (!name.matches("[a-f0-9]{64}\\.penc") || size <= 0) throw new Rejected("Invalid encrypted file");
         return retrying(tried -> {

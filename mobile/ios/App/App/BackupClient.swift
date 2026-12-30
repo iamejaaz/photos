@@ -211,6 +211,10 @@ final class BackupClient {
         _ = try? await call("/api/method/photos.api.vault.set_index", json: ["node": node, "packet": packet])
     }
 
+    func screen(_ node: String, packet: String) async {
+        _ = try? await call("/api/method/photos.api.vault.set_screen", json: ["node": node, "packet": packet])
+    }
+
     @discardableResult
     func confirm(folder: String, name: String, size: Int, taken: Date, upload: URL?) async throws -> String {
         if let upload {

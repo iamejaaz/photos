@@ -300,6 +300,13 @@ function googleConnected() {
 const signIn = () => window.location.assign(loginUrl(route.fullPath))
 const wide = useMediaQuery('(min-width: 768px)')
 const isDesktop = ref(wide.value)
+if (!import.meta.env.VITE_NATIVE)
+  watch(() => unlocked.value && isDesktop.value, (ready, _, cleanup) => {
+    if (!ready) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    void import('../vault/screenFill').then(({ fillScreens }) => fillScreens(controller.signal)).catch(() => {})
+  }, { immediate: true })
 watch([wide, () => route.name], () => {
   if (route.name !== 'photos-settings') isDesktop.value = wide.value
 })

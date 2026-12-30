@@ -445,6 +445,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
         }
         try? manager.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
         let details = VaultPhoto.details(file, mime: mime, location: asset.location)
+        let screen = try? VaultPhoto.screen(file, sealed: target, title: title, mime: mime, size: size, key: vault)
         try manager.removeItem(at: file)
         do {
             let node = try await client.retrying { tried in
@@ -453,6 +454,7 @@ final class BackupEngine: NSObject, PHPhotoLibraryChangeObserver {
                 return try await client.confirm(folder: folder, name: title, size: size, taken: taken, upload: stored ? nil : target)
             }
             keep = false
+            if let screen { await client.screen(node, packet: screen) }
             return (node, details)
         } catch BackupError.rejected(let message) {
             keep = false
@@ -891,24 +893,47 @@ enum VaultPhoto {
                 return { frames.cancelAllCGImageGeneration() }
             }
         } else {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 480,
-            ]
-            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-                  let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                throw BackupError.rejected("Cannot read a photo")
-            }
-            image = photo
+            image = try shrink(file, to: 480)
         }
+        return try jpeg(image, quality: 0.8).base64EncodedString()
+    }
+
+    private static func shrink(_ file: URL, to edge: Int) throws -> CGImage {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+        ]
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw BackupError.rejected("Cannot read a photo")
+        }
+        return photo
+    }
+
+    static func screen(_ file: URL, sealed: URL, title: String, mime: String, size: Int, key: SymmetricKey) throws -> String? {
+        let whole = mime == "image/jpeg" || mime == "image/jpg"
+        guard whole ? size > 1_048_576 : ["image/heic", "image/heif", "image/tiff", "image/dng", "image/x-adobe-dng"].contains(mime) else { return nil }
+        let image = try jpeg(shrink(file, to: 2048), quality: 0.7)
+        guard image.count <= 2_097_088, !whole || image.count < size else { return nil }
+        let original = try Data(contentsOf: file, options: .mappedIfSafe)
+        let moving = ["MotionPhoto", "MicroVideo"].contains { original.range(of: Data($0.utf8)) != nil }
+        let input = try FileHandle(forReadingFrom: sealed)
+        defer { try? input.close() }
+        try input.seek(toOffset: 8)
+        var fileKey = try Self.fileKey(input.read(upToCount: 64 + wrappedSize + 1) ?? Data(), title: title, key: key)
+        defer { Sodium().utils.zero(&fileKey) }
+        return try seal([moving ? 1 : 0] + image, key: fileKey, context: "screen:" + title.dropLast(5)).base64EncodedString()
+    }
+
+    private static func jpeg(_ image: CGImage, quality: Double) throws -> Data {
         let jpeg = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else {
             throw BackupError.rejected("Cannot create thumbnail")
         }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw BackupError.rejected("Cannot encode thumbnail") }
-        return jpeg.base64EncodedString()
+        return jpeg as Data
     }
 
     static func encrypt(_ file: URL, to target: URL, name: String, mime: String, date: Date, title: String, key: SymmetricKey, width: Int, height: Int, duration: Double, fileKey given: [UInt8]? = nil) async throws {

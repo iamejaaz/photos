@@ -634,7 +634,7 @@ import { useSessionStore } from '@/boot/session'
 import { ALBUM_PHOTOS, toggleLike } from '../resources/albums'
 import { enrolled, unlocked } from '../vault/session'
 import { isHeic } from '../vault/crypto'
-import { checkVideo, isWaiting, openRows, posterUrl, prepareLive, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
+import { checkVideo, isWaiting, openRows, posterUrl, prepareLive, prepareScreen, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
 import { type Photo, getDetails, getPhotoRow, isVideo } from '../resources/photos'
 import { type PhotoPerson, getPhotoPeople, markNotAFace, unassignFace } from '../resources/people'
 import { contentUrl, liveUrl, originalUrl, streamUrl, thumbnailUrl } from '../resources/media'
@@ -1034,7 +1034,7 @@ watch(
         return
       }
       try {
-        const url = await (isVideo(current) ? prepareVideo : prepareView)(current.name, current.album)
+        const url = await (isVideo(current) ? prepareVideo : prepareScreen)(current.name, current.album)
         if (photo.value === current && isVideo(current)) videoSource.value = url
       } catch (error) {
         if (photo.value?.name === current.name) broken.value = true
@@ -1204,8 +1204,8 @@ function readySource(row: Photo) {
 
 async function prepareNeighbour(next: Photo) {
   if (next.encrypted) {
-    if (next.download === 0 || next.file_size > PRELOAD_LIMIT || dataSaver()) return
-    await prepareView(next.name, next.album)
+    if (next.download === 0 || (!next.screen && next.file_size > PRELOAD_LIMIT) || dataSaver()) return
+    await prepareScreen(next.name, next.album)
   }
   const image = new Image()
   image.src = contentUrl(next.name, next.album)
@@ -1254,7 +1254,12 @@ watch(
 )
 watch(
   () => gestures.state.scale > 1.2,
-  (zoomed) => zoomed && (sharp.value = true),
+  async (zoomed) => {
+    const current = photo.value
+    if (!zoomed || !current || (current.encrypted && current.download === 0)) return
+    if (current.encrypted) await prepareView(current.name, current.album).catch(() => {})
+    if (photo.value?.name === current.name) sharp.value = true
+  },
 )
 
 if (import.meta.env.VITE_NATIVE)

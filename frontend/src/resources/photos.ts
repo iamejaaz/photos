@@ -45,6 +45,7 @@ export interface Photo {
   live_video?: string | null
   space?: number
   motion_photo?: number
+  screen?: number
   edited_from?: string | null
 }
 export interface Page {

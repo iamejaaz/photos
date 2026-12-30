@@ -178,7 +178,7 @@ import LucideVolumeX from '~icons/lucide/volume-x'
 import LucideX from '~icons/lucide/x'
 
 import { contentUrl, streamUrl, thumbnailUrl } from '../resources/media'
-import { checkVideo, posterUrl, prepareVideo, prepareView, streamFailed, unsureStill } from '../vault/media'
+import { checkVideo, posterUrl, prepareScreen, prepareVideo, streamFailed, unsureStill } from '../vault/media'
 import { streamable } from '../vault/player'
 import { type Photo, isVideo, markMemoriesSeen } from '../resources/photos'
 import { useBackClose } from '../composables/useBackClose'
@@ -322,11 +322,11 @@ watch(
       if (!slide.encrypted) continue
       const streams = isVideo(slide) && streamable()
       const ahead = slide !== current
-      if (ahead && (dataSaver() || (streams ? slide !== slides.value[1] : slide.file_size > PRELOAD_LIMIT))) continue
+      if (ahead && (dataSaver() || (streams ? slide !== slides.value[1] : !slide.screen && slide.file_size > PRELOAD_LIMIT))) continue
       try {
         opened[slide.name] = await (isVideo(slide)
           ? prepareVideo(slide.name, undefined, ahead ? PRELOAD_LIMIT : undefined)
-          : prepareView(slide.name))
+          : prepareScreen(slide.name))
         failed.delete(slide.name)
       } catch {
         fail(slide.name)

@@ -206,6 +206,7 @@ export async function uploadFile(
       return verified
     })
     if (key !== currentKey()) throw new Error(__('Account changed'))
+    void import('../vault/screens').then(({ screenUpload }) => screenUpload(key, name, file, encrypted)).catch(() => {})
     indexed = import('../vault/albums').then(({ indexUpload }) => indexUpload(key, name, file)).catch(() => {})
     return name
   } catch (error) {

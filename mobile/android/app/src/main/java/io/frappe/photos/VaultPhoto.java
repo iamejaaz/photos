@@ -320,13 +320,57 @@ final class VaultPhoto {
                 ? retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480)
                 : retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             if (frame == null) throw new IOException("Could not read video");
-            return encode(frame, new Matrix());
+            return Base64.encodeToString(encode(frame, new Matrix(), 480, 80), Base64.NO_WRAP);
         } finally {
             retriever.release();
         }
     }
 
     private static String thumbnail(Source source, JSONObject metadata) throws IOException, JSONException {
+        return Base64.encodeToString(shrink(source, metadata, 480, 80), Base64.NO_WRAP);
+    }
+
+    static String screen(File sealed, byte[] key, String filename, Source source, String mime, long size) throws IOException {
+        boolean jpeg = mime.equals("image/jpeg") || mime.equals("image/jpg");
+        if (jpeg ? size <= 1048576 : !mime.matches("image/(hei[cf]|tiff|dng|x-adobe-dng)")) return null;
+        byte[] image;
+        try { image = shrink(source, new JSONObject(), 2048, 85); }
+        catch (JSONException e) { throw new IOException(e); }
+        if (image.length > 2097088 || (jpeg && image.length >= size)) return null;
+        byte[] plain = new byte[image.length + 1];
+        plain[0] = (byte) (moves(source) ? 1 : 0);
+        System.arraycopy(image, 0, plain, 1, image.length);
+        String id = filename.substring(0, 64);
+        byte[] fileKey;
+        try (DataInputStream in = new DataInputStream(new FileInputStream(sealed))) {
+            in.readFully(new byte[72]);
+            fileKey = open(in, key, "key:" + id, 72);
+        }
+        try {
+            ByteArrayOutputStream packet = new ByteArrayOutputStream();
+            seal(new DataOutputStream(packet), fileKey, "screen:" + id, plain);
+            return Base64.encodeToString(packet.toByteArray(), Base64.NO_WRAP);
+        } finally {
+            java.util.Arrays.fill(fileKey, (byte) 0);
+        }
+    }
+
+    private static boolean moves(Source source) throws IOException {
+        byte[] buffer = new byte[65536 + 16];
+        int kept = 0;
+        try (InputStream in = source.open()) {
+            for (int read; (read = in.read(buffer, kept, 65536)) > 0; ) {
+                String text = new String(buffer, 0, kept + read, StandardCharsets.ISO_8859_1);
+                if (text.contains("MotionPhoto") || text.contains("MicroVideo")) return true;
+                int end = kept + read;
+                kept = Math.min(16, end);
+                System.arraycopy(buffer, end - kept, buffer, 0, kept);
+            }
+        }
+        return false;
+    }
+
+    private static byte[] shrink(Source source, JSONObject metadata, int limit, int quality) throws IOException, JSONException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         try (InputStream in = source.open()) { BitmapFactory.decodeStream(in, null, options); }
@@ -334,7 +378,7 @@ final class VaultPhoto {
         if (edge <= 0) throw new IOException("Unsupported image format");
         int width = options.outWidth, height = options.outHeight;
         options.inJustDecodeBounds = false;
-        options.inSampleSize = Math.max(1, Integer.highestOneBit(edge / 480));
+        options.inSampleSize = Math.max(1, Integer.highestOneBit(edge / limit));
         Bitmap image;
         try (InputStream in = source.open()) { image = BitmapFactory.decodeStream(in, null, options); }
         if (image == null) throw new IOException("Could not read photo");
@@ -350,18 +394,18 @@ final class VaultPhoto {
             if (orientation == 5 || orientation == 8) transform.postRotate(270);
         } catch (IOException ignored) {}
         metadata.put("width", rotated ? height : width).put("height", rotated ? width : height);
-        return encode(image, transform);
+        return encode(image, transform, limit, quality);
     }
 
-    private static String encode(Bitmap image, Matrix transform) throws IOException {
-        float scale = Math.min(1f, 480f / Math.max(image.getWidth(), image.getHeight()));
+    private static byte[] encode(Bitmap image, Matrix transform, int limit, int quality) throws IOException {
+        float scale = Math.min(1f, (float) limit / Math.max(image.getWidth(), image.getHeight()));
         transform.postScale(scale, scale);
         Bitmap small = Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), transform, true);
         if (image != small) image.recycle();
         ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
-        if (!small.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)) throw new IOException("Thumbnail failed");
+        if (!small.compress(Bitmap.CompressFormat.JPEG, quality, jpeg)) throw new IOException("Thumbnail failed");
         small.recycle();
-        return Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP);
+        return jpeg.toByteArray();
     }
 
     private VaultPhoto() {}

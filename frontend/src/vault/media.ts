@@ -7,6 +7,7 @@ import type { FileWrap } from './crypto'
 import { privateCall, privateFetch } from './transport'
 import { keepOriginal, keptOriginal, savePacket, savedPacket, savedPackets } from './packets'
 import { type Edits, forgetEdits, readEdits, saveEdits, shown } from './edits'
+import { openScreen, saveScreen, wantsScreen } from './screens'
 import { turnImage, videoTurn } from './turn'
 import { canStream, closeStreams, isStream, openStream } from './player'
 
@@ -30,6 +31,10 @@ type Entry = {
   opening?: Promise<string>
   whole?: boolean
   url?: string
+  small?: boolean
+  screen?: string
+  screening?: Promise<string>
+  moving?: boolean
   view?: string
   viewing?: Promise<string>
   motion?: string
@@ -63,6 +68,8 @@ let controller = new AbortController()
 function release(entry: Entry) {
   if (entry.url) URL.revokeObjectURL(entry.url)
   if (entry.view) URL.revokeObjectURL(entry.view)
+  if (entry.screen) URL.revokeObjectURL(entry.screen)
+  entry.screen = undefined
   if (entry.motion) URL.revokeObjectURL(entry.motion)
   entry.stream?.close()
   entry.stream = undefined
@@ -74,7 +81,7 @@ function release(entry: Entry) {
 }
 
 const KEEP_BYTES = 64 * 1024 * 1024
-const weight = (entry: Entry) => (entry.stream ? KEEP_BYTES / 2 : (entry.meta?.size ?? 0))
+const weight = (entry: Entry) => (entry.stream ? KEEP_BYTES / 2 : entry.url ? (entry.meta?.size ?? 0) : 0)
 
 function keep(entry: Entry) {
   originals.delete(entry)
@@ -103,18 +110,18 @@ watch(
   { flush: 'sync' }
 )
 
-export function localSource(name: string, thumb = false, album?: string) {
+export function localSource(name: string, thumb = false, album?: string, whole = false) {
   if (album && activeAlbum?.album !== album) return undefined
   const entry = (album ? shared : personal).get(name)
   if (!entry) return undefined
   if (thumb && entry.thumb) return entry.thumb
-  return entry.stream?.url || entry.view || entry.url || 'data:,'
+  return entry.stream?.url || (!whole && entry.screen) || entry.view || entry.url || entry.screen || 'data:,'
 }
 
 export const isEncrypted = (name: string) => personal.has(name) || shared.has(name)
 export const previewOf = (name: string) => (personal.get(name) ?? shared.get(name))?.meta
 
-type Kind = 'preview' | 'original' | 'live'
+type Kind = 'preview' | 'original' | 'live' | 'screen'
 const mediaPath = (kind: Kind, name: string, album?: string) =>
   (album
     ? '/api/method/photos.api.album_keys.content?kind=' + kind + '&album=' + encodeURIComponent(album) + '&node='
@@ -218,6 +225,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         }
       }
       if (!album && row.own) entry.own = true
+      if ((row as { screen?: number }).screen) entry.small = true
       try {
         if (!entry.meta || (!album && row.own && !entry.details && entry.meta.ownerInfo)) {
           const target = entry
@@ -306,6 +314,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
     if (owned) scoped.push(name)
     if (keep && existing?.title === entry.title && existing.revision === entry.revision && existing.meta) {
       existing.owners = owners
+      existing.small ||= entry.small
       continue
     }
     if (existing && existing !== entry) dispose(existing)
@@ -453,6 +462,49 @@ async function showHeic(entry: Entry, url: string) {
   return entry.view ?? url
 }
 
+async function readScreen(name: string, entry: Entry, album?: string) {
+  const key = mediaKey(album)
+  const digest = entry.digest!
+  const own = entry.own && !album
+  const kept = own && (await keptOriginal(name + '~screen', digest))
+  const packet = kept || (await (await readEncrypted('screen', name, controller.signal, album)).blob())
+  const { image, moving } = await openScreen(key, entry.id!, entry.still!, await packet.arrayBuffer())
+  if (own && !kept) void keepOriginal(name + '~screen', digest, packet)
+  if (mediaKey(album) !== key || (album ? shared : personal).get(name) !== entry) throw new Error(__('Photos locked'))
+  entry.moving = moving
+  return (entry.screen ??= URL.createObjectURL(image))
+}
+
+export async function prepareScreen(name: string, album?: string) {
+  const entry = (album ? shared : personal).get(name)
+  if (entry?.small && entry.meta && entry.still && !entry.url) {
+    const url = await (entry.screening ??= readScreen(name, entry, album).finally(() => (entry.screening = undefined))).catch(() => undefined)
+    if (url) {
+      keep(entry)
+      return url
+    }
+  }
+  const url = await prepareView(name, album)
+  if (entry && !album) void addScreen(name, entry, url).catch(() => {})
+  return url
+}
+
+async function addScreen(name: string, entry: Entry, view: string) {
+  if (!entry.own || entry.small || !entry.url || !wantsScreen(entry.meta!.mime, entry.meta!.size)) return
+  const key = currentKey()
+  const read = async (url: string) => (await fetch(url)).blob()
+  const original = await read(entry.url)
+  entry.small = await saveScreen(key, name, entry.id!, entry.still!, original, view === entry.url ? original : await read(view))
+}
+
+export async function fillScreen(name: string, signal: AbortSignal) {
+  const key = currentKey()
+  const entry = personal.get(name)
+  if (!entry?.own || !entry.still || entry.small) return
+  const file = await (await readEncrypted('original', name, signal, undefined, 'low')).blob()
+  entry.small = await saveScreen(key, name, entry.id!, entry.still, await decryptBlob(key, entry.title, file, entry.wrap))
+}
+
 async function openVideo(name: string, entry: Entry, album?: string) {
   const key = mediaKey(album)
   const { size, mime, versionKey } = entry.meta!
@@ -552,7 +604,7 @@ async function findMotion(url: string) {
 export async function prepareLive({ name, album, live_video }: Pick<Photo, 'name' | 'album' | 'live_video'>) {
   const entries = album ? shared : personal
   const entry = entries.get(name)
-  if (!entry?.url) return
+  if (!entry?.url && !entry?.screen) return
   if (entry.motion) return entry.motion
   let clip = entry.embedded
   if ((entry.meta?.live || live_video) && entry.still) {
@@ -560,10 +612,14 @@ export async function prepareLive({ name, album, live_video }: Pick<Photo, 'name
     const response = await readEncrypted('live', name, controller.signal, album)
     const packet = response.headers.get('X-Photos-Live') ?? entry.meta?.live
     if (packet) clip = await decryptLive(key, name, await response.blob(), packet, entry.still)
-    if (mediaKey(album) !== key || entries.get(name) !== entry || !entry.url) return
+    if (mediaKey(album) !== key || entries.get(name) !== entry || !(entry.url || entry.screen)) return
   }
-  if (!clip) clip = await findMotion(entry.url).catch(() => undefined)
-  if (clip && entries.get(name) === entry && entry.url) return entry.motion ??= URL.createObjectURL(clip)
+  if (!clip && !entry.url && (entry.moving || entry.meta?.motionOffset)) {
+    await prepareOriginal(name, album)
+    clip = entry.embedded
+  }
+  if (!clip && entry.url) clip = await findMotion(entry.url).catch(() => undefined)
+  if (clip && entries.get(name) === entry && (entry.url || entry.screen)) return entry.motion ??= URL.createObjectURL(clip)
 }
 
 export async function originalFile(photo: Photo) {
