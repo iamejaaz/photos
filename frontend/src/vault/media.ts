@@ -260,18 +260,20 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           const saved = stored.has(row.name) ? stored.get(row.name) : await savedPacket(row.name, stamp, album)
           if (!saved || !(await read(saved.packet, saved.keys, saved).then(() => true, () => false))) {
             if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-            if (savedOnly && !entry.meta) {
-              row.metadata = 'waiting'
-              late.add(row.name)
-              continue
+            if (!savedOnly) {
+              const { packet, header } =
+                (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
+              await read(packet, header)
+              const { wrap, details } = target
+              const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)
+              savePacket(row.name, { stamp, packet, keys: header, ...(!album && header ? { wrap, owner } : {}) }, album)
             }
-            const { packet, header } =
-              (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
-            await read(packet, header)
-            const { wrap, details } = target
-            const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)
-            savePacket(row.name, { stamp, packet, keys: header, ...(!album && header ? { wrap, owner } : {}) }, album)
           }
+        }
+        if (!entry.meta) {
+          row.metadata = 'waiting'
+          late.add(row.name)
+          continue
         }
         const m = entry.meta
         Object.assign(row, {
