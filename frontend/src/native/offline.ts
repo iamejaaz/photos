@@ -71,7 +71,8 @@ const store = () => (typeof caches === 'undefined' ? Promise.reject() : caches.o
 
 export async function readThrough(url: string, body: string, send: () => Promise<Response>) {
   const user = scope
-  const read = !!user && cacheable(url, body)
+  if (!user) return send()
+  const read = cacheable(url, body)
   const saved = async () =>
     read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
   let response: Response
