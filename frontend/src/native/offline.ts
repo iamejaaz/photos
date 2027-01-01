@@ -13,6 +13,7 @@ export const setOfflineUser = (user: string) => {
 const CACHE = 'photos-reads-v1'
 const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
+const SLOW_MS = 5000
 
 const READS = new Set([
   'photos.api.photos.timeline',
@@ -75,12 +76,33 @@ export async function readThrough(url: string, body: string, send: () => Promise
   const read = cacheable(url, body)
   const saved = async () =>
     read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
+  const answer = receive(url, body, user, read, saved, send)
+  if (!read) return answer
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const slow = new Promise<void>((resolve) => (timer = setTimeout(resolve, SLOW_MS)))
+  const first = await Promise.race([answer, slow]).finally(() => clearTimeout(timer))
+  if (first) return first
+  const cached = await saved().catch(() => undefined)
+  if (!cached) return answer
+  answer.catch(() => {})
+  offline.value = 'site'
+  return cached
+}
+
+async function receive(
+  url: string,
+  body: string,
+  user: string,
+  read: boolean,
+  saved: () => Promise<Response | undefined>,
+  send: () => Promise<Response>,
+) {
   let response: Response
   try {
     response = await send()
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    offline.value = 'network'
+    offline.value = navigator.onLine ? 'site' : 'network'
     const cached = await saved().catch(() => undefined)
     if (cached) return cached
     throw error

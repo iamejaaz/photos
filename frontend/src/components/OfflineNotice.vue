@@ -15,7 +15,7 @@
         class="flex items-center gap-2 rounded-full bg-surface-gray-7 px-3.5 py-2 text-sm text-ink-white shadow-lg"
       >
         <LucideCloudOff class="size-4 shrink-0" />
-        {{ offline === 'network' ? __("You're offline") : __('Your site is unavailable') }}
+        {{ offline === 'network' ? __("You're offline") : __('Cannot reach your Photos site') }}
       </div>
     </div>
   </Transition>
