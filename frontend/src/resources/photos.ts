@@ -4,7 +4,7 @@ import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
 import type { People } from '../vault/faces'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
-import { keepRows } from '../data/kept'
+import { keepRows, keptRows } from '../data/kept'
 import { siteOrigin } from '../native/site'
 import { within } from '../native/offline'
 
@@ -128,6 +128,14 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}, names?:
   }
 }
 
+async function searchKept(query: string, files?: string[], names?: Promise<Map<string, string[]> | undefined>) {
+  const wanted = files && new Set(files)
+  const rows = (await keptRows(true)).filter((row) => !wanted || wanted.has(row.name))
+  await hydrateSaved(rows)
+  const matches = localMatcher(query, undefined, names && (await within(names)))
+  return rows.filter((row) => !isWaiting(row) && (!query || matches(row)))
+}
+
 export async function fetchPage(
   method: string,
   params: Record<string, unknown>,
@@ -141,6 +149,7 @@ export async function fetchPage(
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
+  let group: Group | undefined
   if (include && target === PHOTOS + '.timeline' && (args.place || args.camera || args.thing || args.person)) {
     const find = async () => {
       const local = await localGroups()
@@ -151,7 +160,7 @@ export async function fetchPage(
         local?.cameras.find((row) => row.camera === args.camera)
       )
     }
-    let group = await find()
+    group = await find()
     if (!group && args.person && refreshing) {
       await refreshing
       group = await find()
@@ -175,12 +184,22 @@ export async function fetchPage(
   }
   if (include) args.encrypted = 1
   const year = local && Number(query.split(/\s+/).find((token) => /^(19|20)\d\d$/.test(token)))
-  if (year && !args.start) args.start = await countAfter(year).catch(() => 0)
+  if (year && !args.start) args.start = (await within(countAfter(year).catch(() => 0))) ?? 0
   const names = local && include ? namesByPhoto().catch(() => undefined) : undefined
   let scanned = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-    const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
+    const answer = frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
+    if (include && !params.start && (local || group)) {
+      const first = await within(answer.catch(() => undefined))
+      const saved = first ? undefined : await searchKept(local ? query : '', group?.files, names)
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+      if (saved?.length) {
+        answer.catch(() => {})
+        return { rows: saved, has_next: false, next_start: 0 } as unknown as Page
+      }
+    }
+    const page = await answer
     await ready
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     if (include && method === 'timeline' && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
