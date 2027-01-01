@@ -18,6 +18,7 @@ export interface Feed {
   nextStart: number;
   hasNext: boolean;
   searchPaused?: boolean;
+  partial?: boolean;
   total?: number;
   loading: boolean;
   loaded: boolean;
@@ -198,7 +199,20 @@ export function createFeed(
       lastLoaded = page.rows.at(-1)?.name ?? lastLoaded;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
+      feed.partial = Boolean(page.rest);
       feed.error = null;
+      page.rest?.then(
+        (full) => {
+          if (started !== generation) return;
+          setRows(full.rows);
+          feed.total = full.total;
+          feed.nextStart = full.next_start;
+          feed.hasNext = full.has_next;
+          feed.searchPaused = full.search_paused;
+          feed.partial = false;
+        },
+        () => {}
+      );
     } catch (error) {
       if (started !== generation) return;
       feed.error = errorText(error);
@@ -220,6 +234,7 @@ export function createFeed(
     feed.nextStart = 0;
     feed.hasNext = true;
     feed.searchPaused = false;
+    feed.partial = false;
     await loadMore();
   }
 

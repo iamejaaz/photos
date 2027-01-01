@@ -56,6 +56,7 @@ export interface Page {
   next_start: number
   search_ranges?: Record<string, [string, string]>
   search_paused?: boolean
+  rest?: Promise<Page>
   total?: number
 }
 export interface Memory {
@@ -143,6 +144,7 @@ export async function fetchPage(
   show?: (rows: Photo[]) => void,
   ready?: Promise<unknown>,
   lazy = false,
+  patient = false,
 ): Promise<Page> {
   if (method === 'photos.api.people.person_photos' && unlocked.value && (await getLocalPeople()).some((row) => row.person === params.person))
     method = 'timeline'
@@ -190,13 +192,14 @@ export async function fetchPage(
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     const answer = frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
-    if (include && !params.start && (local || group)) {
+    if (!patient && include && !params.start && (local || group)) {
       const first = await within(answer.catch(() => undefined))
       const saved = first ? undefined : await searchKept(local ? query : '', group?.files, names)
       if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
       if (saved?.length) {
-        answer.catch(() => {})
-        return { rows: saved, has_next: false, next_start: 0 } as unknown as Page
+        const rest = answer.then(() => fetchPage(method, params, signal, show, ready, lazy, true))
+        rest.catch(() => {})
+        return { rows: saved, has_next: false, next_start: 0, rest }
       }
     }
     const page = await answer
