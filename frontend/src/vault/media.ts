@@ -370,6 +370,7 @@ export function isOpened(row: Pick<Photo, 'name' | 'file_name'> & { modified?: s
 }
 
 const opening = new Map<string, Promise<unknown>>()
+export const isOpening = (name: string) => opening.has(name)
 export async function openRows(rows: Photo[]): Promise<void> {
   const jobs = new Set<Promise<unknown>>()
   const fresh: Photo[] = []

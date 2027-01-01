@@ -230,7 +230,8 @@ import SelectCheck from './SelectCheck.vue'
 import LucideLock from '~icons/lucide/lock'
 import { mayBeLocked, requestUnlock, settling, unlocked } from '../vault/session'
 import { UNREAD, dayGroups } from '../utils'
-import { isWaiting, late, openRows } from '../vault/media'
+import { isOpening, isWaiting, late, openRows } from '../vault/media'
+import { within } from '../native/offline'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
@@ -626,12 +627,17 @@ async function openVisible() {
         const height = offsets.value[at + 1] - top
         for (const group of line.groups)
           group.photos.forEach((photo, place) => {
-            if (isWaiting(photo)) near.push({ photo, away: Math.abs(top + (height * place) / group.photos.length - middle) })
+            if (isWaiting(photo) && !isOpening(photo.name)) near.push({ photo, away: Math.abs(top + (height * place) / group.photos.length - middle) })
           })
       })
       if (!near.length) break
       near.sort((a, b) => a.away - b.away)
-      await openRows(near.slice(0, OPEN_AT_ONCE).map(({ photo }) => photo))
+      const job = openRows(near.slice(0, OPEN_AT_ONCE).map(({ photo }) => photo)).then(() => true)
+      if (!(await within(job)))
+        void job.then(() => {
+          props.handle.sort()
+          void openVisible()
+        }, () => {})
       props.handle.sort()
       await nextTick()
     }
