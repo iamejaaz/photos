@@ -909,7 +909,7 @@ onActivated(async () => {
 })
 
 watch(
-  () => props.handle.feed.loading,
+  () => Boolean(props.handle.feed.loading || props.handle.feed.partial),
   (loading) => {
     if (!visible || loading || !sentinel.value || !props.handle.feed.hasNext) return
     const rect = sentinel.value.getBoundingClientRect()
