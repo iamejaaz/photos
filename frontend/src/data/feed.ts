@@ -205,14 +205,24 @@ export function createFeed(
       page.rest?.then(
         (full) => {
           if (started !== generation) return;
-          setRows(full.rows);
+          const names = new Set(full.rows.map((row) => row.name));
+          const more = full.has_next || full.search_paused;
+          setRows(
+            more
+              ? full.rows.concat(feed.rows.filter((row) => !names.has(row.name)))
+              : full.rows
+          );
           feed.total = full.total;
           feed.nextStart = full.next_start;
           feed.hasNext = full.has_next;
           feed.searchPaused = full.search_paused;
           feed.partial = false;
         },
-        () => {}
+        (error) => {
+          if (started !== generation) return;
+          feed.partial = false;
+          feed.error = errorText(error);
+        }
       );
     } catch (error) {
       if (started !== generation) return;
@@ -284,7 +294,8 @@ export function createFeed(
         controller.signal,
         undefined,
         undefined,
-        own
+        own,
+        true
       );
       if (started !== generation) return;
       if (short) {
@@ -300,9 +311,12 @@ export function createFeed(
       lastLoaded = page.rows.at(-1)?.name ?? lastLoaded;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
+      feed.partial = false;
       feed.error = null;
-    } catch {
-      return;
+    } catch (error) {
+      if (started !== generation || !feed.partial) return;
+      feed.partial = false;
+      feed.error = errorText(error);
     } finally {
       if (started === generation) {
         refreshing = false;
