@@ -14,11 +14,18 @@ const CACHE = 'photos-reads-v1'
 const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
 
-const patience = () => (offline.value ? 800 : 5000)
+let stalled = false
+const patience = () => (stalled || offline.value ? 800 : 5000)
 
 export async function within<T>(answer: Promise<T>, ms = patience()): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<undefined>((resolve) => (timer = setTimeout(resolve, ms)))
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      stalled = true
+      resolve(undefined)
+    }, ms)
+  })
+  void answer.then(() => (stalled = false), () => {})
   return Promise.race([answer, late]).finally(() => clearTimeout(timer))
 }
 
