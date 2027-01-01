@@ -1,11 +1,12 @@
 import { ref, watch } from 'vue'
-import { hold, hydrate, isOpened } from '../vault/media'
+import { hold, hydrate, hydrateSaved, isOpened, isWaiting } from '../vault/media'
 import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
 import type { People } from '../vault/faces'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
 import { keepRows } from '../data/kept'
 import { siteOrigin } from '../native/site'
+import { within } from '../native/offline'
 
 export interface Photo {
   album_key?: string
@@ -273,7 +274,7 @@ async function readCovers(names: string[]) {
 async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
   const { localSource } = await import('../vault/media')
   const { findPerson, openPeople } = await import('../vault/faces')
-  const saved = (peopleUsed = await openPeople().catch(() => undefined))
+  const saved = (peopleUsed = await within(openPeople().catch(() => undefined)))
   const seen = new Set(saved?.seen)
   const covers = new Map<string, { name: string; file_name: string; modified?: string; encrypted: number }>()
   const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: (typeof entries)[number]) => {
@@ -316,9 +317,11 @@ async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
     people.set(row.id, { person: row.id, person_name: row.name, hidden: row.hidden, box, cover: file, files, count: files.length })
   }
   const faceCovers = saved
-    ? await readCovers([...people.values()].filter((row) => row.person_name || row.count >= 3).map((row) => row.cover))
+    ? (await within(readCovers([...people.values()].filter((row) => row.person_name || row.count >= 3).map((row) => row.cover)))) ?? []
     : []
-  await hydrate([...covers.values(), ...faceCovers])
+  const shown = [...covers.values(), ...faceCovers] as Photo[]
+  await hydrateSaved(shown)
+  await within(hydrate(shown.filter(isWaiting)))
   const known = [...people.values()].filter((person) => person.person_name || person.count >= 3)
   await Promise.all(known.map(async (person) => {
     const url = localSource(person.cover, true)
