@@ -18,7 +18,7 @@ const UNAVAILABLE = new Set([502, 503, 504])
 
 const READ_LIMIT_MS = 60_000
 const SLOW_SITE_MS = 8000
-const LATE_GAP_MS = 60_000
+const LATE_GAP_MS = 15_000
 let stalled = false
 const patience = () => (stalled || offline.value ? 800 : 3000)
 
