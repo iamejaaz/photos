@@ -358,6 +358,7 @@ export const late = new Set<string>()
 export const isWaiting = (row?: Pick<Photo, 'metadata'>) => row?.metadata === 'waiting'
 export function hold(rows: Photo[]) {
   for (const row of rows) {
+    if (!row.encrypted) continue
     row.metadata = 'waiting'
     late.add(row.name)
   }
