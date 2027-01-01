@@ -1,10 +1,11 @@
-import { reactive, shallowRef } from "vue";
+import { reactive, shallowRef, watch } from "vue";
 import { FIRST_PAGE, type Photo, fetchPage } from "../resources/photos";
 import { hold, hydrateSaved } from "../vault/media";
 import { settled, unlocked } from "../vault/session";
 import { keptRows } from "./kept";
 import { captureOrder, timeOf as takenAt } from "../utils";
 import { errorText } from "../resources/drive";
+import { lateRead } from "../native/offline";
 
 const PAGE_SIZE = 120;
 const OWN_PAGE = 480;
@@ -309,6 +310,14 @@ export function createFeed(
       }
     }
   }
+
+  watch(lateRead, (read) => {
+    const name = feed.method.includes(".")
+      ? feed.method
+      : "photos.api.photos." + feed.method;
+    if (read?.method === name && feed.loaded && !feed.params.search)
+      void refresh();
+  });
 
   function retryMore() {
     feed.hasNext = true;

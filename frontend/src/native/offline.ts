@@ -1,8 +1,10 @@
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 
 import { withPrefs } from './platform'
 
 export const offline = ref<false | 'network' | 'site'>(false)
+export const slowSite = ref(false)
+export const lateRead = shallowRef<{ method: string }>()
 
 export const offlineUser = () => scope
 let scope = ''
@@ -15,6 +17,8 @@ const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
 
 const READ_LIMIT_MS = 60_000
+const SLOW_SITE_MS = 8000
+const LATE_GAP_MS = 60_000
 let stalled = false
 const patience = () => (stalled || offline.value ? 800 : 3000)
 
@@ -52,6 +56,7 @@ const READS = new Set([
   'photos.api.people.merge_suggestions',
   'photos.api.albums.albums',
   'photos.api.albums.shared_albums',
+  'photos.api.photos.shared_libraries',
   'photos.api.albums.get_album',
   'photos.api.albums.album_photos',
   'photos.api.albums.activity',
@@ -59,6 +64,11 @@ const READS = new Set([
   'photos.api.settings.get_settings',
   'suite.api.account.get_logged_in_user',
 ])
+
+const EARLY = new Set(
+  [...READS].filter((method) => !/\.(months|folders|get_details|photo_row|duplicates|get_album|activity|get_preferences|get_settings|get_logged_in_user)$/.test(method)),
+)
+const methodOf = (url: string) => new URL(url).pathname.replace('/api/method/', '')
 
 function cacheable(url: string, body: string) {
   const { pathname, searchParams } = new URL(url)
@@ -95,13 +105,26 @@ export async function readThrough(url: string, body: string, send: Send) {
     read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
   const answer = receive(url, body, user, read, saved, send)
   if (!read) return answer
-  const first = await within(answer)
+  const method = methodOf(url)
+  const notice = setTimeout(() => (slowSite.value = true), SLOW_SITE_MS)
+  void answer.catch(() => {}).finally(() => clearTimeout(notice))
+  const first = await within(answer, EARLY.has(method) ? patience() : slowSite.value ? 800 : SLOW_SITE_MS)
   if (first) return first
   const cached = await saved().catch(() => undefined)
   if (!cached) return answer
-  answer.catch(() => {})
-  offline.value = 'site'
+  void announce(method, await keyFor(url, body, user), cached.clone(), answer).catch(() => {})
   return cached
+}
+
+const announced = new Map<string, number>()
+async function announce(method: string, key: string, shown: Response, answer: Promise<Response>) {
+  const response = await answer
+  if (!response.ok || Date.now() - (announced.get(key) ?? 0) < LATE_GAP_MS) return
+  const [before, after] = await Promise.all([shown.text(), response.text()])
+  if (before === after) return
+  announced.set(key, Date.now())
+  await (await store()).put(key, new Response(after, { headers: response.headers }))
+  lateRead.value = { method }
 }
 
 async function receive(
@@ -118,11 +141,12 @@ async function receive(
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     offline.value = navigator.onLine ? 'site' : 'network'
+    slowSite.value = false
     const cached = await saved().catch(() => undefined)
     if (cached) return cached
     throw error
   }
-  if (response.status < 500) offline.value = false
+  if (response.status < 500) offline.value = slowSite.value = false
   if (read && response.ok) {
     const copy = response.clone()
     Promise.all([store(), keyFor(url, body, user)])

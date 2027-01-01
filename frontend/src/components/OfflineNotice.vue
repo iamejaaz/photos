@@ -6,7 +6,7 @@
     leave-active-class="transition duration-200"
   >
     <div
-      v-if="offline && !(offline === 'network' && upload.offline && upload.open && upload.items.length)"
+      v-if="(offline || slowSite) && !(offline === 'network' && upload.offline && upload.open && upload.items.length)"
       class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3"
       :style="{ bottom: 'calc(var(--photos-bottom-bar, 0px) + 1rem)' }"
       role="status"
@@ -25,7 +25,9 @@
 import { onBeforeUnmount, watch } from 'vue'
 import LucideCloudOff from '~icons/lucide/cloud-off'
 
-import { offline } from '../native/offline'
+import { lateRead, offline, slowSite } from '../native/offline'
+import { loadAlbums } from '../data/albums'
+import { localVersion } from '../resources/photos'
 import { notifyUploaded, upload } from '../data/uploads'
 import { memoriesVersion } from '../data/viewer'
 import { retryAllImages } from '../retryImages'
@@ -36,11 +38,17 @@ let timer: ReturnType<typeof setInterval> | undefined
 const check = () => fetch('/api/method/photos.api.native.boot', { signal: AbortSignal.timeout?.(10_000) }).catch(() => null)
 
 watch(
-  offline,
-  (now, before) => {
+  () => Boolean(offline.value || slowSite.value),
+  (now) => {
     clearInterval(timer)
     if (now) timer = setInterval(check, RETRY_MS)
-    else if (before) {
+  },
+  { immediate: true },
+)
+watch(
+  offline,
+  (now, before) => {
+    if (!now && before) {
       retryAllImages()
       notifyUploaded()
       memoriesVersion.value++
@@ -48,6 +56,12 @@ watch(
   },
   { immediate: true },
 )
+watch(lateRead, (read) => {
+  const name = read?.method.split('.').pop() ?? ''
+  if (name === 'memories') memoriesVersion.value++
+  else if (/^(explore|places|people|merge_suggestions)$/.test(name)) localVersion.value++
+  else if (/^(albums|shared_albums|shared_libraries)$/.test(name)) loadAlbums().catch(() => {})
+})
 
 window.addEventListener('online', check)
 onBeforeUnmount(() => {
