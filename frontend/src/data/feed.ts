@@ -90,9 +90,10 @@ export function createFeed(
       () => pending === request && (pending = null)
     );
     pending = request;
+    const started = generation;
     if (first)
       void request.then(async () => {
-        const started = generation;
+        if (started !== generation) return;
         await loadMore();
         await filling;
         while (
