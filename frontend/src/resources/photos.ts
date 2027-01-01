@@ -255,7 +255,7 @@ type Groups = Awaited<ReturnType<typeof buildGroups>>
 export const localVersion = ref(0)
 let groups: { at: number; result: Promise<Groups> } | undefined
 let index: SavedIndex | undefined
-watch(unlocked, () => ((groups = index = peopleUsed = undefined), coverRows.clear()), { flush: 'sync' })
+watch(unlocked, () => ((groups = index = peopleUsed = lastExplore = undefined), coverRows.clear()), { flush: 'sync' })
 
 function faceCrop(url: string, [x, y, width, height]: number[]) {
   return new Promise<string | undefined>((resolve) => {
@@ -505,16 +505,23 @@ export const getSharedLibraries = () => call(`${PHOTOS}.shared_libraries`) as Pr
 export const showLibraryInTimeline = (folder: string, show: boolean) =>
   call(`${PHOTOS}.show_library_in_timeline`, { folder, show })
 export const leaveLibrary = (folder: string) => call(`${PHOTOS}.leave_library`, { folder })
+type Explore = {
+  places: Place[]
+  things: { thing: string; count: number; cover: string }[]
+  cameras: { camera: string; cover: string; count: number }[]
+  videos: { count: number; cover: string | null }
+}
+let lastExplore: Explore | undefined
 export const getExplore = async () => {
-  const [data, local] = await Promise.all([
-    call(`${PHOTOS}.explore`) as Promise<{
-      places: Place[]
-      things: { thing: string; count: number; cover: string }[]
-      cameras: { camera: string; cover: string; count: number }[]
-      videos: { count: number; cover: string | null }
-    }>,
-    localGroups(),
-  ])
+  const answer = call(`${PHOTOS}.explore`) as Promise<Explore>
+  const [first, local] = await Promise.all([within(answer), within(localGroups())])
+  if (!first && local && !lastExplore)
+    void answer.then((result) => {
+      lastExplore = result
+      localVersion.value++
+    }, () => {})
+  const data = first ?? (local && (lastExplore ?? { places: [], things: [], cameras: [], videos: { count: 0, cover: null } })) ?? (await answer)
+  if (first) lastExplore = first
   if (!local) return data
   return {
     ...data,
