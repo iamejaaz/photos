@@ -183,7 +183,8 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   rows: T[],
   request?: AbortSignal,
   keep?: (row: T) => boolean,
-  album?: string
+  album?: string,
+  savedOnly = false
 ) {
   const files = rows.filter((row) => row.encrypted)
   if (!files.length) return rows
@@ -206,7 +207,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
     return !entry?.meta || entry.title !== row.file_name || entry.revision !== row.modified
   })
   const stored = await savedPackets(needed.map((row) => ({ name: row.name, stamp: stampOf(row) })), album)
-  const missing = needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
+  const missing = savedOnly ? [] : needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
   for (let at = 0; at < missing.length; at += BATCH) {
     const names = missing.slice(at, at + BATCH)
     const batch = readPreviews(names, signal, album)
@@ -231,8 +232,10 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         if (!entry.meta || (!album && row.own && !entry.details && entry.meta.ownerInfo)) {
           const target = entry
           const read = async (packet: ArrayBuffer, header: string | null, kept?: { wrap?: FileWrap; owner?: Uint8Array }) => {
+            if (savedOnly && header && !kept?.wrap) throw new Error()
             if (!album && header) target.wrap = kept?.wrap ?? (await libraryWrap(key, row.name, header))
             const meta = await decryptPreview(key, target.title, packet, target.wrap)
+            if (savedOnly && row.own && header && meta.ownerInfo && !kept?.owner) throw new Error()
             if (!album && row.own && header && meta.ownerInfo)
               target.details = kept?.owner
                 ? JSON.parse(new TextDecoder().decode(open(await sodium(), key, kept.owner, 'owner:' + row.name)))
@@ -257,6 +260,11 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           const saved = stored.has(row.name) ? stored.get(row.name) : await savedPacket(row.name, stamp, album)
           if (!saved || !(await read(saved.packet, saved.keys, saved).then(() => true, () => false))) {
             if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+            if (savedOnly && !entry.meta) {
+              row.metadata = 'waiting'
+              late.add(row.name)
+              continue
+            }
             const { packet, header } =
               (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
             await read(packet, header)
@@ -341,13 +349,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
 }
 
 export async function hydrateSaved(rows: Photo[], signal?: AbortSignal) {
-  const sealed = rows.filter((row) => row.encrypted && !isOpened(row))
-  const stored = await savedPackets(
-    sealed.map((row) => ({ name: row.name, stamp: [row.file_name, row.modified ?? '', ''].join('|') })),
-  )
-  const missing = new Set(sealed.filter((row) => !stored.get(row.name)))
-  hold([...missing])
-  await hydrate(rows.filter((row) => !missing.has(row)), signal)
+  await hydrate(rows, signal, undefined, undefined, true)
 }
 
 export const late = new Set<string>()
