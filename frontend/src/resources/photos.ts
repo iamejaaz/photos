@@ -514,7 +514,7 @@ type Explore = {
 let lastExplore: Explore | undefined
 export const getExplore = async () => {
   const answer = call(`${PHOTOS}.explore`) as Promise<Explore>
-  const [first, local] = await Promise.all([within(answer), within(localGroups())])
+  const [first, local] = await Promise.all([within(answer), localGroups()])
   if (!first && local && !lastExplore)
     void answer.then((result) => {
       lastExplore = result
