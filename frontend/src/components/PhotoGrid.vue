@@ -231,7 +231,7 @@ import LucideLock from '~icons/lucide/lock'
 import { mayBeLocked, requestUnlock, settling, unlocked } from '../vault/session'
 import { UNREAD, dayGroups } from '../utils'
 import { isOpening, isWaiting, late, openRows } from '../vault/media'
-import { within } from '../native/offline'
+import { offline, slowSite, within } from '../native/offline'
 import LoadFailed from './LoadFailed.vue'
 import { useTouchSelect } from '../composables/useTouchSelect'
 import { type FeedHandle, activeFeed, gridNav } from '../data/feed'
@@ -885,6 +885,7 @@ onBeforeUnmount(() => {
 watch(() => lines.value.length, onScroll)
 watch([visibleLines, flinging], openVisible, { immediate: true, flush: 'post' })
 useEventListener(window, 'online', retryRows)
+watch(() => offline.value || slowSite.value, (now) => now || retryRows())
 watch(shellScrollContainer, watchEnd, { flush: 'post' })
 
 onDeactivated(() => {
