@@ -15,7 +15,7 @@ const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
 
 let stalled = false
-const patience = () => (stalled || offline.value ? 800 : 5000)
+const patience = () => (stalled || offline.value ? 800 : 3000)
 
 export async function within<T>(answer: Promise<T>, ms = patience()): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
