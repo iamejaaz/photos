@@ -348,9 +348,12 @@ async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
     const url = person.cover_thumb ? undefined : localSource(person.cover, true)
     if (url) person.cover_thumb = await faceCrop(url, person.box)
   }))
-  const loading = hydrate(shown.filter(isWaiting)).then(() => true)
+  const missing = shown.filter(isWaiting)
+  const loading = hydrate(missing).then(() => true)
   if (!(await within(loading)))
-    void loading.then(cropFaces).then(() => void localVersion.value++, () => {})
+    void loading
+      .then(cropFaces)
+      .then(() => void (missing.some((row) => row.metadata === 'encrypted') && localVersion.value++), () => {})
   await cropFaces()
   const sorted = <T extends Group>(map: Map<string, T>) => [...map.values()].sort((a, b) => b.count - a.count)
   return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
