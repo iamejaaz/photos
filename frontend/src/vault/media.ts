@@ -137,15 +137,19 @@ export async function readEncrypted(kind: Kind, name: string, signal?: AbortSign
 
 type Sealed = { packet: ArrayBuffer; header: string | null }
 const BATCH = 24
+const PREVIEW_LIMIT_MS = 30_000
+const BATCH_LIMIT_MS = 60_000
+const limited = (signal: AbortSignal, ms: number) =>
+  AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : signal
 
 async function readPreview(name: string, signal: AbortSignal, album?: string): Promise<Sealed> {
   for (const wait of [1000, 3000, 0]) {
     try {
-      const response = await readEncrypted('preview', name, signal, album)
+      const response = await readEncrypted('preview', name, limited(signal, PREVIEW_LIMIT_MS), album)
       return { packet: await response.arrayBuffer(), header: response.headers.get('X-Photos-Keys') }
     } catch (error) {
-      const { status } = error as { status?: number }
-      if (!wait || signal.aborted || (status && status < 500 && status !== 429)) throw error
+      const { status, name: kind } = error as { status?: number; name?: string }
+      if (!wait || signal.aborted || kind === 'TimeoutError' || (status && status < 500 && status !== 429)) throw error
       await new Promise((resolve) => setTimeout(resolve, wait))
     }
   }
@@ -160,7 +164,7 @@ export async function readPreviews(names: string[], signal: AbortSignal, album?:
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
       body: JSON.stringify({ nodes: names, album }),
-      signal,
+      signal: limited(signal, BATCH_LIMIT_MS),
     })
     if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return found
     const data = await response.arrayBuffer()
@@ -298,7 +302,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       } catch (error) {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
         const { status = 0 } = error as { status?: number }
-        if (!album && late.has(row.name) && (error instanceof TypeError || status === 429 || status >= 500)) row.metadata = 'retry'
+        if (!album && late.has(row.name) && (error instanceof TypeError || (error as Error).name === 'TimeoutError' || status === 429 || status >= 500)) row.metadata = 'retry'
         else Object.assign(row, {
           file_name: __('Cannot verify photo. Refresh to retry.'),
           metadata: 'unavailable',
