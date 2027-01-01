@@ -14,6 +14,7 @@ const CACHE = 'photos-reads-v1'
 const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
 
+const READ_LIMIT_MS = 60_000
 let stalled = false
 const patience = () => (stalled || offline.value ? 800 : 3000)
 
@@ -84,7 +85,9 @@ const keyFor = async (url: string, body: string, user: string) => {
 
 const store = () => (typeof caches === 'undefined' ? Promise.reject() : caches.open(CACHE))
 
-export async function readThrough(url: string, body: string, send: () => Promise<Response>) {
+type Send = (limit?: AbortSignal) => Promise<Response>
+
+export async function readThrough(url: string, body: string, send: Send) {
   const user = scope
   if (!user) return send()
   const read = cacheable(url, body)
@@ -107,11 +110,11 @@ async function receive(
   user: string,
   read: boolean,
   saved: () => Promise<Response | undefined>,
-  send: () => Promise<Response>,
+  send: Send,
 ) {
   let response: Response
   try {
-    response = await send()
+    response = await send(read ? AbortSignal.timeout?.(READ_LIMIT_MS) : undefined)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     offline.value = navigator.onLine ? 'site' : 'network'

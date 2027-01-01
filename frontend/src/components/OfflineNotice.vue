@@ -33,7 +33,7 @@ import { retryAllImages } from '../retryImages'
 const RETRY_MS = 15_000
 let timer: ReturnType<typeof setInterval> | undefined
 
-const check = () => fetch('/api/method/photos.api.native.boot').catch(() => null)
+const check = () => fetch('/api/method/photos.api.native.boot', { signal: AbortSignal.timeout?.(10_000) }).catch(() => null)
 
 watch(
   offline,
