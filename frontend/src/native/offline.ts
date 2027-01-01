@@ -13,7 +13,14 @@ export const setOfflineUser = (user: string) => {
 const CACHE = 'photos-reads-v1'
 const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
-const SLOW_MS = 5000
+
+const patience = () => (offline.value ? 800 : 5000)
+
+export async function within<T>(answer: Promise<T>, ms = patience()): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(resolve, ms)))
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer))
+}
 
 const READS = new Set([
   'photos.api.photos.timeline',
@@ -78,9 +85,7 @@ export async function readThrough(url: string, body: string, send: () => Promise
     read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
   const answer = receive(url, body, user, read, saved, send)
   if (!read) return answer
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const slow = new Promise<void>((resolve) => (timer = setTimeout(resolve, SLOW_MS)))
-  const first = await Promise.race([answer, slow]).finally(() => clearTimeout(timer))
+  const first = await within(answer)
   if (first) return first
   const cached = await saved().catch(() => undefined)
   if (!cached) return answer
