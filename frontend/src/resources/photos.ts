@@ -343,12 +343,15 @@ async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
     : []
   const shown = [...covers.values(), ...faceCovers] as Photo[]
   await hydrateSaved(shown)
-  await within(hydrate(shown.filter(isWaiting)))
   const known = [...people.values()].filter((person) => person.person_name || person.count >= 3)
-  await Promise.all(known.map(async (person) => {
-    const url = localSource(person.cover, true)
+  const cropFaces = () => Promise.all(known.map(async (person) => {
+    const url = person.cover_thumb ? undefined : localSource(person.cover, true)
     if (url) person.cover_thumb = await faceCrop(url, person.box)
   }))
+  const loading = hydrate(shown.filter(isWaiting)).then(() => true)
+  if (!(await within(loading)))
+    void loading.then(cropFaces).then(() => void localVersion.value++, () => {})
+  await cropFaces()
   const sorted = <T extends Group>(map: Map<string, T>) => [...map.values()].sort((a, b) => b.count - a.count)
   return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
 }
@@ -518,10 +521,11 @@ let lastExplore: Explore | undefined
 export const getExplore = async () => {
   const answer = call(`${PHOTOS}.explore`) as Promise<Explore>
   const [first, local] = await Promise.all([within(answer), localGroups()])
-  if (!first && local && !lastExplore)
+  if (!first && local)
     void answer.then((result) => {
+      const same = JSON.stringify(result) === JSON.stringify(lastExplore)
       lastExplore = result
-      localVersion.value++
+      if (!same && unlocked.value) localVersion.value++
     }, () => {})
   const data = first ?? (local && (lastExplore ?? { places: [], things: [], cameras: [], videos: { count: 0, cover: null } })) ?? (await answer)
   if (first) lastExplore = first
