@@ -340,6 +340,16 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   return rows
 }
 
+export async function hydrateSaved(rows: Photo[], signal?: AbortSignal) {
+  const sealed = rows.filter((row) => row.encrypted && !isOpened(row))
+  const stored = await savedPackets(
+    sealed.map((row) => ({ name: row.name, stamp: [row.file_name, row.modified ?? '', ''].join('|') })),
+  )
+  const missing = new Set(sealed.filter((row) => !stored.get(row.name)))
+  hold([...missing])
+  await hydrate(rows.filter((row) => !missing.has(row)), signal)
+}
+
 export const late = new Set<string>()
 export const isWaiting = (row?: Pick<Photo, 'metadata'>) => row?.metadata === 'waiting'
 export function hold(rows: Photo[]) {
@@ -365,9 +375,13 @@ export async function openRows(rows: Photo[]): Promise<void> {
   }
   for (let at = 0; at < fresh.length; at += BATCH) {
     const part = fresh.slice(at, at + BATCH)
-    const opened = part.map((row) => ({ ...row }))
-    const job = hydrate(opened)
-      .then(() => part.forEach((row, index) => Object.assign(row, opened[index])))
+    const fill = async (some: Photo[], read: (rows: Photo[]) => Promise<unknown>) => {
+      const opened = some.map((row) => ({ ...row }))
+      await read(opened)
+      some.forEach((row, index) => Object.assign(row, opened[index]))
+    }
+    const job = fill(part, hydrateSaved)
+      .then(() => fill(part.filter(isWaiting), hydrate))
       .finally(() => part.forEach((row) => opening.delete(row.name)))
     part.forEach((row) => opening.set(row.name, job))
     jobs.add(job)

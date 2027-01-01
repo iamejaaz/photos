@@ -1,6 +1,6 @@
 import { reactive, shallowRef } from "vue";
 import { FIRST_PAGE, type Photo, fetchPage } from "../resources/photos";
-import { hold, hydrate } from "../vault/media";
+import { hold, hydrateSaved } from "../vault/media";
 import { settled, unlocked } from "../vault/session";
 import { keptRows } from "./kept";
 import { captureOrder, timeOf as takenAt } from "../utils";
@@ -120,7 +120,7 @@ export function createFeed(
   async function showKept(started: number) {
     const add = async (shown: Photo[], open = true) => {
       if (!shown.length || started !== generation) return;
-      if (open) await hydrate(shown, controller.signal);
+      if (open) await hydrateSaved(shown, controller.signal);
       else hold(shown);
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
