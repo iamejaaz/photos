@@ -119,7 +119,7 @@ export async function startNative(): Promise<boolean> {
 async function refreshBoot(site: Site, kept: Boot) {
   const response = await fetch(BOOT_URL).catch(() => null)
   if (!response || response.status >= 500) {
-    offline.value = response ? 'site' : 'network'
+    offline.value = response || navigator.onLine ? 'site' : 'network'
     return { ...kept, backup_linked: undefined }
   }
   if (!response.ok) {

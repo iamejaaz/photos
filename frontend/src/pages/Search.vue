@@ -110,7 +110,7 @@ getMonths()
 const count = computed(() => {
   const { rows, hasNext, total } = handle.feed
   if (!hasQuery.value || !rows.length) return ''
-  if (!hasNext && !handle.feed.searchPaused) return itemCount(rows.length)
+  if (!hasNext && !handle.feed.searchPaused && !handle.feed.partial) return itemCount(rows.length)
   return total ? itemCount(total) : __('{0}+ items', [rows.length])
 })
 const visibility = useDocumentVisibility()

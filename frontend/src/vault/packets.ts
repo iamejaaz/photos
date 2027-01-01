@@ -21,7 +21,10 @@ export async function savedPacket(name: string, stamp: string, album?: string) {
 }
 
 export async function savedPackets(rows: { name: string; stamp: string }[], album?: string) {
-  const saved = await getMany<Saved>(rows.map((row) => id(row.name, album)), open()).catch(() => [])
+  const names = rows.map((row) => id(row.name, album))
+  const saved = await getMany<Saved | undefined>(names, open()).catch(() =>
+    Promise.all(names.map((name) => get<Saved>(name, open()).catch(() => undefined))),
+  )
   return new Map(rows.map(({ name, stamp }, at) => [name, saved[at]?.stamp === stamp ? saved[at] : undefined]))
 }
 

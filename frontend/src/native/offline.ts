@@ -1,8 +1,10 @@
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 
 import { withPrefs } from './platform'
 
 export const offline = ref<false | 'network' | 'site'>(false)
+export const slowSite = ref(false)
+export const lateRead = shallowRef<{ method: string }>()
 
 export const offlineUser = () => scope
 let scope = ''
@@ -13,6 +15,24 @@ export const setOfflineUser = (user: string) => {
 const CACHE = 'photos-reads-v1'
 const BOOT_KEY = 'offline-boot'
 const UNAVAILABLE = new Set([502, 503, 504])
+
+const READ_LIMIT_MS = 60_000
+const SLOW_SITE_MS = 8000
+const LATE_GAP_MS = 15_000
+let stalled = false
+const patience = () => (stalled || offline.value ? 800 : 3000)
+
+export async function within<T>(answer: Promise<T>, ms = patience()): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      stalled = true
+      resolve(undefined)
+    }, ms)
+  })
+  void answer.then(() => (stalled = false), () => {})
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer))
+}
 
 const READS = new Set([
   'photos.api.photos.timeline',
@@ -36,6 +56,7 @@ const READS = new Set([
   'photos.api.people.merge_suggestions',
   'photos.api.albums.albums',
   'photos.api.albums.shared_albums',
+  'photos.api.photos.shared_libraries',
   'photos.api.albums.get_album',
   'photos.api.albums.album_photos',
   'photos.api.albums.activity',
@@ -43,6 +64,11 @@ const READS = new Set([
   'photos.api.settings.get_settings',
   'suite.api.account.get_logged_in_user',
 ])
+
+const EARLY = new Set(
+  [...READS].filter((method) => !/\.(months|folders|get_details|photo_row|duplicates|get_album|activity|get_preferences|get_settings|get_logged_in_user)$/.test(method)),
+)
+const methodOf = (url: string) => new URL(url).pathname.replace('/api/method/', '')
 
 function cacheable(url: string, body: string) {
   const { pathname, searchParams } = new URL(url)
@@ -69,22 +95,58 @@ const keyFor = async (url: string, body: string, user: string) => {
 
 const store = () => (typeof caches === 'undefined' ? Promise.reject() : caches.open(CACHE))
 
-export async function readThrough(url: string, body: string, send: () => Promise<Response>) {
+type Send = (limit?: AbortSignal) => Promise<Response>
+
+export async function readThrough(url: string, body: string, send: Send) {
   const user = scope
-  const read = !!user && cacheable(url, body)
+  if (!user) return send()
+  const read = cacheable(url, body)
   const saved = async () =>
     read ? (await store()).match(await keyFor(url, body, user)).catch(() => undefined) : undefined
+  const answer = receive(url, body, user, read, saved, send)
+  if (!read) return answer
+  const method = methodOf(url)
+  const notice = setTimeout(() => (slowSite.value = true), SLOW_SITE_MS)
+  void answer.catch(() => {}).finally(() => clearTimeout(notice))
+  const first = await within(answer, EARLY.has(method) ? patience() : slowSite.value ? 800 : SLOW_SITE_MS)
+  if (first) return first
+  const cached = await saved().catch(() => undefined)
+  if (!cached) return answer
+  void announce(method, await keyFor(url, body, user), cached.clone(), answer).catch(() => {})
+  return cached
+}
+
+const announced = new Map<string, number>()
+async function announce(method: string, key: string, shown: Response, answer: Promise<Response>) {
+  const response = await answer
+  if (!response.ok || Date.now() - (announced.get(key) ?? 0) < LATE_GAP_MS) return
+  const [before, after] = await Promise.all([shown.text(), response.text()])
+  if (before === after) return
+  announced.set(key, Date.now())
+  await (await store()).put(key, new Response(after, { headers: response.headers }))
+  lateRead.value = { method }
+}
+
+async function receive(
+  url: string,
+  body: string,
+  user: string,
+  read: boolean,
+  saved: () => Promise<Response | undefined>,
+  send: Send,
+) {
   let response: Response
   try {
-    response = await send()
+    response = await send(read ? AbortSignal.timeout?.(READ_LIMIT_MS) : undefined)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    offline.value = 'network'
+    offline.value = navigator.onLine ? 'site' : 'network'
+    slowSite.value = false
     const cached = await saved().catch(() => undefined)
     if (cached) return cached
     throw error
   }
-  if (response.status < 500) offline.value = false
+  if (response.status < 500) offline.value = slowSite.value = false
   if (read && response.ok) {
     const copy = response.clone()
     Promise.all([store(), keyFor(url, body, user)])

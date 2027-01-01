@@ -137,15 +137,19 @@ export async function readEncrypted(kind: Kind, name: string, signal?: AbortSign
 
 type Sealed = { packet: ArrayBuffer; header: string | null }
 const BATCH = 24
+const PREVIEW_LIMIT_MS = 30_000
+const BATCH_LIMIT_MS = 60_000
+const limited = (signal: AbortSignal, ms: number) =>
+  AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : signal
 
 async function readPreview(name: string, signal: AbortSignal, album?: string): Promise<Sealed> {
   for (const wait of [1000, 3000, 0]) {
     try {
-      const response = await readEncrypted('preview', name, signal, album)
+      const response = await readEncrypted('preview', name, limited(signal, PREVIEW_LIMIT_MS), album)
       return { packet: await response.arrayBuffer(), header: response.headers.get('X-Photos-Keys') }
     } catch (error) {
-      const { status } = error as { status?: number }
-      if (!wait || signal.aborted || (status && status < 500 && status !== 429)) throw error
+      const { status, name: kind } = error as { status?: number; name?: string }
+      if (!wait || signal.aborted || kind === 'TimeoutError' || (status && status < 500 && status !== 429)) throw error
       await new Promise((resolve) => setTimeout(resolve, wait))
     }
   }
@@ -160,7 +164,7 @@ export async function readPreviews(names: string[], signal: AbortSignal, album?:
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': window.csrf_token ?? '' },
       body: JSON.stringify({ nodes: names, album }),
-      signal,
+      signal: limited(signal, BATCH_LIMIT_MS),
     })
     if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return found
     const data = await response.arrayBuffer()
@@ -183,7 +187,8 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   rows: T[],
   request?: AbortSignal,
   keep?: (row: T) => boolean,
-  album?: string
+  album?: string,
+  savedOnly = false
 ) {
   const files = rows.filter((row) => row.encrypted)
   if (!files.length) return rows
@@ -206,7 +211,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
     return !entry?.meta || entry.title !== row.file_name || entry.revision !== row.modified
   })
   const stored = await savedPackets(needed.map((row) => ({ name: row.name, stamp: stampOf(row) })), album)
-  const missing = needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
+  const missing = savedOnly ? [] : needed.filter((row) => !stored.get(row.name)).map((row) => row.name)
   for (let at = 0; at < missing.length; at += BATCH) {
     const names = missing.slice(at, at + BATCH)
     const batch = readPreviews(names, signal, album)
@@ -231,8 +236,10 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
         if (!entry.meta || (!album && row.own && !entry.details && entry.meta.ownerInfo)) {
           const target = entry
           const read = async (packet: ArrayBuffer, header: string | null, kept?: { wrap?: FileWrap; owner?: Uint8Array }) => {
+            if (savedOnly && header && !kept?.wrap) throw new Error()
             if (!album && header) target.wrap = kept?.wrap ?? (await libraryWrap(key, row.name, header))
             const meta = await decryptPreview(key, target.title, packet, target.wrap)
+            if (savedOnly && row.own && header && meta.ownerInfo && !kept?.owner) throw new Error()
             if (!album && row.own && header && meta.ownerInfo)
               target.details = kept?.owner
                 ? JSON.parse(new TextDecoder().decode(open(await sodium(), key, kept.owner, 'owner:' + row.name)))
@@ -257,13 +264,20 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
           const saved = stored.has(row.name) ? stored.get(row.name) : await savedPacket(row.name, stamp, album)
           if (!saved || !(await read(saved.packet, saved.keys, saved).then(() => true, () => false))) {
             if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-            const { packet, header } =
-              (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
-            await read(packet, header)
-            const { wrap, details } = target
-            const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)
-            savePacket(row.name, { stamp, packet, keys: header, ...(!album && header ? { wrap, owner } : {}) }, album)
+            if (!savedOnly) {
+              const { packet, header } =
+                (await batches.get(row.name))?.get(row.name) ?? (await readPreview(row.name, signal, album))
+              await read(packet, header)
+              const { wrap, details } = target
+              const owner = details && seal(await sodium(), key, new TextEncoder().encode(JSON.stringify(details)), 'owner:' + row.name)
+              savePacket(row.name, { stamp, packet, keys: header, ...(!album && header ? { wrap, owner } : {}) }, album)
+            }
           }
+        }
+        if (!entry.meta) {
+          row.metadata = 'waiting'
+          late.add(row.name)
+          continue
         }
         const m = entry.meta
         Object.assign(row, {
@@ -288,7 +302,7 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
       } catch (error) {
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
         const { status = 0 } = error as { status?: number }
-        if (!album && late.has(row.name) && (error instanceof TypeError || status === 429 || status >= 500)) row.metadata = 'retry'
+        if (!album && late.has(row.name) && (error instanceof TypeError || (error as Error).name === 'TimeoutError' || status === 429 || status >= 500)) row.metadata = 'retry'
         else Object.assign(row, {
           file_name: __('Cannot verify photo. Refresh to retry.'),
           metadata: 'unavailable',
@@ -340,10 +354,15 @@ export async function hydrate<T extends Pick<Photo, 'name' | 'file_name' | 'encr
   return rows
 }
 
+export async function hydrateSaved(rows: Photo[], signal?: AbortSignal) {
+  await hydrate(rows, signal, undefined, undefined, true)
+}
+
 export const late = new Set<string>()
 export const isWaiting = (row?: Pick<Photo, 'metadata'>) => row?.metadata === 'waiting'
 export function hold(rows: Photo[]) {
   for (const row of rows) {
+    if (!row.encrypted) continue
     row.metadata = 'waiting'
     late.add(row.name)
   }
@@ -355,6 +374,7 @@ export function isOpened(row: Pick<Photo, 'name' | 'file_name'> & { modified?: s
 }
 
 const opening = new Map<string, Promise<unknown>>()
+export const isOpening = (name: string) => opening.has(name)
 export async function openRows(rows: Photo[]): Promise<void> {
   const jobs = new Set<Promise<unknown>>()
   const fresh: Photo[] = []
@@ -365,9 +385,13 @@ export async function openRows(rows: Photo[]): Promise<void> {
   }
   for (let at = 0; at < fresh.length; at += BATCH) {
     const part = fresh.slice(at, at + BATCH)
-    const opened = part.map((row) => ({ ...row }))
-    const job = hydrate(opened)
-      .then(() => part.forEach((row, index) => Object.assign(row, opened[index])))
+    const fill = async (some: Photo[], read: (rows: Photo[]) => Promise<unknown>) => {
+      const opened = some.map((row) => ({ ...row }))
+      await read(opened)
+      some.forEach((row, index) => Object.assign(row, opened[index]))
+    }
+    const job = fill(part, hydrateSaved)
+      .then(() => fill(part.filter(isWaiting), hydrate))
       .finally(() => part.forEach((row) => opening.delete(row.name)))
     part.forEach((row) => opening.set(row.name, job))
     jobs.add(job)

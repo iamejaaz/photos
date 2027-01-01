@@ -1,10 +1,11 @@
-import { reactive, shallowRef } from "vue";
+import { reactive, shallowRef, watch } from "vue";
 import { FIRST_PAGE, type Photo, fetchPage } from "../resources/photos";
-import { hold, hydrate } from "../vault/media";
+import { hold, hydrateSaved } from "../vault/media";
 import { settled, unlocked } from "../vault/session";
 import { keptRows } from "./kept";
 import { captureOrder, timeOf as takenAt } from "../utils";
 import { errorText } from "../resources/drive";
+import { lateRead } from "../native/offline";
 
 const PAGE_SIZE = 120;
 const OWN_PAGE = 480;
@@ -18,6 +19,7 @@ export interface Feed {
   nextStart: number;
   hasNext: boolean;
   searchPaused?: boolean;
+  partial?: boolean;
   total?: number;
   loading: boolean;
   loaded: boolean;
@@ -90,9 +92,10 @@ export function createFeed(
       () => pending === request && (pending = null)
     );
     pending = request;
+    const started = generation;
     if (first)
       void request.then(async () => {
-        const started = generation;
+        if (started !== generation) return;
         await loadMore();
         await filling;
         while (
@@ -120,7 +123,7 @@ export function createFeed(
   async function showKept(started: number) {
     const add = async (shown: Photo[], open = true) => {
       if (!shown.length || started !== generation) return;
-      if (open) await hydrate(shown, controller.signal);
+      if (open) await hydrateSaved(shown, controller.signal);
       else hold(shown);
       if (started !== generation) return;
       const known = new Set(feed.rows.map((row) => row.name));
@@ -197,7 +200,30 @@ export function createFeed(
       lastLoaded = page.rows.at(-1)?.name ?? lastLoaded;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
+      feed.partial = Boolean(page.rest);
       feed.error = null;
+      page.rest?.then(
+        (full) => {
+          if (started !== generation) return;
+          const names = new Set(full.rows.map((row) => row.name));
+          const more = full.has_next || full.search_paused;
+          setRows(
+            more
+              ? full.rows.concat(feed.rows.filter((row) => !names.has(row.name)))
+              : full.rows
+          );
+          feed.total = full.total;
+          feed.nextStart = full.next_start;
+          feed.hasNext = full.has_next;
+          feed.searchPaused = full.search_paused;
+          feed.partial = false;
+        },
+        (error) => {
+          if (started !== generation) return;
+          feed.partial = false;
+          feed.error = errorText(error);
+        }
+      );
     } catch (error) {
       if (started !== generation) return;
       feed.error = errorText(error);
@@ -219,6 +245,7 @@ export function createFeed(
     feed.nextStart = 0;
     feed.hasNext = true;
     feed.searchPaused = false;
+    feed.partial = false;
     await loadMore();
   }
 
@@ -267,7 +294,8 @@ export function createFeed(
         controller.signal,
         undefined,
         undefined,
-        own
+        own,
+        true
       );
       if (started !== generation) return;
       if (short) {
@@ -283,9 +311,12 @@ export function createFeed(
       lastLoaded = page.rows.at(-1)?.name ?? lastLoaded;
       feed.hasNext = page.has_next;
       feed.searchPaused = page.search_paused;
+      feed.partial = false;
       feed.error = null;
-    } catch {
-      return;
+    } catch (error) {
+      if (started !== generation || !feed.partial) return;
+      feed.partial = false;
+      feed.error = errorText(error);
     } finally {
       if (started === generation) {
         refreshing = false;
@@ -293,6 +324,14 @@ export function createFeed(
       }
     }
   }
+
+  watch(lateRead, (read) => {
+    const name = feed.method.includes(".")
+      ? feed.method
+      : "photos.api.photos." + feed.method;
+    if (read?.method === name && feed.loaded && !feed.params.search)
+      void refresh();
+  });
 
   function retryMore() {
     feed.hasNext = true;

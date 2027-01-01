@@ -1,11 +1,12 @@
 import { ref, watch } from 'vue'
-import { hold, hydrate, isOpened } from '../vault/media'
+import { hold, hydrate, hydrateSaved, isOpened, isWaiting } from '../vault/media'
 import type { IndexRow, SavedIndex, readIndex } from '../vault/albums'
 import type { People } from '../vault/faces'
 import { unlocked, checkEnrollment } from '../vault/session'
 import { call, frappeRequest } from 'frappe-ui'
-import { keepRows } from '../data/kept'
+import { keepRows, keptRows } from '../data/kept'
 import { siteOrigin } from '../native/site'
+import { within } from '../native/offline'
 
 export interface Photo {
   album_key?: string
@@ -55,6 +56,7 @@ export interface Page {
   next_start: number
   search_ranges?: Record<string, [string, string]>
   search_paused?: boolean
+  rest?: Promise<Page>
   total?: number
 }
 export interface Memory {
@@ -127,6 +129,14 @@ function localMatcher(query: string, ranges: Page['search_ranges'] = {}, names?:
   }
 }
 
+async function searchKept(query: string, files?: string[], names?: Promise<Map<string, string[]> | undefined>) {
+  const wanted = files && new Set(files)
+  const rows = (await keptRows(true)).filter((row) => !wanted || wanted.has(row.name))
+  await hydrateSaved(rows)
+  const matches = localMatcher(query, undefined, names && (await within(names)))
+  return rows.filter((row) => !isWaiting(row) && (!query || matches(row)))
+}
+
 export async function fetchPage(
   method: string,
   params: Record<string, unknown>,
@@ -134,12 +144,14 @@ export async function fetchPage(
   show?: (rows: Photo[]) => void,
   ready?: Promise<unknown>,
   lazy = false,
+  patient = false,
 ): Promise<Page> {
   if (method === 'photos.api.people.person_photos' && unlocked.value && (await getLocalPeople()).some((row) => row.person === params.person))
     method = 'timeline'
   const include = unlocked.value && personal.has(method.replace(PHOTOS + '.', ''))
   const target = method.includes('.') ? method : `${PHOTOS}.${method}`
   const args: Record<string, unknown> = { ...params }
+  let group: Group | undefined
   if (include && target === PHOTOS + '.timeline' && (args.place || args.camera || args.thing || args.person)) {
     const find = async () => {
       const local = await localGroups()
@@ -150,7 +162,7 @@ export async function fetchPage(
         local?.cameras.find((row) => row.camera === args.camera)
       )
     }
-    let group = await find()
+    group = await find()
     if (!group && args.person && refreshing) {
       await refreshing
       group = await find()
@@ -174,12 +186,23 @@ export async function fetchPage(
   }
   if (include) args.encrypted = 1
   const year = local && Number(query.split(/\s+/).find((token) => /^(19|20)\d\d$/.test(token)))
-  if (year && !args.start) args.start = await countAfter(year).catch(() => 0)
+  if (year && !args.start) args.start = (await within(countAfter(year).catch(() => 0))) ?? 0
   const names = local && include ? namesByPhoto().catch(() => undefined) : undefined
   let scanned = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-    const page = await frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
+    const answer = frappeRequest<Page>({ url: target, method: 'POST', params: args, signal })
+    if (!patient && include && !params.start && (local || group)) {
+      const first = await within(answer.catch(() => undefined))
+      const saved = first ? undefined : await searchKept(local ? query : '', group?.files, names)
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+      if (saved?.length) {
+        const rest = answer.then(() => fetchPage(method, params, signal, show, ready, lazy, true))
+        rest.catch(() => {})
+        return { rows: saved, has_next: false, next_start: 0, rest }
+      }
+    }
+    const page = await answer
     await ready
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
     if (include && method === 'timeline' && Object.keys(params).every((key) => key === 'start' || key === 'limit'))
@@ -235,7 +258,7 @@ type Groups = Awaited<ReturnType<typeof buildGroups>>
 export const localVersion = ref(0)
 let groups: { at: number; result: Promise<Groups> } | undefined
 let index: SavedIndex | undefined
-watch(unlocked, () => ((groups = index = peopleUsed = undefined), coverRows.clear()), { flush: 'sync' })
+watch(unlocked, () => ((groups = index = peopleUsed = lastExplore = undefined), coverRows.clear()), { flush: 'sync' })
 
 function faceCrop(url: string, [x, y, width, height]: number[]) {
   return new Promise<string | undefined>((resolve) => {
@@ -273,7 +296,7 @@ async function readCovers(names: string[]) {
 async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
   const { localSource } = await import('../vault/media')
   const { findPerson, openPeople } = await import('../vault/faces')
-  const saved = (peopleUsed = await openPeople().catch(() => undefined))
+  const saved = (peopleUsed = await within(openPeople().catch(() => undefined)))
   const seen = new Set(saved?.seen)
   const covers = new Map<string, { name: string; file_name: string; modified?: string; encrypted: number }>()
   const add = <T extends Group>(map: Map<string, T>, key: string, make: () => T, entry: (typeof entries)[number]) => {
@@ -316,14 +339,22 @@ async function buildGroups(entries: Awaited<ReturnType<typeof readIndex>>) {
     people.set(row.id, { person: row.id, person_name: row.name, hidden: row.hidden, box, cover: file, files, count: files.length })
   }
   const faceCovers = saved
-    ? await readCovers([...people.values()].filter((row) => row.person_name || row.count >= 3).map((row) => row.cover))
+    ? (await within(readCovers([...people.values()].filter((row) => row.person_name || row.count >= 3).map((row) => row.cover)))) ?? []
     : []
-  await hydrate([...covers.values(), ...faceCovers])
+  const shown = [...covers.values(), ...faceCovers] as Photo[]
+  await hydrateSaved(shown)
   const known = [...people.values()].filter((person) => person.person_name || person.count >= 3)
-  await Promise.all(known.map(async (person) => {
-    const url = localSource(person.cover, true)
+  const cropFaces = () => Promise.all(known.map(async (person) => {
+    const url = person.cover_thumb ? undefined : localSource(person.cover, true)
     if (url) person.cover_thumb = await faceCrop(url, person.box)
   }))
+  const missing = shown.filter(isWaiting)
+  const loading = hydrate(missing).then(() => true)
+  if (!(await within(loading)))
+    void loading
+      .then(cropFaces)
+      .then(() => void (missing.some((row) => row.metadata === 'encrypted') && localVersion.value++), () => {})
+  await cropFaces()
   const sorted = <T extends Group>(map: Map<string, T>) => [...map.values()].sort((a, b) => b.count - a.count)
   return { places: sorted(places), things: sorted(things), cameras: sorted(cameras), people: sorted(people) }
 }
@@ -483,16 +514,24 @@ export const getSharedLibraries = () => call(`${PHOTOS}.shared_libraries`) as Pr
 export const showLibraryInTimeline = (folder: string, show: boolean) =>
   call(`${PHOTOS}.show_library_in_timeline`, { folder, show })
 export const leaveLibrary = (folder: string) => call(`${PHOTOS}.leave_library`, { folder })
+type Explore = {
+  places: Place[]
+  things: { thing: string; count: number; cover: string }[]
+  cameras: { camera: string; cover: string; count: number }[]
+  videos: { count: number; cover: string | null }
+}
+let lastExplore: Explore | undefined
 export const getExplore = async () => {
-  const [data, local] = await Promise.all([
-    call(`${PHOTOS}.explore`) as Promise<{
-      places: Place[]
-      things: { thing: string; count: number; cover: string }[]
-      cameras: { camera: string; cover: string; count: number }[]
-      videos: { count: number; cover: string | null }
-    }>,
-    localGroups(),
-  ])
+  const answer = call(`${PHOTOS}.explore`) as Promise<Explore>
+  const [first, local] = await Promise.all([within(answer), localGroups()])
+  if (!first && local)
+    void answer.then((result) => {
+      const same = JSON.stringify(result) === JSON.stringify(lastExplore)
+      lastExplore = result
+      if (!same && unlocked.value) localVersion.value++
+    }, () => {})
+  const data = first ?? (local && (lastExplore ?? { places: [], things: [], cameras: [], videos: { count: 0, cover: null } })) ?? (await answer)
+  if (first) lastExplore = first
   if (!local) return data
   return {
     ...data,
